@@ -11,16 +11,18 @@ details: >-
   default). call returns raw JSON result text; batch calls validate
   unique IDs; subscribe/notification_next/unsubscribe use a bounded
   notification queue. Low-level writers build requests and batches
-  directly into a strings.Builder.
+  directly into a strings.Builder, and string escaping helpers
+  json_string_escaped_len and json_string_escape use Json_Escape_Style.
 platforms: [linux, windows, darwin]
-wasm_safe: false
+wasm_safe: true
 status: "stable"
-depends: ["onaz:net/http", "onaz:net/ws"]
+depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/ws"]
 guide: "net-rpc-mcp-smtp"
 highlights:
   - "Request and response helpers with owned JSON bodies and strict error decoding."
   - "HTTP, WebSocket, mock, and custom transports behind one tagged union."
   - "Subscription queue and notification parsing shared by the chain RPC packages."
+  - "Allocation-free JSON string escaping helpers with short or unicode control modes."
 api:
   - name: "client_init"
     sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
@@ -38,7 +40,11 @@ api:
     details: "Requires params_json_raw to be a JSON array; returns Wrong_Type otherwise. On non-nil Error call error_destroy."
     example: |
       raw, err := jsonrpc.call(&c, "eth_chainId", "[]")
-      if err == nil { defer delete(raw) } else { jsonrpc.error_destroy(&err) }
+      defer if err == nil {
+        delete(raw)
+      } else {
+        jsonrpc.error_destroy(&err)
+      }
   - name: "call_batch"
     sig: "call_batch :: proc(c: ^Client, request: []u8, allocator := context.allocator) -> ([]Rpc_Response, Error)"
     brief: "Sends a built batch and returns parsed responses matched to request IDs."
@@ -77,14 +83,14 @@ api:
     brief: "Closes the JSON batch array."
   - name: "http_transport_init"
     sig: "http_transport_init :: proc(url: string, allocator := context.allocator) -> Http_Transport"
-    brief: "Creates an HTTP transport with an owned URL and connection pool."
+    brief: "Creates an HTTP transport with an owned URL and connection pool on native targets; the js stub borrows the URL and allocates nothing."
   - name: "subscribe"
     sig: "subscribe :: proc(c: ^Client, method, params_json_raw: string, allocator := context.allocator) -> (string, Error)"
     brief: "Sends a subscription request and returns the owned canonical subscription id."
     details: "Canonical IDs are quoted strings or unsigned integers; pass unchanged to notification_next/unsubscribe."
     example: |
       sub_id, err := jsonrpc.subscribe(&c, "eth_subscribe", "[\"newHeads\"]")
-      if err == nil { defer delete(sub_id) }
+      defer if err == nil { delete(sub_id) }
   - name: "unsubscribe"
     sig: "unsubscribe :: proc(c: ^Client, method, sub_id: string, allocator := context.allocator) -> Error"
     brief: "Sends the unsubscribe request for a subscription id."
@@ -107,6 +113,24 @@ api:
   - name: "error_destroy"
     sig: "error_destroy :: proc(e: ^Error, allocator := context.allocator)"
     brief: "Frees any strings owned by an RPC error and clears it to nil."
+  - name: "Json_Escape_Style"
+    sig: "Json_Escape_Style :: enum u8"
+    brief: "Selects JSON string escaping for control bytes: Short_Controls or Unicode_Controls."
+    details: 'Short_Controls uses \b, \t, \n, \f and \r for those control bytes and \u00XX for the rest; Unicode_Controls escapes every byte below 0x20 as \u00XX.'
+  - name: "json_string_escaped_len"
+    sig: "json_string_escaped_len :: proc(s: string, style := Json_Escape_Style.Short_Controls) -> (int, bool)"
+    brief: "Returns the escaped JSON string body length without surrounding quotes."
+    details: "The bool is false when the escaped length would overflow max(int). Allocation-free; call before json_string_escape to size a destination."
+    example: |
+      n, ok := jsonrpc.json_string_escaped_len("a\nb")
+  - name: "json_string_escape"
+    sig: "json_string_escape :: proc(dst: []u8, s: string, style := Json_Escape_Style.Short_Controls) -> (int, bool)"
+    brief: "Writes s as an escaped JSON string body without surrounding quotes into dst."
+    details: "Returns bytes written and false when dst is too small; no allocation. Quotes and backslashes are escaped and control bytes follow style."
+    example: |
+      buf: [64]u8
+      n, ok := jsonrpc.json_string_escape(buf[:], "a\nb")
+
 example: |
   import "onaz:net/jsonrpc"
 
@@ -116,8 +140,40 @@ example: |
   c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries})
   defer jsonrpc.client_destroy(&c)
   raw, err := jsonrpc.call(&c, "ping", "[]")
-  if err == nil {
-    defer delete(raw)
+  defer if err == nil {
+    delete(raw)
   } else {
     jsonrpc.error_destroy(&err)
   }
+ai:
+  purpose: "Build, send and parse JSON-RPC 2.0 requests, responses, batches and subscriptions over mock, HTTP, WebSocket or custom transports."
+  use_when: "Use for a chain-independent JSON-RPC client, envelope parser, batch helper or offline tests with Mock_Transport."
+  not_when: "Not for sharing one Client across concurrent threads or for raw HTTP/TLS transport control; use one Client per thread and onaz:net/http for custom transports."
+  memory: "client_init takes ownership of the transport; client_destroy releases it. call, subscribe and parse_single_result return owned strings freed with the matching allocator; error_destroy frees Rpc_Error strings; rpc_response_destroy and batch_responses_destroy free responses; subscription queues own pushed notifications until popped/destroyed."
+  errors: "Error is a union of Transport_Error, Rpc_Error, Decode_Error and Opaque_Error. Check the error variant and call error_destroy on owned RPC errors."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/jsonrpc"
+
+    main :: proc() {
+    	entries := []jsonrpc.Mock_Entry{
+    		{method = "ping", response = `{"jsonrpc":"2.0","id":0,"result":"pong"}`},
+    	}
+    	c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries}, context.allocator)
+    	defer jsonrpc.client_destroy(&c)
+    	raw, err := jsonrpc.call(&c, "ping", "[]", context.allocator)
+    	if err != nil {
+    		fmt.eprintln(err)
+    		jsonrpc.error_destroy(&err, context.allocator)
+    		return
+    	}
+    	defer delete(raw, context.allocator)
+    	fmt.println(raw)
+    }
+  mistakes:
+    - "Sharing one Client between threads -> keep one Client per thread or serialize access, because the transport state is not concurrent-safe."
+    - "Using JSON-RPC over native HTTP/WS on js_wasm32 -> only portable mock/custom transports are supported there; select another transport."
+    - "Leaking RPC errors or response slices -> call error_destroy, rpc_response_destroy and batch_responses_destroy on every path."

@@ -67,7 +67,8 @@ api:
       Returns bytes sent or a TCP/General/Protocol error.
     example: |
       n, err := tls12.send(&sock, request_bytes)
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "recv"
     sig: "recv :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
     brief: "Receives and decrypts application data."
@@ -79,14 +80,15 @@ api:
     example: |
       buf: [4096]byte
       rn, rerr := tls12.recv(&sock, buf[:])
-      _ = rn; _ = rerr
+      _ = rn
+      _ = rerr
   - name: "close"
     sig: "close :: proc(socket: ^Socket)"
     brief: "Sends close_notify, closes the TCP socket, and wipes secrets."
     details: >-
       Idempotent teardown: sends close_notify, closes the TCP socket, wipes
-      key material and frees negotiated_alpn. Call exactly once after a
-      successful handshake.
+      key material and frees negotiated_alpn; safe on zeroed socket values
+      and repeat calls after a successful handshake.
     example: |
       tls12.close(&sock)
   - name: "session_cache_destroy"
@@ -108,4 +110,37 @@ example: |
   }
   defer tls12.close(&sock)
   n, err := tls12.send(&sock, request_bytes)
-  _ = n; _ = err
+  _ = n
+  _ = err
+ai:
+  purpose: "Perform a blocking TLS 1.2 client handshake and send/receive encrypted data over an existing TCP socket."
+  use_when: "Use as a fallback when a server refuses TLS 1.3 and the caller already owns a blocking core:net TCP connection."
+  not_when: "Not for sans-I/O state machines, TLS 1.3, client certificates or servers; use onaz:crypto/tls for sans-I/O TLS 1.3 or core:crypto/tls for the standard socket API."
+  memory: "Socket is caller-owned and must not be copied after a successful handshake; close wipes keys and frees negotiated_alpn and is idempotent. Session_Cache is caller-owned and destroyed with session_cache_destroy. On handshake error TCP remains open and owned by the caller."
+  errors: "Error unions runtime.Allocator_Error, net.TCP_Send_Error, net.TCP_Recv_Error, General_Error and Protocol_Error. Common failures include close_notify, handshake failure, bad record MAC, invalid hostname, unsupported suite and certificate errors."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:net"
+    import tls12 "onaz:crypto/tls12"
+
+    main :: proc() {
+    	sock: tls12.Socket
+    	tcp: net.TCP_Socket
+    	if err := tls12.client_handshake(&sock, tcp, "example.com", nil); err != nil {
+    		net.close(tcp)
+    		return
+    	}
+    	defer tls12.close(&sock)
+    	n, err := tls12.send(&sock, transmute([]u8)string("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+    	if err != nil {
+    		return
+    	}
+    	fmt.println(n)
+    }
+  mistakes:
+    - "Copying a live Socket after the handshake -> keep one owner and close it exactly through that pointer; close is idempotent."
+    - "Calling close on a failed handshake without checking ownership -> on handshake error the TCP socket is still open and the caller closes it."
+    - "Using a Session_Cache without destroying it -> call tls12.session_cache_destroy on the owning teardown path."

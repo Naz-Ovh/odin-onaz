@@ -33,7 +33,8 @@ api:
       interval * burst. Capacity is burst_offset_ns / interval + 1.
     example: |
       rate, ok := ratelimit.rate_per_period(3, 3_000_000_000, 1)
-      _ = rate; _ = ok
+      _ = rate
+      _ = ok
   - name: "rate_per_second"
     sig: "rate_per_second :: proc(rps: u64, burst: u64 = 0) -> (Rate, bool)"
     brief: "Builds a Rate for rps events per second."
@@ -153,3 +154,30 @@ example: |
       dec := ratelimit.gcra_allow(&lim, 0)
       _ = dec
   }
+ai:
+  purpose: "Integer-nanosecond rate limiting with GCRA, lock-free atomic GCRA, lazy-refill token bucket and bounded keyed limiter."
+  use_when: "Use to enforce per-second, per-minute or weighted request limits in single-threaded, multi-threaded or per-key paths with caller-supplied monotonic nanoseconds."
+  not_when: "Not a scheduler, retry loop or distributed limiter; callers own clocks, waiting, sharding and shared key state, and Keyed_Limiter is not internally locked."
+  memory: "Rate, Gcra, Atomic_Gcra and Token_Bucket are fixed value types with no allocation; zero limiters deny. Keyed_Limiter allocates one power-of-two slot table in keyed_init and must be released with keyed_destroy using the same allocator; hot allow and peek calls allocate nothing. No global state or background thread exists."
+  errors: "Rate constructors and keyed_init return bool false for invalid or overflowing settings; limiter calls return Decision{allowed, remaining, retry_after_ns, reset_after_ns} instead of errors; a zero limiter denies."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ratelimit"
+
+    main :: proc() {
+    	rate, ok := ratelimit.rate_per_second(10, 20)
+    	if !ok { return }
+    	lim := ratelimit.gcra_init(rate)
+    	first := ratelimit.gcra_allow(&lim, 0)
+    	second := ratelimit.gcra_allow_n(&lim, 2, 1_000_000_000)
+    	peek := ratelimit.gcra_peek(&lim, 2_000_000_000)
+    	fmt.println(first.allowed, second.allowed, second.remaining, peek.retry_after_ns > 0)
+    }
+  mistakes:
+    - "Sharing Gcra or Token_Bucket across threads -> only Atomic_Gcra is lock-free; Keyed_Limiter also needs external locking or per-worker shards."
+    - "Using wall-clock or backwards timestamps -> pass non-negative monotonic nanoseconds; backwards time is handled without double credit but should be avoided."
+    - "Forgetting keyed_destroy -> keyed_init owns one slot table; free it once with the same allocator."
+    - "Assuming burst=0 allows only one request -> capacity is burst+1 cells; choose burst for immediate allowance."

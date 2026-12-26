@@ -9,10 +9,11 @@ details: >-
   strict rules, last_len runs a fast completeness check on appended
   bytes, and decode_chunked decodes chunked bodies in place with resume
   context and picohttpparser's overhead guard. A portable SIMD scanner
-  uses 16/32-byte lanes with scalar fallback. Limits are 256 KiB head
-  bytes and 128 headers.
+  uses 16-byte lanes with scalar fallback. MAX_HEAD_BYTES is 256 KiB;
+  MAX_HEADERS is 128 and the caller headers slice length is also the
+  actual header-count cap.
 platforms: [linux, windows, darwin]
-wasm_safe: false
+wasm_safe: true
 status: "stable"
 depends: []
 guide: "net-http"
@@ -47,7 +48,9 @@ api:
       consumed, status := parse.parse_response(raw[:], &line, headers[:])
       if status == .Complete {
         ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
-        _ = ct; _ = ok; _ = consumed
+        _ = ct
+        _ = ok
+        _ = consumed
       }
   - name: "parse_headers"
     sig: "parse_headers :: proc \"contextless\" (buf: []byte, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
@@ -66,7 +69,8 @@ api:
     details: >-
       Compacts decoded bytes into buf[:decoded]; on Complete,
       buf[decoded:decoded+leftover] holds trailing bytes. Handles
-      extensions, trailers and split boundaries across calls.
+      extensions and split boundaries across calls; trailers are consumed
+      only when dec.consume_trailer is true.
     example: |
       dec: parse.Chunked_Decoder
       for {
@@ -87,5 +91,36 @@ example: |
   consumed, status := parse.parse_response(raw[:], &line, headers[:])
   if status == .Complete {
     ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
-    _ = ct; _ = ok; _ = consumed
+    _ = ct
+    _ = ok
+    _ = consumed
   }
+ai:
+  purpose: "Parse HTTP/1.x heads with zero copy and zero allocation and decode chunked bodies in place."
+  use_when: "Use in HTTP clients, servers or proxies when a caller-owned receive buffer should be parsed directly and returned header strings should remain views into it."
+  not_when: "Not for HTTP/2, header reserialization, TLS or socket I/O; use a higher-level HTTP package for transport and framing when zero-copy parsing is not needed."
+  memory: "No proc allocates; returned strings and headers borrow the caller buffer and live only as long as it does. Chunked_Decoder is caller-owned and compacted data shares buf. Limits are MAX_HEAD_BYTES (256 KiB) and MAX_HEADERS (128) plus the caller headers slice length."
+  errors: "Status: Complete, Incomplete, Invalid, Too_Many_Headers or Too_Large. parse_content_length reports ok=false for conflicts, garbage or overflow."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import parse "onaz:net/http/parse"
+
+    main :: proc() {
+    	raw := transmute([]u8)string("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n\r\nhello")
+    	line: parse.Response_Line
+    	headers: [16]parse.Header
+    	consumed, status := parse.parse_response(raw, &line, headers[:])
+    	if status != .Complete {
+    		fmt.println("parse status:", status)
+    		return
+    	}
+    	ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
+    	fmt.println(line.status, consumed, ok, ct)
+    }
+  mistakes:
+    - "Keeping parsed header strings after the input buffer is reused -> copy them or keep the buffer alive."
+    - "Passing more headers than the caller header array holds -> side buffer length is also the header cap and Too_Many_Headers is returned."
+    - "Assuming a bare CR is valid or obsolete line folding is accepted -> both return Invalid by RFC 9112 rules."

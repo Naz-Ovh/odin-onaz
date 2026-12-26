@@ -697,17 +697,17 @@ walking, change classification) and pure mapping layers
 are in `a11y/`; OS code is by suffix as before.
 
 Bridge lifecycle (all backends): the host builds one
-`a11y.Bridge` per window with `a11y.attach`
+`a11y.A11y_Bridge` per window with `a11y.a11y_bridge_attach`
 (`A11y_Bridge_Config{ctx, nodes/prev/changes/overrides
 optional, x_off/y_off screen offset, scale_permille}`),
 then `a11y.attach_windows` (registers the WM_GETOBJECT
-hook), `a11y.attach_linux` (session-bus Status watch), or
+hook), `a11y.a11y_bridge_attach_linux` (session-bus Status watch), or
 `a11y.attach_darwin` (sets the view's opaque provider +
 installs the accessibility IMPs). Per committed frame the
-host calls the backend flush (`flush_windows` /
-`flush_linux` / `flush_darwin`), and per wait batch the
-Linux poll (`poll_linux`) / macOS poll (`poll_darwin`).
-Detach with `detach` (+ `detach_linux` on Linux).
+host calls the backend flush (`a11y_bridge_flush_windows` /
+`a11y_bridge_flush_linux` / `a11y_bridge_flush_darwin`), and per wait batch the
+Linux poll (`a11y_bridge_poll_linux`) / macOS poll (`a11y_bridge_poll_darwin`).
+Detach with `a11y_bridge_detach` (+ `a11y_bridge_detach_linux` on Linux).
 
 Zero cost when no screen reader is active: the ui snapshot
 stays off until the OS asks — first `WM_GETOBJECT` (UIA),
@@ -775,8 +775,8 @@ freed by the bridge.
   standard `AX…` names via `a11y_darwin_post`).
 
 Wiring note for hosts (playground/FDM): after
-`window_open`, attach (`a11y_windows_attach` /
-`a11y_bridge_attach_linux` / set `Darwin_View_State.a11y`),
+`window_open`, attach (`a11y.attach_windows` /
+`a11y.a11y_bridge_attach_linux` / set `Darwin_View_State.a11y`),
 after each committed frame call the matching flush, and
 register the Linux session/a11y fds with
 `external_wait_register` (or handle `TAG_A11Y_BUS` 300 in

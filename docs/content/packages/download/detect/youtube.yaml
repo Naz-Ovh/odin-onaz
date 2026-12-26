@@ -27,13 +27,15 @@ api:
     brief: "Resolves page data through watch page and InnerTube steps."
     example: |
       video, err := youtube.resolve_video(page, options, allocator)
-      _ = video; _ = err
+      _ = video
+      _ = err
   - name: "solve_batch"
     sig: "solve_batch :: proc(solver: Solver_Context, player_js: string, tasks: []Solver_Task, allocator: runtime.Allocator) -> ([]Solver_Result, Youtube_Error)"
     brief: "Evaluates player challenge scripts through the supplied Js_Eval_Hook."
     example: |
       results, err := youtube.solve_batch(solver, player_js, tasks, allocator)
-      _ = results; _ = err
+      _ = results
+      _ = err
 example: |
   import "onaz:download/detect/youtube"
 
@@ -42,3 +44,28 @@ example: |
       // fetch Page_Data with onaz:net/http, then call youtube.resolve_video
       _ = id
   }
+ai:
+  purpose: "Parse YouTube URLs, extract watch/player data, resolve streams through InnerTube clients and build menus, captions and JS solver tasks."
+  use_when: "Use when resolving a YouTube video page or player response into streams and captions, parsing video IDs and itags, or solving JS challenges through a supplied Js_Eval_Hook."
+  not_when: "Not for downloading streams or general video-site detection; use onaz:download/detect for other sites and onaz:net/http for fetching. QuickJS wiring belongs in the jsdecipher subpackage."
+  memory: "Page_Data, Yt_Video, choices, captions and attempts allocate strings and slices with the supplied allocator; the package has no destroy helpers, so usually pass an arena or temp allocator or free returned fields with the same allocator. video_id_from_url returns one owned string to delete. Solver_Context borrows its hook context; the hook owns its result string."
+  errors: "Youtube_Error is an enum: None, Http, Json, No_Video_Id, No_Player, Player_Scan, Js, Unsolved, Io, Worker. Resolver failures also appear in Yt_Video.attempts; error_string returns a static description."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:download/detect/youtube"
+
+    main :: proc() {
+    	id, ok := youtube.video_id_from_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    	if !ok { return }
+    	defer delete(id)
+    	row, has := youtube.itag_lookup(18)
+    	fmt.println(id, has, row.container)
+    }
+  mistakes:
+    - "Ignoring the returned Youtube_Error and using a zero Yt_Video -> check err != .None and inspect attempts for diagnostics."
+    - "Leaking the string returned by video_id_from_url -> delete it with context.allocator; URL helpers allocate a clone."
+    - "Calling resolve_video without a Js_Eval_Hook when challenge solving is needed -> install a solver context such as jsdecipher or expect unsolved tasks."
+    - "Dropping page or player input strings early -> keep borrowed input alive until the parsed values that reference it are finished."

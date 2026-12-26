@@ -1,0 +1,128 @@
+import: "onaz:chain/evm/indexer"
+name: "indexer"
+path: "lib/chain/evm/indexer"
+brief: "Sans-I/O EVM log and header indexing primitives with planner, canonical cursor and live stream."
+details: >-
+  Sans-I/O EVM log and header indexing primitives. The package owns no
+  sockets, threads, clocks or temporary allocators; every backing slice is
+  borrowed from the caller, so steady-state indexing is zero-heap.
+  Log_Range_Planner splits bounded eth_getLogs windows with max_span,
+  min_span and max_splits; Canonical_Cursor tracks a bounded canonical block
+  ring with continuity, fork rollback and bounded log deduplication;
+  Live_Indexer is a caller-driven Idle/Backfilling/Streaming/Reconnecting/
+  Needs_Resync state machine for reconnect backoff, backfill, reorg reporting
+  and typed ABI log decoding of Accepted canonical logs. Only
+  live_decode_event_log allocates ABI values, using its explicit allocator.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/abi", "onaz:chain/evm/rpc", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "Bounded eth_getLogs range planner with exponential span widening and splits."
+  - "Canonical block ring with strict continuity, reorg rollback and bounded log dedup."
+  - "Caller-driven live indexer state machine with reconnect backoff and gap backfill."
+  - "Typed ABI event decoding gated on Accepted canonical logs; no transport or OS APIs."
+api:
+  - name: "planner_init"
+    sig: "planner_init :: proc(planner: ^Log_Range_Planner, config: Planner_Config, pending: []Range_Window) -> Planner_Error"
+    brief: "Validates config and arms the planner with caller-owned pending windows."
+  - name: "planner_next_window"
+    sig: "planner_next_window :: proc(planner: ^Log_Range_Planner) -> (window: Range_Window, ok: bool)"
+    brief: "Returns the next inclusive Range_Window when no window is active."
+  - name: "planner_complete_window"
+    sig: "planner_complete_window :: proc(planner: ^Log_Range_Planner, widen := true) -> Planner_Error"
+    brief: "Retires the active window and optionally widens the span."
+  - name: "planner_split_window"
+    sig: "planner_split_window :: proc(planner: ^Log_Range_Planner) -> Planner_Error"
+    brief: "Halves the active window and records the upper half as pending."
+  - name: "planner_destroy"
+    sig: "planner_destroy :: proc(planner: ^Log_Range_Planner)"
+    brief: "Clears planner state; borrowed pending storage is not freed."
+  - name: "window_filter"
+    sig: "window_filter :: proc(window: Range_Window, base: rpc.Log_Filter = {}) -> rpc.Log_Filter"
+    brief: "Builds an rpc.Log_Filter with the window's block bounds."
+  - name: "cursor_init_at"
+    sig: "cursor_init_at :: proc(cursor: ^Canonical_Cursor, blocks: []Canonical_Block, seen: []Log_Key, anchor: Canonical_Block) -> Cursor_Error"
+    brief: "Seeds the canonical cursor with anchor inside caller-owned storage."
+  - name: "cursor_init"
+    sig: "cursor_init :: proc(cursor: ^Canonical_Cursor, blocks: []Canonical_Block, seen: []Log_Key, anchor: rpc.Block_Header) -> Cursor_Error"
+    brief: "Seeds the cursor from an rpc.Block_Header anchor."
+  - name: "cursor_destroy"
+    sig: "cursor_destroy :: proc(cursor: ^Canonical_Cursor)"
+    brief: "Resets cursor state without freeing caller-owned slices."
+  - name: "cursor_apply_block"
+    sig: "cursor_apply_block :: proc(cursor: ^Canonical_Cursor, block: Canonical_Block) -> Block_Event"
+    brief: "Applies one canonical block and reports append, gap, reorg or error."
+  - name: "cursor_observe_header"
+    sig: "cursor_observe_header :: proc(cursor: ^Canonical_Cursor, header: rpc.Block_Header) -> Block_Event"
+    brief: "Converts an rpc header to a Canonical_Block and applies it."
+  - name: "cursor_observe_log"
+    sig: "cursor_observe_log :: proc(cursor: ^Canonical_Cursor, log: rpc.Log) -> Log_Event"
+    brief: "Deduplicates and validates one log against the canonical cursor."
+  - name: "live_init"
+    sig: "live_init :: proc(live: ^Live_Indexer, blocks: []Canonical_Block, seen: []Log_Key, pending: []Range_Window, anchor: Canonical_Block, config: Live_Config) -> Live_Error"
+    brief: "Initializes the live state machine with caller buffers and an anchor block."
+  - name: "live_destroy"
+    sig: "live_destroy :: proc(live: ^Live_Indexer)"
+    brief: "Clears live indexer state; borrowed buffers stay caller-owned."
+  - name: "live_on_disconnect"
+    sig: "live_on_disconnect :: proc(live: ^Live_Indexer) -> (delay_ms: u64, retry: bool)"
+    brief: "Enters Reconnecting and returns bounded exponential backoff."
+  - name: "live_on_reconnected"
+    sig: "live_on_reconnected :: proc(live: ^Live_Indexer, head_block: Canonical_Block) -> Live_Error"
+    brief: "Resets attempts and arms backfill when head is ahead of the tip."
+  - name: "live_next_window"
+    sig: "live_next_window :: proc(live: ^Live_Indexer) -> (window: Range_Window, ok: bool)"
+    brief: "Returns the next inclusive backfill window."
+  - name: "live_active_window"
+    sig: "live_active_window :: proc(live: ^Live_Indexer) -> (window: Range_Window, ok: bool)"
+    brief: "Returns the currently active backfill window lower half."
+  - name: "live_complete_window"
+    sig: "live_complete_window :: proc(live: ^Live_Indexer) -> Planner_Error"
+    brief: "Retires the active backfill window."
+  - name: "live_split_window"
+    sig: "live_split_window :: proc(live: ^Live_Indexer) -> Planner_Error"
+    brief: "Splits the active backfill window on provider range limits."
+  - name: "live_on_header"
+    sig: "live_on_header :: proc(live: ^Live_Indexer, header: rpc.Block_Header) -> Block_Event"
+    brief: "Routes a header through the canonical cursor and returns its transition."
+  - name: "live_rollback_height"
+    sig: "live_rollback_height :: proc(event: Block_Event) -> (height: u64, ok: bool)"
+    brief: "Extracts the common-ancestor height from a Reorg event."
+  - name: "live_on_log"
+    sig: "live_on_log :: proc(live: ^Live_Indexer, log: rpc.Log) -> Log_Event"
+    brief: "Routes a log through the canonical cursor with deduplication."
+  - name: "live_decode_event_log"
+    sig: "live_decode_event_log :: proc(event: Log_Event, ev: abi.Abi_Event, log: rpc.Log, allocator := context.allocator) -> Live_Decode_Result"
+    brief: "Decodes ABI values only for an Accepted canonical log event."
+ai:
+  purpose: "Plan bounded eth_getLogs ranges and maintain caller-owned canonical block and log state for an EVM indexer."
+  use_when: "Use when an application already owns polling or subscriptions and needs deterministic range planning, reorg-aware canonical cursors, deduplication or typed ABI log decoding with no hidden I/O."
+  not_when: "Not for transport, WebSocket subscriptions, RPC retries or persistent chain storage; use onaz:chain/evm/rpc and the host's own loop and persistence."
+  memory: "The planner, cursor and live indexer allocate nothing; caller-owned block, dedup and pending-window slices must outlive the state and are not freed by destroy procs. Only live_decode_event_log allocates ABI values with its allocator; release them with abi.values_destroy(values, allocator)."
+  errors: "Planner_Error, Cursor_Error and Live_Error report invalid config, range, span, buffer, anchor and state failures. Log events carry Log_Event_Kind and live_decode_event_log returns status Ok, Not_Accepted or Abi_Error with abi_error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:chain/evm/indexer"
+
+    main :: proc() {
+    	planner: indexer.Log_Range_Planner
+    	pending: [2]indexer.Range_Window
+    	cfg := indexer.Planner_Config{from_block = 100, to_block = 125, max_span = 10, min_span = 1}
+    	if err := indexer.planner_init(&planner, cfg, pending[:]); err != .None { panic("init failed") }
+    	defer indexer.planner_destroy(&planner)
+    	w, ok := indexer.planner_next_window(&planner)
+    	if !ok { panic("no window") }
+    	fmt.printfln("window: %d..%d", w.from_block, w.to_block)
+    	if cerr := indexer.planner_complete_window(&planner); cerr != .None { panic("complete failed") }
+    	filter := indexer.window_filter(w)
+    	_ = filter
+    }
+  mistakes:
+    - "Letting caller block, dedup or pending slices expire -> keep all backing slices alive for the lifetime of the planner, cursor or live indexer."
+    - "Decoding logs before checking acceptance -> call live_decode_event_log only with an Accepted canonical Log_Event and check Live_Decode_Status."
+    - "Assuming live_on_log can mutate during Needs_Resync -> resync first; both header and log routing return Needs_Resync without mutating cursor or dedup state."

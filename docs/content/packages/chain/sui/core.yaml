@@ -33,7 +33,7 @@ api:
       arrays; wipe with keypair_wipe on every exit path.
     example: |
       kp, err := sui.keypair_from_mnemonic(mnemonic, "")
-      if err == .None { defer sui.keypair_wipe(&kp) }
+      defer if err == .None { sui.keypair_wipe(&kp) }
   - name: "keypair_address"
     sig: "keypair_address :: proc(kp: Keypair) -> Address"
     brief: "Derives the Sui address for a keypair."
@@ -50,7 +50,8 @@ api:
       rejects empty, >64 digits or invalid hex. Address is distinct [32]u8.
     example: |
       addr, err := sui.address_from_hex("0xa2d14fad...")
-      _ = addr; _ = err
+      _ = addr
+      _ = err
   - name: "address_to_hex"
     sig: "address_to_hex :: proc(addr: Address, allocator := context.allocator) -> string"
     brief: "Formats an address as 0x plus 64 lowercase hex digits."
@@ -71,7 +72,7 @@ api:
       transaction_data_destroy. gas_coins slice is borrowed.
     example: |
       tx, err := sui.pay_sui(sender, recipient, 1_000, gas_coins, 1_000, 1_000_000)
-      if err == .None { defer sui.transaction_data_destroy(&tx) }
+      defer if err == .None { sui.transaction_data_destroy(&tx) }
   - name: "transaction_bytes"
     sig: "transaction_bytes :: proc(tx: Transaction_Data, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes TransactionData to BCS bytes."
@@ -81,7 +82,7 @@ api:
       bytes with "TransactionData::" prefix and BLAKE2b-256.
     example: |
       raw, err := sui.transaction_bytes(tx)
-      if err == .None { defer delete(raw) }
+      defer if err == .None { delete(raw) }
   - name: "transaction_digest"
     sig: "transaction_digest :: proc(tx: Transaction_Data, allocator := context.allocator) -> (string, Error)"
     brief: "Computes the Base58 transaction digest."
@@ -91,7 +92,7 @@ api:
       exposes the raw 32-byte digest.
     example: |
       digest, err := sui.transaction_digest(tx)
-      if err == .None { defer delete(digest) }
+      defer if err == .None { delete(digest) }
   - name: "sign_transaction"
     sig: "sign_transaction :: proc(kp: Keypair, tx_bytes: []u8, allocator := context.allocator) -> (string, Error)"
     brief: "Signs transaction bytes and returns a base64 serialized signature."
@@ -101,7 +102,7 @@ api:
       Caller frees the string with allocator.
     example: |
       sig, err := sui.sign_transaction(kp, tx_bytes)
-      if err == .None { defer delete(sig) }
+      defer if err == .None { delete(sig) }
   - name: "intent_digest"
     sig: "intent_digest :: proc(scope: Intent_Scope, payload: []u8) -> [32]u8"
     brief: "Computes a Sui intent digest over BCS payload bytes."
@@ -125,4 +126,50 @@ example: |
   defer delete(tx_bytes)
   sig, sig_err := sui.sign_transaction(kp, tx_bytes)
   defer delete(sig)
-  _ = err; _ = tx_err; _ = bytes_err; _ = sig_err
+  _ = err
+  _ = tx_err
+  _ = bytes_err
+  _ = sig_err
+ai:
+  purpose: "Pure-Odin Sui primitives for Ed25519 keypairs, Sui addresses and Bech32 suiprivkey, intent signing, and BCS TransactionData V1 encoding and digests."
+  use_when: "Use to derive Sui keypairs, parse or format addresses and private keys, build pay_sui transactions, encode or decode BCS TransactionData, compute digests and sign or verify transaction and personal messages."
+  not_when: "Not for RPC calls or wallet storage; use chain/sui/rpc for JSON-RPC and chain/wallet for encrypted wallet files."
+  memory: "Keypairs contain plain secret bytes; call keypair_wipe on every copy, including values passed by value to signing helpers. Returned Transaction_Data values are freed with transaction_data_destroy; decoded structures use matching destroy procs. Returned strings and byte slices are caller-owned; free with delete(result, allocator). Bech32 decode wipes secret temporaries."
+  errors: "Error is an enum covering Invalid_Hex, Invalid_Address_Length, Invalid_Digest_Length, Invalid_Privkey_Prefix, Invalid_Privkey_Length, Invalid_Privkey_Flag, Invalid_Bech32, Invalid_Mnemonic, Invalid_Derivation, Crypto_Failed, Invalid_Signature, Signature_Bad_Flag, Signature_Bad_Length, Invalid_Base64, Invalid_Transaction_Data, BCS bounds, UTF8 or variant errors, Buffer_Too_Small and Alloc_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import sui "onaz:chain/sui/core"
+
+    main :: proc() { // Known test mnemonic: examples only.
+    	kp, kerr := sui.keypair_from_mnemonic(
+    		"test test test test test test test test test test test junk", "",
+    	)
+    	if kerr != .None { return }
+    	defer sui.keypair_wipe(&kp)
+    	addr := sui.keypair_address(kp)
+    	addr_text := sui.address_to_hex(addr)
+    	defer delete(addr_text)
+    	gas_coins := [1]sui.Object_Ref{}
+    	tx, txerr := sui.pay_sui(addr, addr, 1_000, gas_coins[:], 1_000, 1_000_000)
+    	if txerr != .None { return }
+    	defer sui.transaction_data_destroy(&tx)
+    	tx_bytes, berr := sui.transaction_bytes(tx)
+    	if berr != .None { return }
+    	defer delete(tx_bytes)
+    	digest, derr := sui.transaction_digest(tx)
+    	if derr != .None { return }
+    	defer delete(digest)
+    	sig, serr := sui.sign_transaction(kp, tx_bytes)
+    	if serr != .None { return }
+    	defer delete(sig)
+    	ok, verr := sui.verify_transaction_signature(kp.public_key, tx_bytes, sig)
+    	fmt.println(addr_text, digest, "verified:", ok && verr == .None)
+    }
+  mistakes:
+    - "Forgetting to wipe a keypair copy after signing -> signing helpers take Keypair by value; wipe caller copies with keypair_wipe and keep lifetimes short."
+    - "Deleting fields inside a Transaction_Data separately -> use the recursive destroy proc once on the owning value."
+    - "Confusing TransactionData digests with personal messages -> transaction signing uses intent scope 0; personal messages use scope 3 with BCS bytes."
+    - "Assuming invalid Bech32 input keeps secret bytes -> decode errors map to Error and temporaries are wiped on every path."

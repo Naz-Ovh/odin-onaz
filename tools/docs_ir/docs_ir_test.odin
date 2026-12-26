@@ -181,6 +181,20 @@ path: "lib/gfx/canvas"
 brief: "2D drawing."
 platforms: [linux, windows]
 wasm_safe: true
+ai:
+  purpose: "Example canvas package."
+  use_when: "When testing documentation fixtures."
+  not_when: "Never for production code."
+  memory: "Caller owns the pixel buffer."
+  errors: "No proc returns an error value."
+  example_runs: false
+  example: |
+    package main
+
+    main :: proc() {}
+  mistakes:
+    - "Wrong habit -> right way."
+    - "Other wrong habit -> other right way."
 `
 
 @(private)
@@ -216,6 +230,23 @@ write_file_under :: proc(root, rel, content: string) -> bool {
 		}
 	}
 	return os.write_entire_file(path, content) == nil
+}
+
+@(private)
+VALID_TEST_AI_MISTAKES := [2]string{"Wrong habit -> right way.", "Other wrong habit -> other right way."}
+
+@(private)
+valid_test_ai_guide :: proc() -> Ai_Guide {
+	return Ai_Guide{
+		purpose = "Example package.",
+		use_when = "When testing documentation fixtures.",
+		not_when = "Never for production code.",
+		memory = "Caller owns storage.",
+		errors = "Errors are returned by value.",
+		example_runs = false,
+		example = "package main\n\nmain :: proc() {}\n",
+		mistakes = VALID_TEST_AI_MISTAKES[:],
+	}
 }
 
 @(private)
@@ -437,6 +468,7 @@ test_validation_errors :: proc(t: ^testing.T) {
 			status = "stable",
 			platforms = platforms[:],
 			wasm_safe = true,
+			ai = valid_test_ai_guide(),
 		},
 	}
 	groups := [1]Package_Group{
@@ -620,6 +652,7 @@ test_nested_validation :: proc(t: ^testing.T) {
 			status = "stable",
 			platforms = platforms[:],
 			guide = "child",
+			ai = valid_test_ai_guide(),
 		},
 	}
 	groups := [1]Package_Group{
@@ -713,5 +746,3 @@ test_details_and_example_exports :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(gen_text, api.details))
 	testing.expect(t, strings.contains(gen_text, api.example))
 }
-
-

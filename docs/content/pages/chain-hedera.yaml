@@ -110,8 +110,8 @@ blocks:
         lang: odin
         do: |
           info, err := mirror.account_info(&c, "0.0.2")
-          if err == nil {
-            defer mirror.account_info_destroy(&info)
+          defer if err == nil {
+            mirror.account_info_destroy(&info)
           } else {
             mirror.error_destroy(&err)
           }

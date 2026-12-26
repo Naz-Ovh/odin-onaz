@@ -32,7 +32,7 @@ api:
     details: >-
       Serializes the protected header (alg, typ JWT, optional kid) and
       signs payload_json with the selected algorithm and key variant.
-      Returns bytes written or Buffer_Too_Small/Invalid_Key/Out_Of_Memory.
+      Returns bytes written or Buffer_Too_Small/Invalid_Key/Unsupported_Algorithm.
       Header JSON uses a fixed stack buffer; signature scratch is stack
       allocated and wiped.
     example: |
@@ -48,7 +48,7 @@ api:
       allocator). Validates algorithm/key compatibility before signing.
     example: |
       tok, err := jwt.sign_payload(.HS256, key, payload_bytes, "", context.allocator)
-      if err == .None { defer delete(tok) }
+      defer if err == .None { delete(tok) }
   - name: "sign_claims"
     sig: "sign_claims :: proc(alg: Algorithm, key: Key, claims: Claims, kid := \"\", allocator := context.allocator) -> (string, Error)"
     brief: "Serializes registered claims to JSON and returns an owned signed token."
@@ -60,7 +60,7 @@ api:
       tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
         iss = "issuer", sub = "user-1", exp = 2000000000, has_exp = true,
       }, "kid-1")
-      if err == .None { defer delete(tok) }
+      defer if err == .None { delete(tok) }
   - name: "verify_into"
     sig: "verify_into :: proc(token: string, expected_alg: Algorithm, key: Key, payload_buf: []u8, opts := DEFAULT_VERIFY_OPTIONS) -> (header: Header, claims: Claims, payload_json: []u8, err: Error)"
     brief: "Verifies a token with zero heap allocations into caller buffers."
@@ -74,7 +74,10 @@ api:
     example: |
       payload_buf: [512]u8
       hdr, claims, payload_json, err := jwt.verify_into(token, .HS256, key, payload_buf[:], opts)
-      _ = hdr; _ = claims; _ = payload_json; _ = err
+      _ = hdr
+      _ = claims
+      _ = payload_json
+      _ = err
   - name: "verify"
     sig: "verify :: proc(token: string, expected_alg: Algorithm, key: Key, opts := DEFAULT_VERIFY_OPTIONS, allocator := context.allocator) -> (vt: Verified_Token, err: Error)"
     brief: "Verifies a token and returns an owned Verified_Token."
@@ -103,7 +106,8 @@ api:
       }
       claims: My_Claims
       hdr, err := jwt.verify_unmarshal(token, .HS256, key, &claims, opts)
-      _ = hdr; _ = err
+      _ = hdr
+      _ = err
   - name: "jwks_parse"
     sig: "jwks_parse :: proc(json_bytes: []u8, allocator := context.allocator) -> (Jwks, Error)"
     brief: "Parses an RFC 7517 JWKS document and owns all embedded keys."
@@ -114,7 +118,7 @@ api:
       jwks_destroy. Missing keys or malformed members return typed errors.
     example: |
       jwks, err := jwt.jwks_parse(json_bytes)
-      if err == .None { defer jwt.jwks_destroy(&jwks) }
+      defer if err == .None { jwt.jwks_destroy(&jwks) }
   - name: "jwks_find_kid"
     sig: "jwks_find_kid :: proc(jwks: ^Jwks, kid: string) -> (jwk: Jwk, found: bool)"
     brief: "Returns the first parsed JWK with a matching key id."
@@ -141,13 +145,52 @@ api:
 example: |
   import jwt "onaz:crypto/jwt"
 
-  secret := transmute([]u8)string("my-hmac-secret-key-0123456789abcdef")
+  secret := transmute([]u8)string("my-hmac-secret-key-0123456789abcdef") // test key
   key := jwt.Key(jwt.hmac_key_prepare(secret))
   tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
       iss = "issuer", sub = "user-1", exp = 2000000000, has_exp = true,
   }, "kid-1")
-  if err == .None { defer delete(tok) }
+  defer if err == .None { delete(tok) }
   opts := jwt.DEFAULT_VERIFY_OPTIONS
   opts.now_unix = 1700000000
   vt, verr := jwt.verify(tok, .HS256, key, opts)
-  if verr == .None { defer jwt.verified_token_destroy(&vt) }
+  defer if verr == .None { jwt.verified_token_destroy(&vt) }
+ai:
+  purpose: "Sign and verify compact JWT/JWS tokens over 12 algorithms and parse JWKS keys; HMAC tag checks use constant-time compare while parsing is not constant time."
+  use_when: "Use when you own keys and trust policy, must pin the expected algorithm, or need zero-allocation verify_into/sign_into and JWKS conversion."
+  not_when: "Not for JWE encryption, alg none, remote JWKS fetching, key storage or policy beyond exp/nbf/iss/aud/sub validation; use a key service and explicit claim checks."
+  memory: "sign_into and verify_into write caller buffers; verify_into returned strings and payload_json are views into payload_buf. Allocating APIs return owned values released by verified_token_destroy, jwks_destroy or delete; JWK keys borrow their Jwks. HMAC keys borrow caller secret bytes."
+  errors: "Error: None, Malformed_Token, Invalid_Base64, Invalid_Header, Invalid_Payload, Unsupported_Algorithm, Algorithm_Mismatch, Invalid_Key, Invalid_Signature, Expired, Not_Yet_Valid, Invalid_Issuer, Invalid_Audience, Invalid_Subject, Key_Not_Found, Buffer_Too_Small or Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import jwt "onaz:crypto/jwt"
+
+    main :: proc() {
+    	// Test key: HMAC secret for this example only.
+    	secret := transmute([]u8)string("test-only-hmac-secret-0123456789abcdef")
+    	key := jwt.Key(jwt.hmac_key_prepare(secret))
+    	tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
+    		sub = "user-1", exp = 2000000000, has_exp = true,
+    	}, "", context.allocator)
+    	if err != nil {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer delete(tok, context.allocator)
+    	opts := jwt.DEFAULT_VERIFY_OPTIONS
+    	opts.now_unix = 1700000000
+    	vt, verr := jwt.verify(tok, .HS256, key, opts)
+    	if verr != nil {
+    		fmt.eprintln(verr)
+    		return
+    	}
+    	defer jwt.verified_token_destroy(&vt)
+    	fmt.println(vt.claims.sub)
+    }
+  mistakes:
+    - "Trusting the alg header instead of pinning expected_alg -> always pass expected_alg and the matching key family to verify_into or verify."
+    - "Using a claim view after payload_buf is reused -> copy strings before the buffer goes away."
+    - "Forgetting to free owned results -> destroy Verified_Token or Jwks, and delete strings returned by allocating sign procs."

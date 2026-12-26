@@ -11,7 +11,8 @@ details: >-
   header injection. The sans-I/O protocol core parses commands and
   multiline replies, dot-stuffs/unstuffs DATA transparently and runs the
   Server_Session state machine. A thin onaz:net/loop server hosts one
-  bounded session per connection.
+  bounded session per connection. TLS uses core:crypto/tls, which offers
+  X25519MLKEM768 by default; there is no switch.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -33,7 +34,7 @@ api:
     example: |
       err := smtp.send_mail(smtp.Config{
         host = "smtp.example.com", port = 587,
-        username = "user", password = "secret", tls_mode = .StartTLS,
+        username = "user", password = os.get_env("SMTP_PASSWORD", context.allocator), tls_mode = .StartTLS,
       }, smtp.Message{
         from = "user@example.com", to = []string{"to@example.com"},
         subject = "Hello", text_body = "Body",
@@ -49,7 +50,7 @@ api:
       smtp.client_send(&c, msg) or_return
   - name: "client_send"
     sig: "client_send :: proc(c: ^Client, msg: Message) -> Error"
-    brief: "Sends one Message through an open client, building and DATA-streaming MIME."
+    brief: "Builds the MIME message, dot-stuffs it and sends DATA through an open client."
   - name: "client_noop"
     sig: "client_noop :: proc(c: ^Client) -> Error"
     brief: "Sends NOOP and checks the reply."
@@ -107,11 +108,14 @@ api:
     brief: "Initializes a loop-backed SMTP server on the calling thread."
     details: "Server_Options: hostname, max_message_bytes, max_recipients, max_command_bytes, enable_starttls, capacity, max_backpressure, max_output_bytes."
     example: |
+      import "core:net"
       s: smtp.Server
-      smtp.server_start(&s, smtp.Server_Options{enable_starttls = true}, cbs,
-        net.Endpoint{address = net.IP4_Loopback, port = 2525}) or_return
-      defer smtp.server_destroy(&s)
-      _ = smtp.server_run(&s)
+      err := smtp.server_init(&s, smtp.Server_Options{enable_starttls = true}, cbs)
+      if err == .None {
+        defer smtp.server_destroy(&s)
+        _ = smtp.server_listen(&s, net.Endpoint{address = net.IP4_Loopback, port = 2525})
+        _ = smtp.server_run(&s)
+      }
   - name: "server_start"
     sig: "server_start :: proc(s: ^Server, options: Server_Options, callbacks: Server_Callbacks, ep: net.Endpoint, allocator := context.allocator, reuse_port := false) -> loop.Error"
     brief: "Initializes and listens in one call."
@@ -131,8 +135,11 @@ api:
     sig: "server_destroy :: proc(s: ^Server)"
     brief: "Closes the listener and all sessions and frees server state."
 example: |
+  import "core:os"
   import smtp "onaz:net/smtp"
 
+  smtp_password := os.get_env("SMTP_PASSWORD", context.allocator)
+  defer delete(smtp_password, context.allocator)
   msg := smtp.Message{
     from = "sender@example.com",
     to = []string{"to@example.com"},
@@ -143,7 +150,46 @@ example: |
     host = "smtp.example.com",
     port = 587,
     username = "user",
-    password = "secret",
+    password = smtp_password,
     tls_mode = .StartTLS,
   }, msg)
   _ = err
+ai:
+  purpose: "Send SMTP mail with TLS/AUTH, build RFC 5322 MIME messages, and run the sans-I/O SMTP protocol or loop-backed server."
+  use_when: "Use for blocking mail delivery, MIME message construction with attachments and encoded headers, or parsing SMTP commands/replies and driving the server session state machine."
+  not_when: "Not for async SMTP clients or full SASL mechanisms; use your own loop driver when async is required, and use a dedicated mail service or library for capabilities beyond AUTH PLAIN/LOGIN."
+  memory: "send_mail owns a temporary Client; client_connect pairs with client_quit/client_close, which frees and zeroes buffers. build_mime, dot_stuff and dot_unstuff_feed append to caller buffers with their allocator. Server_Session and loop Server own buffers and are destroyed with their destroy procs."
+  errors: "Error: None, Invalid_Argument, Header_Injection, Protocol_Error, Auth_Failed, Tls_Required, Tls_Error, Rejected_Sender, Rejected_Recipient, Message_Too_Large, Io_Error, Timeout, Closed or Out_Of_Memory. Loop server procs return loop.Error."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:os"
+    import "onaz:net/smtp"
+
+    main :: proc() {
+    	password, found := os.lookup_env("SMTP_PASSWORD", context.allocator)
+    	if !found {
+    		fmt.eprintln("set SMTP_PASSWORD")
+    		return
+    	}
+    	defer delete(password, context.allocator)
+    	msg := smtp.Message{
+    		from = "sender@example.com", to = []string{"to@example.com"},
+    		subject = "Hello", text_body = "Body",
+    	}
+    	err := smtp.send_mail(smtp.Config{
+    		host = "smtp.example.com", port = 587, username = "user",
+    		password = password, tls_mode = .StartTLS,
+    	}, msg)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.println("sent")
+    }
+  mistakes:
+    - "Sending credentials over plaintext SMTP -> use StartTLS or Implicit_TLS; plaintext auth requires an explicit allow_insecure_auth opt-in."
+    - "Passing CR/LF in headers, addresses or filenames -> build_mime rejects them with Header_Injection; sanitize caller input first."
+    - "Forgetting to close a reusable Client -> pair client_connect with client_quit or client_close on every path."

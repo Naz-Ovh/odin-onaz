@@ -5,8 +5,8 @@ brief: "Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verificatio
 details: >-
   Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verification,
   Base32 secret helpers and otpauth:// URI parsing/formatting. Imports only
-  core:crypto, core:mem and base:runtime, so it is WASM-safe with no OS or
-  network dependency. Code generation, verification, formatting and Base32
+  core:crypto (including hash/hmac), core:mem and base:runtime, so it is
+  WASM-safe with no OS or network dependency. Code generation, verification, formatting and Base32
   encode/decode run on the stack with zero heap allocations, writing into
   caller buffers. DEFAULT_OPTIONS is SHA1, 6 digits and 30-second period;
   zero digits/period normalize to 6/30 and accepted digits are 6..8.
@@ -37,7 +37,8 @@ api:
       code, err := totp.totp_code(code_buf[:], secret, 59, totp.Options{
         algorithm = .SHA1, digits = 8, period = 30,
       })
-      _ = code; _ = err
+      _ = code
+      _ = err
   - name: "hotp_code"
     sig: "hotp_code :: proc(buf: []u8, secret: []u8, counter: u64, algorithm := Algorithm.SHA1, digits: u8 = 6) -> (string, Error)"
     brief: "Generates an HOTP code for an explicit counter into buf."
@@ -48,7 +49,8 @@ api:
     example: |
       code_buf: [6]u8
       code, err := totp.hotp_code(code_buf[:], secret, 0, .SHA1, 6)
-      _ = code; _ = err
+      _ = code
+      _ = err
   - name: "verify_totp"
     sig: "verify_totp :: proc(secret: []u8, code: string, unix_time: i64, opts := DEFAULT_OPTIONS, skew: u64 = 1) -> (matched_step: i64, ok: bool, err: Error)"
     brief: "Verifies a TOTP code across the full skew window without early exit."
@@ -61,7 +63,9 @@ api:
       matched, ok, err := totp.verify_totp(secret, code, 59, totp.Options{
         algorithm = .SHA1, digits = 8, period = 30,
       }, 1)
-      _ = matched; _ = ok; _ = err
+      _ = matched
+      _ = ok
+      _ = err
   - name: "verify_hotp"
     sig: "verify_hotp :: proc(secret: []u8, code: string, counter: u64, algorithm := Algorithm.SHA1, digits: u8 = 6, lookahead: u64 = 0) -> (matched_counter: u64, ok: bool, err: Error)"
     brief: "Verifies an HOTP code across counter..=counter+lookahead without early exit."
@@ -71,7 +75,9 @@ api:
       candidate stepping; invalid code shape returns Invalid_Code.
     example: |
       matched, ok, err := totp.verify_hotp(secret, code, 0, .SHA1, 6, 10)
-      _ = matched; _ = ok; _ = err
+      _ = matched
+      _ = ok
+      _ = err
   - name: "decode_base32_secret"
     sig: "decode_base32_secret :: proc(b32: string, dst: []u8) -> (n: int, err: Error)"
     brief: "Decodes a tolerant RFC 4648 Base32 secret into dst with no heap allocation."
@@ -83,7 +89,8 @@ api:
     example: |
       secret_buf: [32]u8
       n, err := totp.decode_base32_secret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret_buf[:])
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "encode_base32_secret"
     sig: "encode_base32_secret :: proc(secret: []u8, dst: []u8) -> (string, Error)"
     brief: "Encodes a secret as unpadded uppercase RFC 4648 Base32."
@@ -93,7 +100,8 @@ api:
     example: |
       b32_buf: [64]u8
       text, err := totp.encode_base32_secret(secret, b32_buf[:])
-      _ = text; _ = err
+      _ = text
+      _ = err
   - name: "parse_uri"
     sig: "parse_uri :: proc(uri: string, allocator := context.allocator) -> (Otp_Auth_Uri, Error)"
     brief: "Parses an otpauth:// URI into an owned Otp_Auth_Uri."
@@ -106,7 +114,7 @@ api:
       cases return Invalid_Uri/Invalid_Secret/error.
     example: |
       uri, err := totp.parse_uri("otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQ&issuer=Example")
-      if err == .None { defer totp.uri_destroy(&uri) }
+      defer if err == .None { totp.uri_destroy(&uri) }
   - name: "uri_destroy"
     sig: "uri_destroy :: proc(u: ^Otp_Auth_Uri, allocator := context.allocator)"
     brief: "Frees owned fields of a parsed URI and wipes the secret."
@@ -120,18 +128,53 @@ api:
     brief: "Allocates the canonical otpauth URI for u."
     details: >-
       Validates non-empty secret, digits 6..8, non-zero TOTP period and
-      valid algorithm; percent-encodes issuer/account/query values and
-      emits uppercase unpadded Base32 secret. Caller deletes the returned
-      string with allocator.
+      valid algorithm; percent-encodes issuer and account and emits an
+      uppercase unpadded Base32 secret. Caller deletes the returned string
+      with allocator.
     example: |
       text, err := totp.format_uri(uri)
-      if err == .None { defer delete(text) }
+      defer if err == .None { delete(text) }
 example: |
   import "onaz:crypto/totp"
 
-  secret := transmute([]u8)string("12345678901234567890")
+  secret := transmute([]u8)string("12345678901234567890") // Test key: RFC 6238 vector.
   code_buf: [8]u8
   code, err := totp.totp_code(code_buf[:], secret, 59, totp.Options{digits = 8})
-  _ = code; _ = err
+  _ = code
+  _ = err
   matched, ok, verr := totp.verify_totp(secret, code, 59, totp.Options{digits = 8}, 1)
-  _ = matched; _ = ok; _ = verr
+  _ = matched
+  _ = ok
+  _ = verr
+ai:
+  purpose: "Generate and verify RFC 4226 HOTP and RFC 6238 TOTP codes, Base32 secrets and otpauth URIs; verify evaluates the full window with constant-time code comparison."
+  use_when: "Use on servers or clients that own OTP secret storage, replay/counter state and user enrollment, and need stack-only code generation or otpauth URI parsing."
+  not_when: "Not as a complete authentication system or secret store; use a vault for secrets and your session layer for replay protection and enrollment policy. Generation and URI parsing are not constant time."
+  memory: "Code generation, verification and Base32 helpers write caller buffers and allocate nothing. parse_uri allocates issuer, account and secret; release with uri_destroy, which wipes the secret. format_uri allocates a caller-owned string; wipe caller secrets and OTP inputs after use."
+  errors: "Error: None, Invalid_Secret, Invalid_Digits, Invalid_Period, Invalid_Code, Invalid_Uri, Buffer_Too_Small or Out_Of_Memory. A well-formed verify mismatch returns (0, false, .None)."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:crypto/totp"
+
+    main :: proc() {
+    	// Test key and time from the RFC 6238 SHA-1 vector.
+    	secret := transmute([]u8)string("12345678901234567890")
+    	code_buf: [8]u8
+    	code, err := totp.totp_code(code_buf[:], secret, 59, totp.Options{digits = 8})
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	matched, ok, verr := totp.verify_totp(secret, code, 59, totp.Options{digits = 8}, 1)
+    	if verr != .None || !ok {
+    		return
+    	}
+    	fmt.println(code, matched)
+    }
+  mistakes:
+    - "Returning success on any Error from verify -> a correct code is verified only when verr == .None and ok is true; mismatch is (0, false, .None)."
+    - "Storing OTP secrets in parsed URI fields without wiping -> call uri_destroy and erase your own secret buffers."
+    - "Using a short output buffer or empty secret -> check Buffer_Too_Small/Invalid_Secret and size buffers for the chosen digits."

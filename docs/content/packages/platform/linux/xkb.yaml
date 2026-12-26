@@ -4,9 +4,9 @@ path: "lib/platform/linux/xkb"
 brief: "Lazy libxkbcommon wrapper for keymap, key translation, modifiers, layouts, and compose sequences."
 details: >-
   Lazy libxkbcommon wrapper loaded through core:dynlib with no link-time
-  dependency. load resolves library symbols and initializes state; keymaps
-  come from a Wayland fd with set_keymap_fd or layout names with
-  set_keymap_names. key translates a Wayland keycode to keysym and UTF-8
+  dependency. load resolves library symbols and creates the xkb context;
+  keymaps and input state come from a Wayland fd with set_keymap_fd or layout
+  names with set_keymap_names. key translates a Wayland keycode to keysym and UTF-8
   text; update_mods mirrors depressed/latched/locked/group; modifiers,
   locks, layout groups and repeat flags expose state; compose sequences use
   compose_feed with best-effort locale table installation. On non-Linux the
@@ -25,9 +25,10 @@ api:
     sig: "load :: proc(k: ^Keyboard) -> Error"
     brief: "Loads the xkbcommon library and initializes the keyboard state."
     details: >-
-      Resolves required xkbcommon symbols through core:dynlib and creates
-      context/keymap/state objects. Returns Xkb_Error.Library_Missing or
-      Symbol_Missing when the desktop lacks the library; unload releases it.
+      Resolves required xkbcommon symbols through core:dynlib and creates the
+      xkb context; install a keymap afterwards with set_keymap_fd or
+      set_keymap_names. Returns Xkb_Error.Library_Missing or Symbol_Missing
+      when the desktop lacks the library; unload releases it.
     example: |
       kb: xkb.Keyboard
       if err := xkb.load(&kb); err != nil { return }
@@ -66,7 +67,8 @@ api:
     example: |
       text_buf: [32]u8
       sym, text := xkb.key(&kb, keycode, text_buf[:])
-      _ = sym; _ = text
+      _ = sym
+      _ = text
   - name: "update_mods"
     sig: "update_mods :: proc(k: ^Keyboard, depressed, latched, locked, group: u32)"
     brief: "Updates modifier masks and active layout group from Wayland events."
@@ -86,7 +88,9 @@ api:
       clears in-progress state.
     example: |
       status, sym, text := xkb.compose_feed(&kb, keysym, text_buf[:])
-      _ = status; _ = sym; _ = text
+      _ = status
+      _ = sym
+      _ = text
 example: |
   import "onaz:platform/linux/xkb"
 
@@ -95,4 +99,31 @@ example: |
   defer xkb.unload(&kb)
   text_buf: [32]u8
   sym, text := xkb.key(&kb, keycode, text_buf[:])
-  _ = sym; _ = text
+  _ = sym
+  _ = text
+ai:
+  purpose: "Wrap libxkbcommon lazily for keymap installation, keycode-to-keysym and text translation, modifiers, locks, layouts and compose sequences on Linux."
+  use_when: "Use on Linux Wayland clients when translating compositor keycodes into keysyms and UTF-8 text, tracking modifier masks and lock state, or handling dead-key compose."
+  not_when: "Not on Windows or macOS and not for raw keyboard device access; use platform backend input events or OS APIs for those."
+  memory: "Keyboard owns the loaded libxkbcommon library, keymap, state and compose objects; load once and call unload to release everything. key and compose_feed return text slices into caller buf; modifiers and locks are values. Compose locale tables are library/process state."
+  errors: "Error is a union #shared_nil of Xkb_Error and linux.Errno. Xkb_Error covers Library_Missing, Symbol_Missing, Context_Failed, Keymap_Failed, Compose_Failed, Bad_Layout and Unsupported on the stub."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:platform/linux/xkb"
+
+    main :: proc() {
+    	kb: xkb.Keyboard
+    	if err := xkb.load(&kb); err != nil { return }
+    	defer xkb.unload(&kb)
+    	buf: [32]u8
+    	sym, text := xkb.key(&kb, u32(30), buf[:])
+    	fmt.println(sym, text)
+    }
+  mistakes:
+    - "Calling key or compose_feed before load succeeds -> check the returned Error; an unloaded Keyboard returns zero values."
+    - "Passing a keymap fd without the mapped file size -> set_keymap_fd maps size bytes from the fd and closes it; use the size from wl_keyboard.keymap."
+    - "Replacing the keymap without updating modifiers -> call update_mods with the current Wayland depressed/latched/locked/group masks afterwards."
+    - "Treating a pending compose dead key as committed text -> compose_feed returns Composing with no text; wait for the next key or reset_compose."

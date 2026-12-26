@@ -48,4 +48,35 @@ example: |
   addr := types.address_from_uncompressed_pubkey(pub64)
   cs := types.address_to_checksum(addr)
   defer delete(cs)
-  _ = one_ether; _ = err
+  _ = one_ether
+  _ = err
+ai:
+  purpose: "Stack-allocated EVM primitives for U256, I256, addresses, hashes, Keccak-256, signatures, units and EIP-55 checksums."
+  use_when: "Use for fixed-size EVM arithmetic, decimal and hex formatting, unit conversion, address parsing and checksum strings, hashes and signature low-S checks."
+  not_when: "Not for ABI encoding, transaction envelopes, RPC or signing keys; use chain/evm/abi, chain/evm/tx, chain/evm/rpc and chain/evm/signer for those."
+  memory: "U256, I256, Address, Hash, Bloom and Signature are fixed-size stack values with no allocation. Every *_buf proc writes caller storage and allocates nothing; allocating wrappers such as format_units, address_to_checksum and hash_to_hex return caller-owned strings freed with delete and the same allocator."
+  errors: "Error is an enum with Invalid_Hex, Invalid_Length, Invalid_Checksum, Invalid_Decimal, Overflow, Underflow, Divide_By_Zero, Invalid_Signature, High_S, Invalid_V and Buffer_Too_Small across fallible codecs and checks."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	amount, err := types.parse_units("1.25", u8(types.Unit.Ether))
+    	if err != .None { return }
+    	text := types.format_units(amount, u8(types.Unit.Ether))
+    	defer delete(text)
+    	addr, aerr := types.address_from_hex("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045")
+    	if aerr != .None { return }
+    	cs := types.address_to_checksum(addr)
+    	defer delete(cs)
+    	hash := types.keccak256(transmute([]u8)string("hello"))
+    	fmt.printf("%s %s %x\n", text, cs, hash)
+    }
+  mistakes:
+    - "Trusting address_from_hex to enforce checksum casing on lowercase input -> lowercase and uppercase are accepted as-is; use address_from_hex_eip55 or address_is_valid_checksum when checksum casing matters."
+    - "Using allocating string wrappers in hot loops -> use *_buf forms such as format_units_buf and address_to_checksum_buf to write into caller buffers with zero allocation."
+    - "Forgetting to delete returned strings -> format_units, address_to_checksum and hash_to_hex allocate with the supplied allocator; delete them."
+    - "Assuming unchecked U256 arithmetic reports overflow -> wrapping arithmetic wraps; use checked or overflowing helpers and inspect Error.Overflow."

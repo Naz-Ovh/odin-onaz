@@ -8,7 +8,8 @@ details: >-
   reassembly, UTF-8 validation across fragment boundaries, automatic
   Pong replies and close handshake. Transport setup and URL parsing come
   from onaz:net/http, reusing Happy Eyeballs dial and the TLS 1.3/1.2
-  path. The shared codec in onaz:net/ws/codec drives both the blocking
+  path. core:crypto/tls offers X25519MLKEM768 by default, and there is no
+  switch. The shared codec in onaz:net/ws/codec drives both the blocking
   client and the async server/client; frame, handshake and UTF-8 helpers
   remain exported for custom paths.
 platforms: [linux, windows, darwin]
@@ -85,9 +86,45 @@ example: |
   import "onaz:net/ws"
 
   conn, err := ws.connect("wss://example.test/socket")
-  if err != nil { return }
+  if err != .None { return }
   defer ws.conn_destroy(&conn)
   if err = ws.send_text(&conn, "hello"); err == .None {
     msg, rerr := ws.recv(&conn)
-    if rerr == .None { defer delete(msg.data, context.allocator) }
+    defer if rerr == .None { delete(msg.data, context.allocator) }
   }
+ai:
+  purpose: "Open blocking RFC 6455 WebSocket connections over ws:// or wss:// and send or receive text, binary and control messages."
+  use_when: "Use for a blocking WebSocket client with handshake validation, subprotocols, optional permessage-deflate, ping/pong and close handling."
+  not_when: "Not for non-blocking event-loop clients, servers or custom transports; use onaz:net/ws/server on a loop, onaz:net/ws/codec for sans-I/O framing, and onaz:net/http for plain HTTP."
+  memory: "recv returns Message.data owned by the caller allocator; delete it with the same allocator. Conn owns transport, codec, scratch and subprotocol storage; conn_destroy closes and zeroes it and is safe on a zero value. Connect options strings and slices are borrowed for connect only."
+  errors: "Error: None, Transport, TLS, Handshake, Protocol, Too_Large, Closed, UTF8, Out_Of_Memory, Bad_Url, Unsupported_Scheme, Need_More or Buffer_Too_Small."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/ws"
+
+    main :: proc() {
+    	conn, cerr := ws.connect("wss://example.com/socket")
+    	if cerr != .None {
+    		fmt.eprintln(cerr)
+    		return
+    	}
+    	defer ws.conn_destroy(&conn)
+    	if err := ws.send_text(&conn, "hello"); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	msg, rerr := ws.recv(&conn, context.allocator)
+    	if rerr != .None {
+    		fmt.eprintln(rerr)
+    		return
+    	}
+    	defer delete(msg.data, context.allocator)
+    	fmt.print(string(msg.data))
+    }
+  mistakes:
+    - "Comparing errors to nil or ignoring Need_More -> check Error against .None and handle non-fatal handshake/close states explicitly."
+    - "Forgetting to free received message data -> delete msg.data with the allocator passed to recv."
+    - "Copying Conn or forgetting destroy -> keep one Conn owner and call conn_destroy to close and free its codec and scratch."

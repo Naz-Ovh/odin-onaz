@@ -58,7 +58,8 @@ example: |
   c := client.client_init(rpc.client_init(mock_transport), s)
   defer client.client_destroy(&c)
   bal, err := client.erc20_balance_of(&c, token, owner)
-  _ = bal; _ = err
+  _ = bal
+  _ = err
 ai:
   purpose: "High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests."
   use_when: "Use when an application needs one client over chain/evm/rpc for transactions, ERC-20/721/1155 calls, Multicall3 or the wallet request bridge."

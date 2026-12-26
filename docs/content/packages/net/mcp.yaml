@@ -16,7 +16,7 @@ details: >-
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
-depends: ["onaz:net/http", "onaz:net/sse"]
+depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/sse"]
 guide: "net-rpc-mcp-smtp"
 highlights:
   - "Zero-init MCP server registry for tools, resources and prompts with transport-independent dispatch."
@@ -63,7 +63,8 @@ api:
       defer delete(out)
       req := transmute([]u8)string(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
       has_reply, err := mcp.server_handle_line(&srv, req, &out)
-      _ = has_reply; _ = err
+      _ = has_reply
+      _ = err
   - name: "write_tool_text_result"
     sig: "write_tool_text_result :: proc(out: ^[dynamic]u8, text: string, is_error := false) -> Error"
     brief: "Writes the common MCP text content tool result object."
@@ -78,7 +79,7 @@ api:
   - name: "framer_init"
     sig: "framer_init :: proc(f: ^Stdio_Framer, allocator := context.allocator, max_line_bytes := 0)"
     brief: "Initializes an incremental newline-delimited stdio line splitter."
-    details: "Zero max_line_bytes uses DEFAULT_MAX_LINE_BYTES (4 MiB); splits strictly on '\\n' and treats '\\r' as data."
+    details: "Zero max_line_bytes uses DEFAULT_MAX_LINE_BYTES (4 MiB); splits strictly on '\\n' and treats '\\r' as data. framer_feed appends input without checking the limit, so callers should bound fed bytes."
     example: |
       f: mcp.Stdio_Framer
       mcp.framer_init(&f)
@@ -89,7 +90,7 @@ api:
   - name: "framer_next_line"
     sig: "framer_next_line :: proc(f: ^Stdio_Framer, line: ^[]u8) -> (ok: bool, err: Error)"
     brief: "Returns the next complete line without its terminator."
-    details: "Returned line borrows framer storage until the next framer_feed or framer_destroy; overlong lines return .Protocol_Error."
+    details: "Returned line borrows framer storage until the next framer_feed or framer_destroy; an unterminated line over max_line_bytes returns .Protocol_Error, while a complete line already in the buffer is returned."
   - name: "framer_destroy"
     sig: "framer_destroy :: proc(f: ^Stdio_Framer)"
     brief: "Frees framer storage and zeroes it."
@@ -112,7 +113,7 @@ api:
     brief: "Sends initialize then notifications/initialized and returns raw result JSON."
     example: |
       init_json, err := mcp.http_initialize(&c)
-      if err == .None { defer delete(init_json) }
+      defer if err == .None { delete(init_json) }
   - name: "http_call_raw"
     sig: "http_call_raw :: proc(c: ^Http_Client, method: string, params_json: string, allocator := context.allocator) -> (result_json: string, err: Error)"
     brief: "Calls any MCP method with raw JSON params and returns owned result JSON."
@@ -138,7 +139,8 @@ example: |
   import "onaz:net/mcp"
 
   echo_tool :: proc(ud: rawptr, args_json: []u8, out: ^[dynamic]u8) -> mcp.Error {
-    _ = ud; _ = args_json
+    _ = ud
+    _ = args_json
     return mcp.write_tool_text_result(out, "echo:ok", false)
   }
 
@@ -150,3 +152,43 @@ example: |
   defer delete(out)
   req := transmute([]u8)string(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
   _, _ = mcp.server_handle_line(&srv, req, &out)
+ai:
+  purpose: "Implement MCP 2025-03-26 servers with tools/resources/prompts, a stdio line framer and a blocking Streamable HTTP client."
+  use_when: "Use for an in-memory or stdio MCP server dispatch core, JSON-RPC tool/resource/prompt handling, or a synchronous HTTP MCP client with session IDs."
+  not_when: "Not for multi-threaded or concurrent server dispatch, async event-loop HTTP, or TLS transport ownership; serialize server_handle_line calls and use a loop/http client for concurrency."
+  memory: "Server has a valid zero value; server_init sets allocator and server_destroy frees registry slices and result buffers. Definitions and handler strings are borrowed for the server lifetime. server_handle_line appends the reply to caller out; Stdio_Framer owns its buffer and returned lines borrow it; Http_Client owns cloned URL/session strings and uses http_client_destroy."
+  errors: "Error: None, Invalid_Argument, Invalid_Json, Protocol_Error, Rpc_Error, Method_Not_Found, Invalid_Params, Http_Error, Sse_Error, Closed, Eof or Out_Of_Memory. Malformed input writes a JSON-RPC error reply when possible."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/mcp"
+
+    echo_tool :: proc(ud: rawptr, args_json: []u8, out: ^[dynamic]u8) -> mcp.Error {
+    	_ = ud
+    	_ = args_json
+    	return mcp.write_tool_text_result(out, "echo:ok", false)
+    }
+
+    main :: proc() {
+    	srv: mcp.Server
+    	mcp.server_init(&srv, context.allocator)
+    	defer mcp.server_destroy(&srv)
+    	if err := mcp.server_add_tool(&srv, mcp.Tool_Def{name = "echo", handler = echo_tool}); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	out: [dynamic]u8
+    	defer delete(out)
+    	req := transmute([]u8)string(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
+    	if _, err := mcp.server_handle_line(&srv, req, &out); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.print(string(out[:]))
+    }
+  mistakes:
+    - "Calling server_handle_line concurrently -> serialize calls per Server; dispatch is single-threaded."
+    - "Retaining Stdio_Framer lines -> copy before the next framer_feed; lines borrow framer storage."
+    - "Forgetting to free handler output and HTTP results -> delete caller-owned result JSON with the allocator that produced it and call http_client_destroy."

@@ -15,3 +15,6 @@ packages:
   - "onaz:crypto/blowfish"
   - "onaz:crypto/bcrypt_pbkdf"
   - "onaz:crypto/vault"
+  - "onaz:crypto/blake3"
+  - "onaz:crypto/keccak256"
+  - "onaz:crypto/webauthn"

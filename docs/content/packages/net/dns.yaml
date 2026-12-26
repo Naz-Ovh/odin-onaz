@@ -48,7 +48,7 @@ api:
     details: "Supports nameserver, search/domain, options ndots/timeout/attempts and bounded search list handling."
     example: |
       cfg, err := dns.parse_resolv_conf("nameserver 127.0.0.1\\noptions ndots:2\\n")
-      if err == .None { defer dns.config_destroy(&cfg) }
+      defer if err == .None { dns.config_destroy(&cfg) }
   - name: "parse_hosts"
     sig: "parse_hosts :: proc(text: string, allocator := context.allocator) -> (entries: []Hosts_Entry, err: Error)"
     brief: "Parses hosts-file text into entries."
@@ -85,7 +85,9 @@ api:
     brief: "Builds an EDNS0 query packet with a random transaction id."
     example: |
       packet, id, err := dns.build_query("example.com", .AAAA)
-      _ = id; _ = packet; _ = err
+      _ = id
+      _ = packet
+      _ = err
   - name: "order_addresses"
     sig: "order_addresses :: proc(addresses: []net.Address, allocator := context.allocator) -> ([]net.Address, Error)"
     brief: "Returns Happy Eyeballs ordered addresses interleaved IPv6-first."
@@ -99,3 +101,29 @@ example: |
       _ = addr // attach a port and feed onaz:net/dial
     }
   }
+ai:
+  purpose: "Parse DNS wire messages and resolv.conf/hosts files, and resolve hostnames with a sans-I/O query state machine or blocking resolver."
+  use_when: "Use for DNS packet parsing/building, platform resolver configuration parsing, or blocking A/AAAA resolution with configurable nameservers and address ordering."
+  not_when: "Not for DNS-over-HTTPS/TLS or event-loop I/O; use a dedicated DoH/DoT client and your loop's socket driver instead, and do not call blocking resolve from a latency-sensitive loop."
+  memory: "resolve results are owned and freed with delete(addrs, allocator). load_config/parse_resolv_conf allocate Config and use config_destroy; load_hosts/parse_hosts use hosts_destroy. Query borrows name/config and Answer records until Query reuse; encode/decode helpers write or borrow caller buffers."
+  errors: "Error codes cover invalid names/packets, timeouts and resolve failures; Status is Pending, Answered, NotFound or Failed. Check the returned Error/Status on every fallible call."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/dns"
+
+    main :: proc() {
+    	addrs, err := dns.resolve("example.com", context.allocator)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer delete(addrs, context.allocator)
+    	fmt.println(len(addrs), "addresses")
+    }
+  mistakes:
+    - "Forgetting to free resolved addresses or parsed configs -> delete addrs and call config_destroy/hosts_destroy."
+    - "Ignoring query timeouts -> drive query_on_timeout and query_next_send in the caller's loop and check Status."
+    - "Keeping Answer records after reusing the Query -> copy values before the next query call."

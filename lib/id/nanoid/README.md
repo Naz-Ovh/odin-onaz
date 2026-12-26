@@ -26,8 +26,9 @@ ok = nanoid.is_valid_custom(id, alpha)
   precomputes a bitmask and a power-of-two flag. Power-of-two alphabets use
   direct masking; others use unbiased, branchless rejection sampling.
 - `from_entropy_custom_into` returns the exact number of entropy bytes
-  `consumed`; on partial entropy it returns the written prefix and
-  `.Insufficient_Entropy`.
+  `consumed`. Power-of-two alphabets need `len(dst)` entropy bytes and
+  return `.Insufficient_Entropy` with no prefix when short; non-power-of-two
+  alphabets may return a written prefix with `.Insufficient_Entropy`.
 - `is_valid_default` and `is_valid_custom` reject empty strings.
 
 ## OS API

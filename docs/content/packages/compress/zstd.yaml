@@ -14,7 +14,7 @@ details: >-
   compress_into write to caller buffers with no per-call heap allocation.
   Streaming decompress_stream and compress_stream_begin/write/end handle
   chunked input/output with resumable Output_Too_Small state, and
-  compress_stream emits 128 KiB blocks. Dictionary training is out of scope,
+  compress_stream_write emits 128 KiB blocks. Dictionary training is out of scope,
   and the package has no OS code or foreign imports.
 platforms: [linux, windows, darwin]
 wasm_safe: false
@@ -31,7 +31,7 @@ api:
     brief: "Decodes Zstandard frames into one owned byte slice."
     example: |
       data, err := zstd.decompress(compressed, context.allocator)
-      if err == .None { defer delete(data, context.allocator) }
+      defer if err == .None { delete(data, context.allocator) }
   - name: "decompress_with_dict"
     sig: "decompress_with_dict :: proc(src, dict: []u8, allocator := context.allocator, max_window_size := DEFAULT_MAX_WINDOW_SIZE) -> ([]u8, Error)"
     brief: "Decodes frames using a raw or formatted dictionary."
@@ -43,10 +43,10 @@ api:
       compress_bound(len(src)) bytes, encodes and returns the written prefix.
     example: |
       packed, err := zstd.compress(text, 3, true, context.allocator)
-      if err == .None { defer delete(packed, context.allocator) }
+      defer if err == .None { delete(packed, context.allocator) }
   - name: "compress_bound"
     sig: "compress_bound :: proc(src_len: int) -> int"
-    brief: "Returns a safe upper bound for compressed output size."
+    brief: "Returns a safe upper bound for compressed output size; returns 0 on overflow or negative input."
   - name: "frame_content_size"
     sig: "frame_content_size :: proc(src: []u8) -> (size: u64, known: bool, err: Error)"
     brief: "Reads Frame_Content_Size from a full frame header including magic."
@@ -76,7 +76,7 @@ api:
       defer zstd.decoder_destroy(&d)
   - name: "decoder_destroy"
     sig: "decoder_destroy :: proc(d: ^Decoder)"
-    brief: "Frees a decoder's owned tables, buffers and dictionary."
+    brief: "Frees a decoder's owned buffers and dictionary and zeroes it."
   - name: "decoder_reset"
     sig: "decoder_reset :: proc(d: ^Decoder)"
     brief: "Resets per-frame state while keeping configuration, buffers and dictionary."
@@ -91,7 +91,8 @@ api:
       out := make([]u8, expected_size, allocator)
       defer delete(out, allocator)
       n, err := zstd.decompress_into(&d, out, compressed)
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "decompress_stream"
     sig: "decompress_stream :: proc(d: ^Decoder, dst, src: []u8) -> (read, written: int, done: bool, err: Error)"
     brief: "Resumable chunked decoder consuming compressed input and producing output chunks."
@@ -102,12 +103,18 @@ api:
       consumed.
     example: |
       rd, wr, done, err := zstd.decompress_stream(&d, out_chunk, in_chunk)
-      _ = rd; _ = wr; _ = done; _ = err
+      _ = rd
+      _ = wr
+      _ = done
+      _ = err
   - name: "decoder_set_dict"
     sig: "decoder_set_dict :: proc(d: ^Decoder, dict: []u8) -> Error"
     brief: "Installs a raw or formatted dictionary for later frames; clear_dictionary removes it."
     example: |
       if err := zstd.decoder_set_dict(&d, dict); err != .None { return }
+  - name: "clear_dictionary"
+    sig: "clear_dictionary :: proc(d: ^Decoder)"
+    brief: "Removes and frees any dictionary installed on the decoder."
   - name: "encoder_init"
     sig: "encoder_init :: proc(e: ^Encoder, cfg := Encoder_Config{}, allocator := context.allocator) -> Error"
     brief: "Initializes a reusable low-level encoder with level, checksum and window_log."
@@ -138,7 +145,8 @@ api:
       dst := make([]u8, zstd.compress_bound(len(src)), allocator)
       defer delete(dst, allocator)
       n, err := zstd.compress_into(&e, dst, src)
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "compress_stream_begin"
     sig: "compress_stream_begin :: proc(e: ^Encoder, dst: []u8, content_size: u64 = 0, has_content_size := false) -> (written: int, err: Error)"
     brief: "Starts a streamed frame and writes its header."
@@ -153,9 +161,12 @@ api:
       total, err := zstd.compress_stream_begin(&e, dst, u64(len(src)), true)
       if err != .None { return }
       rd, wr, werr := zstd.compress_stream_write(&e, dst[total:], src)
-      _ = rd; _ = wr; _ = werr
+      _ = rd
+      _ = wr
+      _ = werr
       endw, eerr := zstd.compress_stream_end(&e, dst[total:])
-      _ = endw; _ = eerr
+      _ = endw
+      _ = eerr
   - name: "compress_stream_write"
     sig: "compress_stream_write :: proc(e: ^Encoder, dst, src: []u8) -> (read, written: int, err: Error)"
     brief: "Feeds input into the streamed encoder and drains encoded blocks."
@@ -169,5 +180,38 @@ example: |
   if err == .None {
       defer delete(packed, context.allocator)
       data, derr := zstd.decompress(packed, context.allocator)
-      if derr == .None { defer delete(data, context.allocator) }
+      defer if derr == .None { delete(data, context.allocator) }
   }
+ai:
+  purpose: "Compress and decompress Zstandard frames in memory or with reusable streaming state and raw or formatted dictionaries."
+  use_when: "Use for RFC 8878 zstd data where you need pure Odin, reusable Decoder/Encoder buffers, chunked streaming, checksums or dictionary decoding."
+  not_when: "Not for dictionary training or dictionary-based encoding, other compression formats, or replacing a protocol-specific codec such as JSON; use the matching format package instead."
+  memory: "compress, decompress and their allocator-taking helpers return caller-owned slices freed with delete(data, allocator). Decoder and Encoder are caller-owned; zero values lazily use context.allocator. decoder_destroy frees decoder buffers and dictionary, encoder_destroy frees encoder buffers, and reset keeps storage for reuse. Caller provides all streaming buffers."
+  errors: "Error: None, Truncated, Bad_Magic, Unsupported_Version, Corrupt_Frame, Corrupt_Block, Corrupt_Literals, Corrupt_Huffman, Corrupt_FSE, Corrupt_Sequences, Window_Too_Large, Checksum_Mismatch, Output_Too_Small, Dictionary_Mismatch, Invalid_Dictionary, Invalid_Argument or Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import zstd "onaz:compress/zstd"
+
+    main :: proc() {
+    	src := transmute([]u8)string("abcde")
+    	packed, cerr := zstd.compress(src, 3, false, context.allocator)
+    	if cerr != .None {
+    		fmt.eprintln(cerr)
+    		return
+    	}
+    	defer delete(packed, context.allocator)
+    	data, derr := zstd.decompress(packed, context.allocator)
+    	if derr != .None {
+    		fmt.eprintln(derr)
+    		return
+    	}
+    	defer delete(data, context.allocator)
+    	fmt.println(string(data))
+    }
+  mistakes:
+    - "Forgetting to delete compressed or decompressed slices -> free high-level outputs with delete(data, allocator)."
+    - "Using a Decoder after Output_Too_Small without reset -> call decoder_reset before retrying with a larger output buffer."
+    - "Expecting dictionary training or dictionary encoding -> this package decodes dictionaries only; compression uses levels 1..4."

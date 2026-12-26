@@ -33,7 +33,7 @@ api:
       release the Keypair with keypair_destroy.
     example: |
       kp, err := core.keypair_from_mnemonic(phrase, "", 0)
-      if err == .None { defer core.keypair_destroy(&kp) }
+      defer if err == .None { core.keypair_destroy(&kp) }
   - name: "keypair_from_slip10"
     sig: "keypair_from_slip10 :: proc(seed: []u8, account: u32 = 0) -> (Keypair, Error)"
     brief: "Derives a Solana keypair through SLIP-0010."
@@ -43,17 +43,18 @@ api:
       wipes the Keypair with keypair_destroy.
     example: |
       kp, err := core.keypair_from_slip10(seed, 0)
-      if err == .None { defer core.keypair_destroy(&kp) }
+      defer if err == .None { core.keypair_destroy(&kp) }
   - name: "pubkey_from_base58"
     sig: "pubkey_from_base58 :: proc(s: string) -> (Pubkey, Error)"
     brief: "Decodes a Base58 public key."
     details: >-
       Strict Base58 decode requiring exactly 32 bytes; invalid characters or
-      wrong decoded length return Error. Companion pubkey_to_base58 and
-      buffer forms round-trip; no allocation.
+      wrong decoded length return Error. pubkey_to_base58 allocates an owned
+      string; pubkey_to_base58_buf writes caller storage without allocation.
     example: |
       pk, err := core.pubkey_from_base58("11111111111111111111111111111111")
-      _ = pk; _ = err
+      _ = pk
+      _ = err
   - name: "system_transfer"
     sig: "system_transfer :: proc(from, to: Pubkey, lamports: u64, allocator := context.allocator) -> (Instruction, Error)"
     brief: "Builds a System program transfer instruction."
@@ -64,7 +65,7 @@ api:
       instruction_destroy.
     example: |
       ix, err := core.system_transfer(from, to, 1_000_000)
-      if err == .None { defer core.instruction_destroy(&ix) }
+      defer if err == .None { core.instruction_destroy(&ix) }
   - name: "transaction_new"
     sig: "transaction_new :: proc(instructions: []Instruction, payer: Pubkey, recent_blockhash: Hash, allocator := context.allocator) -> (Transaction, Error)"
     brief: "Compiles a legacy transaction from instructions and a payer."
@@ -75,7 +76,7 @@ api:
       transaction_destroy. Instruction slices are borrowed for compilation.
     example: |
       tx, err := core.transaction_new(instructions[:], payer, blockhash)
-      if err == .None { defer core.transaction_destroy(&tx) }
+      defer if err == .None { core.transaction_destroy(&tx) }
   - name: "transaction_sign"
     sig: "transaction_sign :: proc(tx: ^Transaction, keypairs: []Keypair, allocator := context.allocator) -> Error"
     brief: "Signs a transaction with the supplied keypairs."
@@ -95,7 +96,9 @@ api:
       owner/mint/program.
     example: |
       pda, bump, err := core.find_program_address([]string{"vault"}, program_id)
-      _ = pda; _ = bump; _ = err
+      _ = pda
+      _ = bump
+      _ = err
 example: |
   import core "onaz:chain/solana/core"
 
@@ -112,3 +115,45 @@ example: |
   _ = core.transaction_sign(&tx, keypairs[:])
   raw, _ := core.transaction_serialize(tx)
   defer delete(raw)
+ai:
+  purpose: "Pure-Odin Solana primitives for Base58 keys and signatures, Ed25519 keypairs, messages, transactions, PDAs and built-in program instructions."
+  use_when: "Use to derive Solana keys, build or sign legacy and v0 transactions, encode or decode wire bytes, derive PDAs and ATAs, or construct System, ComputeBudget, Memo and SPL Token instructions."
+  not_when: "Not for RPC calls, network transport or wallet encryption; use chain/solana/rpc for JSON-RPC and chain/wallet for wallet storage."
+  memory: "Returned Instructions, Transactions, messages and byte slices are caller-owned; release them with instruction_destroy, transaction_destroy, message_destroy or delete(result, allocator). keypair_destroy and keypair_wipe zero secret material. transaction_sign borrows keypairs and requires every signer; keypair constructors wipe intermediate secret copies."
+  errors: "Error is an enum with Invalid_Base58, Invalid_Length, Invalid_Pubkey, Invalid_Signature, Invalid_Shortvec, Invalid_Instruction, Invalid_Message, Invalid_Transaction, Unsupported_Version, Trailing_Bytes, account or lookup index overflows, Invalid_Seeds, Invalid_Keypair, Invalid_Json, Mnemonic_Failed, Derivation_Failed, Missing_Signer, Crypto_Failed, Buffer_Too_Small and Alloc_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import core "onaz:chain/solana/core"
+
+    main :: proc() {
+    	// Known test mnemonic: examples only.
+    	kp, kerr := core.keypair_from_mnemonic(
+    		"test test test test test test test test test test test junk", "", 0,
+    	)
+    	if kerr != .None { return }
+    	defer core.keypair_destroy(&kp)
+    	ix, ierr := core.system_transfer(kp.pubkey, kp.pubkey, 1_000_000)
+    	if ierr != .None { return }
+    	defer core.instruction_destroy(&ix)
+    	instructions := [1]core.Instruction{ix}
+    	blockhash, berr := core.hash_from_base58("4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw")
+    	if berr != .None { return }
+    	tx, terr := core.transaction_new(instructions[:], kp.pubkey, blockhash)
+    	if terr != .None { return }
+    	defer core.transaction_destroy(&tx)
+    	keypairs := [1]core.Keypair{kp}
+    	defer core.keypair_destroy(&keypairs[0])
+    	if serr := core.transaction_sign(&tx, keypairs[:]); serr != .None { return }
+    	raw, rerr := core.transaction_serialize(tx)
+    	if rerr != .None { return }
+    	defer delete(raw)
+    	fmt.println("bytes:", len(raw), "verified:", core.transaction_verify(tx))
+    }
+  mistakes:
+    - "Copying a keypair by value and only destroying the original -> wipe every Keypair copy with keypair_destroy or keypair_wipe; secret arrays are plain values."
+    - "Passing a keypair slice missing a required signer -> transaction_sign returns Missing_Signer; include the payer and every required signer."
+    - "Reusing an Instruction slice after building a Transaction -> transaction_new borrows instructions during compilation and owns the result separately."
+    - "Assuming non-canonical shortvec encodings decode -> strict compact-u16 rejects non-canonical, truncated, overflowing and more-than-3-byte forms."

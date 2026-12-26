@@ -22,8 +22,8 @@ logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.a
 if ok {
     context.logger = logger
     applog.write_start(state)
-    defer applog.destroy(state)
 }
+defer if ok { applog.destroy(state) }
 // then anywhere, including worker threads handed this context:
 log.infof("download started id=%d file=%s", id, name)
 ```
@@ -43,8 +43,8 @@ logger, state, ok := applog.install_with_options(data_dir, mirror_stderr, applog
 if ok {
 	context.logger = logger
 	applog.write_start(state)
-	defer applog.destroy(state)
 }
+defer if ok { applog.destroy(state) }
 ```
 
 `Options{}` is valid: `app.log`, label `app`, level INFO, and no

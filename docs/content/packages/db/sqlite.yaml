@@ -188,7 +188,8 @@ api:
     example: |
       buf: [128]u8
       n, err := sqlite.quote_ident_into(buf[:], "select")
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "quote_literal_into"
     sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
     brief: "Writes a single-quoted SQL literal into a caller buffer, doubling quotes."
@@ -212,3 +213,35 @@ example: |
   defer sqlite.db_close(&db)
   if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
   _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
+ai:
+  purpose: "Pure-Odin SQLite-compatible engine with writable memory/file VFS, rollback-journal pager, SQL compiler, prepared statements, transactions/savepoints and struct scanning."
+  use_when: "Use for embedded local SQL in pure Odin without libsqlite3, in-memory or native file databases with prepared and bound queries, rollback-journal transactions and strict scanning."
+  not_when: "Not for WAL commit mode (not implemented here) or client/server SQL; use onaz:db/turso for WAL-first SQLite-compatible files and db/postgres, db/mysql or db/redis for servers."
+  memory: "db_open_memory_rw and db_open_file_rw allocate DB state; db_close releases it once. Prepared_Stmt owns compiled SQL, VM and storage; stmt_finalize frees it. bind_text and bind_blob copy into statement-owned storage. query_all rows free with rows_destroy; query_all_struct and query_one_struct own string/byte fields the caller frees; input SQL and params are borrowed."
+  errors: "Error is an enum with header/page/record corruption, IO_Error, Cache_Full, Not_Found, Invalid_Argument, Out_Of_Memory, Syntax_Error, Unexpected_Token, Unterminated_Literal, Nesting_Too_Deep, No_Such_Table, No_Such_Column, Type_Mismatch, Constraint_Violation, Unsupported_Query, Parameter_Out_Of_Range, Division_By_Zero, Read_Only, scan errors, transaction/row-count errors and Unknown_Savepoint."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import sqlite "onaz:db/sqlite"
+
+    Row :: struct {
+    	id: i64 `db:"id"`,
+    }
+
+    main :: proc() {
+    	db: sqlite.DB
+    	if err := sqlite.db_open_memory_rw(&db); err != .None { return }
+    	defer _ = sqlite.db_close(&db)
+    	if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+    	if err := sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada"); err != .None { return }
+    	row, qerr := sqlite.query_one_struct(Row, &db, "SELECT id FROM t WHERE name = ?", []sqlite.Param{sqlite.Param("ada")})
+    	if qerr != .None { return }
+    	fmt.println("rowid:", row.id)
+    }
+  mistakes:
+    - "Building SQL by concatenating user values -> use exec_params and query_all_struct with Param values; static DDL is fine."
+    - "Forgetting rows_destroy or freeing only the row slice -> release rows and owned string/byte fields with the same allocator."
+    - "Expecting WAL mode, triggers or full SQLite syntax -> this package uses rollback journal and a documented subset; check scope or use onaz:db/turso for WAL."
+    - "Using an unknown savepoint name -> names resolve newest-first and return Unknown_Savepoint; match savepoint creation and release names."

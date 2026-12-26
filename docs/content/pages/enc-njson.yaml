@@ -232,7 +232,7 @@ blocks:
           opts.sort_maps_by_key = true
           opts.custom_marshalers = hooks[:]
           out, merr := njson.marshal_string(cfg, opts)
-          if merr == .None { defer delete(out) }
+          defer if merr == .None { delete(out) }
         }
   - h2: "Step-by-step JSON pipeline"
   - steps:

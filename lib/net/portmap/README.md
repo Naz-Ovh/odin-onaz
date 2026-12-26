@@ -10,7 +10,7 @@ adds OS default-gateway discovery, a pure lease-renewal scheduler,
 and IPv6: PCP against IPv6 gateways and IGDv2 AddAnyPortMapping.
 
 Import it as import "onaz:net/portmap" with
--collection:onaz=<repo>/packages. FDM does not import this package
+-collection:onaz=<repo>/lib. FDM does not import this package
 yet; callers pass a discovered gateway to the clients below.
 
 ## Gateway discovery

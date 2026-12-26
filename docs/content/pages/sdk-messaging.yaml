@@ -84,7 +84,7 @@ blocks:
         // Or parse a full getUpdates response without a client:
         updates, api_err, perr := telegram.parse_updates_response(response_bytes)
         defer telegram.api_error_destroy(&api_err)
-        if perr == .None { defer telegram.updates_destroy(updates) }
+        defer if perr == .None { telegram.updates_destroy(updates) }
 
         // Register webhook:
         // ok, _ := telegram.set_webhook(&client, "https://bot.example/hook", webhook_secret, true)
@@ -125,7 +125,7 @@ blocks:
             color = 0x00FF00,
           }},
         })
-        if err == .None { defer discord.message_destroy(&msg) }
+        defer if err == .None { discord.message_destroy(&msg) }
 
         files := []discord.File_Attachment{{
           filename = "report.txt", content_type = "text/plain", data = file_bytes,
@@ -139,7 +139,7 @@ blocks:
           discord.Message_Params{content = "Webhook ping"},
           true, // wait=true returns the created Message
         )
-        if herr == .None { defer discord.message_destroy(&hook_msg) }
+        defer if herr == .None { discord.message_destroy(&hook_msg) }
 
         // Interaction endpoint:
         valid := discord.verify_interaction_signature(

@@ -1,0 +1,128 @@
+import: "onaz:chain/evm/eip5792"
+name: "eip5792"
+path: "lib/chain/evm/eip5792"
+brief: "Sans-I/O EIP-5792 v2.0.0 wallet call codecs, atomicity policy, bounded batch registry and wallet handler."
+details: >-
+  EIP-5792 v2.0.0 codecs, policy and wallet-side handler with no sockets,
+  clients, clocks, files or OS APIs. Send_Calls_Params, Capability,
+  Wallet_Policy, Send_Calls_Result and Calls_Status_Result are structured
+  types; incoming request decoders are strict and bounded by package limits.
+  validate_send_calls_policy enforces chain support, atomic capability and
+  upgrade approval and optional capabilities. Batch_Fingerprint binds the
+  exact request fields with SHA-256 and Batch_Approval carries explicit
+  approval for handle_send_calls. Wallet_Calls_Handler holds configured
+  chains, authorized origin/account pairs, pending batches and deterministic
+  export_recovery/import_recovery snapshots. rpc_error_code maps Error to
+  JSON-RPC codes including 4100, 4001 and 5700..5760.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:encoding/njson", "onaz:chain/evm/rpc", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "Bounded EIP-5792 v2.0.0 sendCalls and getCallsStatus codecs and strict request decoders."
+  - "Explicit approval fingerprints, atomicity and capability policy checks."
+  - "Wallet handler with origin/account authorization, bounded batch state and recovery snapshots."
+  - "No transport, signing, bundler submission or authority; hosts own I/O and persistence."
+api:
+  - name: "wallet_send_calls_params_json"
+    sig: "wallet_send_calls_params_json :: proc(params: Send_Calls_Params, allocator := context.allocator) -> (string, Error)"
+    brief: "Encodes wallet_sendCalls params as a bounded version 2.0.0 JSON array."
+  - name: "wallet_send_calls_result"
+    sig: "wallet_send_calls_result :: proc(raw: string, allocator := context.allocator) -> (Send_Calls_Result, Error)"
+    brief: "Strictly decodes a wallet_sendCalls result with owned id and capabilities."
+  - name: "send_calls_result_destroy"
+    sig: "send_calls_result_destroy :: proc(result: ^Send_Calls_Result, allocator := context.allocator)"
+    brief: "Frees owned fields in a Send_Calls_Result and zeroes it."
+  - name: "validate_send_calls_policy"
+    sig: "validate_send_calls_policy :: proc(params: Send_Calls_Params, policy: Wallet_Policy, allocator := context.allocator) -> Error"
+    brief: "Checks chain, capability and atomicity policy for one request."
+  - name: "wallet_get_calls_status_params_json"
+    sig: "wallet_get_calls_status_params_json :: proc(id: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Encodes wallet_getCallsStatus params as an escaped id array."
+  - name: "wallet_show_calls_status_params_json"
+    sig: "wallet_show_calls_status_params_json :: proc(id: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Encodes wallet_showCallsStatus params as an escaped id array."
+  - name: "wallet_get_calls_status_result"
+    sig: "wallet_get_calls_status_result :: proc(raw: string, allocator := context.allocator) -> (Calls_Status_Result, Error)"
+    brief: "Strictly decodes a wallet_getCallsStatus result."
+  - name: "wallet_get_calls_status_verify"
+    sig: "wallet_get_calls_status_verify :: proc(result: Calls_Status_Result, expected_id: string, expected_chain_id: u64, expected_atomic_required: bool) -> Error"
+    brief: "Rejects id, chain or atomic downgrade mismatches in a status result."
+  - name: "calls_status_result_destroy"
+    sig: "calls_status_result_destroy :: proc(result: ^Calls_Status_Result, allocator := context.allocator)"
+    brief: "Frees owned fields in a Calls_Status_Result and zeroes it."
+  - name: "decode_send_calls_params"
+    sig: "decode_send_calls_params :: proc(params_json: string, allocator := context.allocator) -> (Send_Calls_Params, Error)"
+    brief: "Strictly decodes incoming wallet_sendCalls params into owned values."
+  - name: "send_calls_params_destroy"
+    sig: "send_calls_params_destroy :: proc(params: ^Send_Calls_Params, allocator := context.allocator)"
+    brief: "Frees owned strings, calls and capabilities in Send_Calls_Params."
+  - name: "decode_get_capabilities_params"
+    sig: "decode_get_capabilities_params :: proc(params_json: string, allocator := context.allocator) -> (Get_Capabilities_Params, Error)"
+    brief: "Decodes wallet_getCapabilities params with address and optional chain ids."
+  - name: "get_capabilities_params_destroy"
+    sig: "get_capabilities_params_destroy :: proc(params: ^Get_Capabilities_Params, allocator := context.allocator)"
+    brief: "Frees owned chain id storage in Get_Capabilities_Params."
+  - name: "decode_calls_status_params"
+    sig: "decode_calls_status_params :: proc(params_json: string, allocator := context.allocator) -> (Calls_Status_Params, Error)"
+    brief: "Decodes wallet_getCallsStatus or wallet_showCallsStatus params."
+  - name: "calls_status_params_destroy"
+    sig: "calls_status_params_destroy :: proc(params: ^Calls_Status_Params, allocator := context.allocator)"
+    brief: "Frees the owned id in Calls_Status_Params."
+  - name: "batch_approval_create"
+    sig: "batch_approval_create :: proc(params: Send_Calls_Params, origin: string, approved: bool, allocator := context.allocator) -> (Batch_Approval, Error)"
+    brief: "Creates an explicit exact-batch approval bound to the request fields."
+  - name: "rpc_error_code"
+    sig: "rpc_error_code :: proc(err: Error) -> int"
+    brief: "Maps Error to its JSON-RPC error code; zero means no error."
+  - name: "wallet_handler_init"
+    sig: "wallet_handler_init :: proc(handler: ^Wallet_Calls_Handler, chains: []Wallet_Chain_Config, authorizations: []Wallet_Authorization, batch_capacity := BATCH_REGISTRY_DEFAULT_CAPACITY, allocator := context.allocator) -> Error"
+    brief: "Creates a bounded handler with configured chains, authorizations and capacity."
+  - name: "wallet_handler_destroy"
+    sig: "wallet_handler_destroy :: proc(handler: ^Wallet_Calls_Handler, allocator := context.allocator)"
+    brief: "Frees handler configuration, batches and registry storage."
+  - name: "handle_get_capabilities"
+    sig: "handle_get_capabilities :: proc(handler: ^Wallet_Calls_Handler, origin: string, address: types.Address, chain_filter: []u64 = nil, allocator := context.allocator) -> (string, Error)"
+    brief: "Returns authorized wallet_getCapabilities JSON for the configured chains."
+  - name: "handle_send_calls"
+    sig: "handle_send_calls :: proc(handler: ^Wallet_Calls_Handler, origin: string, request: Send_Calls_Params, approval: Batch_Approval, allocator := context.allocator) -> (Send_Calls_Result, Error)"
+    brief: "Authorizes, validates, checks approval and registers one Pending batch."
+  - name: "handle_get_calls_status"
+    sig: "handle_get_calls_status :: proc(handler: ^Wallet_Calls_Handler, origin: string, id: string, allocator := context.allocator) -> (Calls_Status_Result, Error)"
+    brief: "Returns the origin-bound status result for one batch id."
+  - name: "handle_show_calls_status"
+    sig: "handle_show_calls_status :: proc(handler: ^Wallet_Calls_Handler, origin: string, id: string, allocator := context.allocator) -> (Calls_Status_Result, Error)"
+    brief: "Mirrors status lookup for wallet_showCallsStatus with origin binding."
+  - name: "mark_confirmed"
+    sig: "mark_confirmed :: proc(handler: ^Wallet_Calls_Handler, origin: string, id: string, receipts: []Call_Receipt, allocator := context.allocator) -> Error"
+    brief: "Transitions one Pending batch to Confirmed (200) with receipts."
+  - name: "mark_failed"
+    sig: "mark_failed :: proc(handler: ^Wallet_Calls_Handler, origin: string, id: string) -> Error"
+    brief: "Transitions one Pending batch to off-chain Failed (400)."
+ai:
+  purpose: "Encode and decode EIP-5792 wallet call requests and results, enforce capability and atomicity policy, and run a sans-I/O wallet-side batch handler."
+  use_when: "Use in a wallet or EIP-1193 bridge that already owns the transport and wants bounded EIP-5792 codecs, explicit batch approval, origin-bound status and deterministic recovery state."
+  not_when: "Not for transaction signing, JSON-RPC transport, bundler submission or on-chain execution; use onaz:chain/evm/client, onaz:chain/evm/rpc and the wallet_calls router for those layers."
+  memory: "Allocating calls return allocator-owned strings, slices and structs; release them with their matching destroy procs using the same allocator. Wallet_Calls_Handler clones configuration on init and owns its batches and registry until wallet_handler_destroy; export_recovery returns caller-owned bytes."
+  errors: "Error is an enum covering validation, ownership, authorization, policy and recovery failures; rpc_error_code maps it to JSON-RPC codes such as 4100, 4001, 5700, 5710, 5720, 5730, 5740, 5750 and 5760."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:chain/evm/eip5792"
+
+    main :: proc() {
+    	raw, err := eip5792.wallet_get_calls_status_params_json("0x1")
+    	if err != .None { panic("encode failed") }
+    	defer delete(raw)
+    	params, perr := eip5792.decode_calls_status_params(raw)
+    	if perr != .None { panic("decode failed") }
+    	defer eip5792.calls_status_params_destroy(&params)
+    	fmt.printfln("id=%s rejected_code=%d", params.id, eip5792.rpc_error_code(.User_Rejected))
+    }
+  mistakes:
+    - "Ignoring a destroy proc after decoding -> pair send_calls_params_destroy, calls_status_result_destroy and the other destroy calls with defer using the same allocator."
+    - "Treating atomicRequired as a guarantee -> check wallet_get_calls_status_verify and the handler's reported atomic property; Absent never implies support."
+    - "Calling handle_send_calls without exact approval -> create Batch_Approval from the same request and origin; mismatched fields return Invalid_Request."

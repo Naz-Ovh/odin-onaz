@@ -7,7 +7,7 @@ details: >-
   decodes multi-resolution directories with uncompressed 1/4/8/24/32-bit
   DIB entries (BITMAPINFOHEADER or BITMAPCOREHEADER, AND masks and fallback
   alpha) and embedded PNG entries through core:image/png. encode builds ICO
-  or CUR files with Auto (BMP <=48px, PNG >=64px), forced BMP (32-bit BGRA
+  or CUR files with Auto (BMP below 64px, PNG from 64px up), forced BMP (32-bit BGRA
   with derived AND mask) or PNG payloads. Every offset, payload range,
   palette size, row stride and allocation uses checked arithmetic and
   explicit bounds checks; width/height directory byte 0 maps to 256.
@@ -34,7 +34,10 @@ api:
     example: |
       entries: [16]ico.Entry_Info
       kind, total, err := ico.probe(data, entries[:])
-      if err == .None { _ = kind; _ = total }
+      if err == .None {
+      	_ = kind
+      	_ = total
+      }
   - name: "list_entries"
     sig: "list_entries :: proc(data: []u8, allocator := context.allocator) -> (kind: Kind, entries: []Entry_Info, err: Error)"
     brief: "Probes an ICO/CUR file and returns one allocated entry descriptor slice."
@@ -43,7 +46,7 @@ api:
       Release entries with delete(entries, allocator).
     example: |
       kind, entries, err := ico.list_entries(data)
-      if err == .None { defer delete(entries) }
+      defer if err == .None { delete(entries) }
       _ = kind
   - name: "select_best_index"
     sig: "select_best_index :: proc(entries: []Entry_Info, target_size: u32) -> int"
@@ -65,7 +68,7 @@ api:
       hotspots copy from Entry_Info. Release with image_destroy.
     example: |
       img, err := ico.decode_entry(entries[0], 512)
-      if err == .None { defer ico.image_destroy(&img) }
+      defer if err == .None { ico.image_destroy(&img) }
   - name: "decode_best"
     sig: "decode_best :: proc(data: []u8, target_size: u32 = 256, max_dim: u32 = 1024, allocator := context.allocator) -> (Image, Error)"
     brief: "Probes, selects and decodes the best icon resolution in one call."
@@ -75,20 +78,20 @@ api:
       target_size defaults to 256; max_dim bounds decoded dimensions.
     example: |
       img, err := ico.decode_best(data, 32)
-      if err == .None { defer ico.image_destroy(&img) }
+      defer if err == .None { ico.image_destroy(&img) }
   - name: "encode"
     sig: "encode :: proc(kind: Kind, entries: []Encode_Entry, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Serializes entries as an ICO or CUR container using allocator."
     details: >-
       Validates kind, non-empty bounded entry count, dimensions, hotspots and
-      pixel lengths. Encode_Format Auto picks BMP at 48px and below and PNG
-      from 64px up; Bmp writes 32-bit BGRA with derived AND mask; Png embeds
-      RGBA8 PNG. Returns caller-owned bytes to delete with allocator.
+      pixel lengths. Encode_Format Auto picks BMP below 64px and PNG from 64px
+      up; Bmp writes 32-bit BGRA with derived AND mask; Png embeds RGBA8 PNG.
+      Returns caller-owned bytes to delete with allocator.
     example: |
       out, err := ico.encode(.Icon, []ico.Encode_Entry{{
         pixels = img.pixels, width = img.width, height = img.height, format = .Auto,
       }})
-      if err == .None { defer delete(out) }
+      defer if err == .None { delete(out) }
   - name: "image_destroy"
     sig: "image_destroy :: proc(img: ^Image)"
     brief: "Frees a decoded ICO/CUR image and resets it to zero."
@@ -105,5 +108,34 @@ example: |
           pixels = img.pixels, width = img.width, height = img.height,
           hotspot_x = img.hotspot_x, hotspot_y = img.hotspot_y, format = .Auto,
       }})
-      if eerr == .None { defer delete(out) }
+      defer if eerr == .None { delete(out) }
   }
+ai:
+  purpose: "Probe, decode and encode Windows ICO and CUR containers with uncompressed DIB entries and embedded PNG entries."
+  use_when: "Use when reading icon or cursor containers, picking the best resolution for a target size, decoding pixels to RGBA8, or writing multi-entry ICO/CUR files from RGBA8 images."
+  not_when: "Not for PNG/JPEG or WebP still images and not for generic image resizing; use onaz:gfx/image, onaz:nimage/webp or onaz:gfx/canvas for those."
+  memory: "probe fills caller Entry_Info storage and borrows input slices. list_entries returns an owned descriptor slice freed with delete(entries, allocator). decode_entry/decode_best return an Image owning pixels freed with image_destroy. encode returns owned bytes freed with delete(out, allocator)."
+  errors: "Error is an enum: None, Empty_Input, Invalid_Header, Invalid_Directory, Out_Of_Bounds, Unsupported_Format, Invalid_Dimensions, Dimensions_Too_Large, Corrupt_Payload, Too_Many_Entries, Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import ico "onaz:nimage/ico"
+
+    main :: proc() {
+    	pixels := []u8{255, 0, 0, 255}
+    	enc, eerr := ico.encode(.Icon, []ico.Encode_Entry{{
+    		pixels = pixels, width = 1, height = 1, format = .Auto,
+    	}})
+    	if eerr != .None { return }
+    	defer delete(enc)
+    	img, derr := ico.decode_best(enc, 1)
+    	if derr != .None { return }
+    	defer ico.image_destroy(&img)
+    	fmt.println(img.width, img.height)
+    }
+  mistakes:
+    - "Passing a short directory buffer and ignoring the returned total -> probe fills up to len(out_entries) and returns the full entry count."
+    - "Forgetting to destroy decoded Images -> call image_destroy with the image's stored allocator; list_entries results need delete(entries, allocator)."
+    - "Expecting 16x16 or 256x256 from the directory bytes directly -> byte 0 maps to 256; dimensions come from Entry_Info."

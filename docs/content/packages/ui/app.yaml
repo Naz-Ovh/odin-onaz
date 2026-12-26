@@ -132,3 +132,29 @@ example: |
   if wait_ms < 0 {
       // block in the OS wait with no timer armed
   }
+ai:
+  purpose: "Run a managed multi-window UI loop or use standalone monotonic clock, platform-to-UI event translation and draw-in-place frame helpers."
+  use_when: "Use when building an onaz:ui application: run Runner for managed windows and idle-safe waits, drive step from a custom loop, or reuse the clock, event conversion and Frame_Target helpers."
+  not_when: "Not for headless UI model logic or custom widget code; use onaz:ui directly. Not for native window APIs without onaz:platform."
+  memory: "runner_init allocates the runner window list and may create and own a Platform; open_window allocates per-window UI slabs and callbacks borrow caller data. runner_destroy closes windows and frees owned Platform and slabs. frame_target_init binds an allocator for the lazily allocated fallback buffer freed with frame_target_destroy."
+  errors: "Callbacks return ui.Error (union #shared_nil of Ui_Error and runtime.Allocator_Error). runner_init and open_window return bool; platform and UI failures surface through callback errors or step returning false."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ui/app"
+    import plat "onaz:platform"
+
+    main :: proc() {
+    	stamp := app.now_ms()
+    	ev := plat.Event(plat.Key{code = .A, pressed = true})
+    	ui_ev, ok := app.translate_event(ev, stamp)
+    	fmt.println(ok, app.next_wait_ms(nil))
+    	_ = ui_ev
+    }
+  mistakes:
+    - "Calling runner_destroy from inside a callback -> destroy the Runner after step/run returns; never free windows during their own callback."
+    - "Busy-polling step with timeout 0 -> use the next_wait_ms / default timeout so the OS wait blocks when nothing is due."
+    - "Ignoring step returning false -> stop the loop on false; false means quit, fatal error or the platform wait failed."
+    - "Using event timestamps from two clocks -> stamp events and call ui.context_tick with app.now_ms from the same clock."

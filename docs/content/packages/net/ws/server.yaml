@@ -116,3 +116,38 @@ example: |
     defer wss.server_destroy(srv)
     _ = loop.loop_run(&l)
   }
+ai:
+  purpose: "Run an async RFC 6455 WebSocket server or ws:// client on onaz:net/loop with pub/sub topics and backpressure."
+  use_when: "Use when a single-threaded event loop should own listening sockets, upgrades, WebSocket connections, timeouts and topic fan-out."
+  not_when: "Not for blocking clients, wss:// async clients or custom sans-I/O frame handling; use onaz:net/ws, terminate TLS elsewhere, or use onaz:net/ws/codec."
+  memory: "Handler data slices are valid only during the callback; copy to keep them. Server owns the listener and connections until server_destroy, which closes and frees them; Conn objects are freed on loop close/terminate. Callback state and user_data are borrowed."
+  errors: "Error: None, Invalid, Closed, Handshake, Protocol, Too_Large, UTF8, Out_Of_Memory, Buffer_Too_Small, Unsupported, Capacity or System."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:net"
+    import loop "onaz:net/loop"
+    import wss "onaz:net/ws/server"
+
+    main :: proc() {
+    	l: loop.Loop
+    	if err := loop.loop_init(&l); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer loop.loop_destroy(&l)
+    	srv, serr := wss.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080})
+    	if serr != .None {
+    		fmt.eprintln(serr)
+    		return
+    	}
+    	defer wss.server_destroy(srv)
+    	fmt.println("listening on 8080")
+    	_ = loop.loop_run(&l)
+    }
+  mistakes:
+    - "Keeping handler data after the callback returns -> copy bytes first; the slice is borrowed."
+    - "Creating or destroying connections directly -> let server_destroy/terminate close them on the loop owner."
+    - "Expecting wss:// support from connect_url -> the async client supports ws:// only; terminate TLS in a proxy or custom transport."

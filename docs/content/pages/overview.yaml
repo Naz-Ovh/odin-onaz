@@ -99,6 +99,7 @@ blocks:
         children:
           - name: "gate/ (just check, just test, just check-cross, just check-wasm)"
           - name: "docs_ir/ (catalog loader, validator, CLI renderers and llms.txt emitters)"
+          - name: "abigen/ (typed Odin ABI wrapper generator)"
           - name: "bench_* harnesses"
       - name: "playground/"
       - name: "justfile"

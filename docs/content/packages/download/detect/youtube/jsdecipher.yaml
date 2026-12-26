@@ -22,7 +22,7 @@ api:
     brief: "Creates a solver owning one configured QuickJS engine."
     example: |
       solver, ok := jsdecipher.solver_create()
-      if ok { defer jsdecipher.solver_destroy(solver) }
+      defer if ok { jsdecipher.solver_destroy(solver) }
   - name: "solver_destroy"
     sig: "solver_destroy :: proc(solver: ^Solver)"
     brief: "Destroys the solver and its engine."
@@ -38,7 +38,8 @@ api:
     brief: "Evaluates one patched-player script with js.engine_eval_string."
     example: |
       result, ok := jsdecipher.js_eval_hook(rawptr(solver), script, allocator)
-      _ = result; _ = ok
+      _ = result
+      _ = ok
 example: |
   import jsdecipher "onaz:download/detect/youtube/jsdecipher"
 
@@ -47,3 +48,27 @@ example: |
       defer jsdecipher.solver_destroy(solver)
       options.solver = jsdecipher.make_context(solver)
   }
+ai:
+  purpose: "Provide a ready-made onaz:js QuickJS engine as a Js_Eval_Hook for the YouTube challenge solver."
+  use_when: "Use when solving YouTube player challenge scripts with onaz:download/detect/youtube and QuickJS is available, creating one Solver and reusing it across evals."
+  not_when: "Not for general JavaScript execution unrelated to the YouTube solver and not where the QuickJS archive is absent; use onaz:js directly for other scripts."
+  memory: "solver_create allocates one Solver owning a QuickJS engine; release it with solver_destroy. make_context borrows the Solver. js_eval_hook returns a result string allocated with the supplied allocator and frees partial results on error. One Solver is driven by one thread at a time."
+  errors: "No error enum is returned: solver_create returns (^Solver, ok) where false means QuickJS is unavailable or initialization failed; js_eval_hook returns (\"\", false) on engine errors, timeout or memory limit."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import jsdecipher "onaz:download/detect/youtube/jsdecipher"
+
+    main :: proc() {
+    	solver, ok := jsdecipher.solver_create()
+    	if !ok { return }
+    	defer jsdecipher.solver_destroy(solver)
+    	ctx := jsdecipher.make_context(solver)
+    	fmt.println(ctx.ctx != nil)
+    }
+  mistakes:
+    - "Creating a new Solver for every evaluation -> create one Solver and reuse its context; memory and timeout limits are reapplied on every eval."
+    - "Destroying the Solver while a hook call or solve is running -> keep it alive for the whole solve and destroy it afterwards."
+    - "Assuming solver_create always succeeds -> check ok and handle false when the QuickJS archive is unavailable."

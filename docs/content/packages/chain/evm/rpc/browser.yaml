@@ -1,0 +1,145 @@
+import: "onaz:chain/evm/rpc/browser"
+name: "evm_rpc_browser"
+path: "lib/chain/evm/rpc/browser"
+brief: "Browser JS host adapters for native fetch, WebSocket and injected EIP-1193 providers on js_wasm32."
+details: >-
+  Browser host adapters for the sans-I/O async RPC session in onaz:chain/evm/rpc.
+  The Odin package builds only for js_wasm32 and requires the JavaScript host
+  bridge lib/chain/evm/rpc/browser/host.js loaded after Odin's
+  core/sys/wasm/js/odin.js; it installs the onaz_rpc_bridge import module.
+  Fetch_Adapter, Ws_Adapter and Provider_Adapter each own one async session
+  and one JS channel handle. Requests are event-driven: the host calls
+  exported callbacks and Adapter_Event delivers completed results or errors.
+  Adapter_Options bounds capacity, response bytes and WebSocket pending bytes;
+  ids never recycle. Optional fetch policy retries, provider events and
+  WebSocket subscription notifications are opt-in builds with their own JS
+  wrappers; pure subscription helpers compile on native targets for tests.
+platforms: ["js_wasm32"]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:net/jsonrpc", "onaz:chain/evm/rpc", "onaz:encoding/njson", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "Fetch, WebSocket and injected EIP-1193 provider adapters with bounded sessions."
+  - "Event-driven JS bridge with stale-id rejection and no polling or tick proc."
+  - "Optional fetch policy for deadlines, cancellation groups and retries."
+  - "Opt-in provider event and WebSocket subscription builds with bounded codecs."
+api:
+  - name: "fetch_adapter_init"
+    sig: "fetch_adapter_init :: proc(url: string, options := Adapter_Options{}, allocator := context.allocator) -> (Fetch_Adapter, rpc.Error)"
+    brief: "Creates a fetch adapter and opens one JS fetch channel."
+  - name: "fetch_adapter_begin"
+    sig: "fetch_adapter_begin :: proc(a: ^Fetch_Adapter, method: string, params_json_raw := \"\") -> (u64, rpc.Error)"
+    brief: "Builds and dispatches one JSON-RPC request through browser fetch."
+  - name: "fetch_adapter_begin_builder"
+    sig: "fetch_adapter_begin_builder :: proc(a: ^Fetch_Adapter, method: string, user: rawptr, build: rpc.Async_Params_Builder) -> (u64, rpc.Error)"
+    brief: "Like fetch_adapter_begin with typed parameter builders."
+  - name: "fetch_adapter_cancel"
+    sig: "fetch_adapter_cancel :: proc(a: ^Fetch_Adapter, id: u64) -> bool"
+    brief: "Drops a pending id and asks the host to abort its fetch."
+  - name: "fetch_adapter_pending"
+    sig: "fetch_adapter_pending :: proc(a: ^Fetch_Adapter) -> int"
+    brief: "Returns the number of in-flight fetch requests."
+  - name: "fetch_adapter_destroy"
+    sig: "fetch_adapter_destroy :: proc(a: ^Fetch_Adapter)"
+    brief: "Aborts fetch work, closes the JS channel and releases state."
+  - name: "ws_adapter_init"
+    sig: "ws_adapter_init :: proc(url: string, options := Adapter_Options{}, allocator := context.allocator) -> (Ws_Adapter, rpc.Error)"
+    brief: "Creates a WebSocket adapter; the JS channel opens lazily."
+  - name: "ws_adapter_begin"
+    sig: "ws_adapter_begin :: proc(a: ^Ws_Adapter, method: string, params_json_raw := \"\") -> (u64, rpc.Error)"
+    brief: "Builds and queues one JSON-RPC request over WebSocket."
+  - name: "ws_adapter_cancel"
+    sig: "ws_adapter_cancel :: proc(a: ^Ws_Adapter, id: u64) -> bool"
+    brief: "Drops a pending WebSocket request and cancels an unsent frame."
+  - name: "ws_adapter_pending"
+    sig: "ws_adapter_pending :: proc(a: ^Ws_Adapter) -> int"
+    brief: "Returns the number of in-flight WebSocket requests."
+  - name: "ws_adapter_destroy"
+    sig: "ws_adapter_destroy :: proc(a: ^Ws_Adapter)"
+    brief: "Closes the JS WebSocket channel and releases adapter state."
+  - name: "ws_adapter_set_notification_callback"
+    sig: "ws_adapter_set_notification_callback :: proc(a: ^Ws_Adapter, user: rawptr, on_notification: Ws_Notification_Proc, max_notification_bytes: u64 = 0) -> rpc.Error"
+    brief: "Registers or clears the opt-in eth_subscription notification callback."
+  - name: "provider_adapter_init"
+    sig: "provider_adapter_init :: proc(options := Adapter_Options{}, allocator := context.allocator) -> (Provider_Adapter, rpc.Error)"
+    brief: "Opens a provider channel for an injected EIP-1193 provider."
+  - name: "provider_adapter_begin"
+    sig: "provider_adapter_begin :: proc(a: ^Provider_Adapter, method: string, params_json_raw := \"\") -> (u64, rpc.Error)"
+    brief: "Sends one JSON-RPC request through the injected provider."
+  - name: "provider_adapter_cancel"
+    sig: "provider_adapter_cancel :: proc(a: ^Provider_Adapter, id: u64) -> bool"
+    brief: "Drops a pending provider id; the JS promise is ignored when it settles."
+  - name: "provider_adapter_pending"
+    sig: "provider_adapter_pending :: proc(a: ^Provider_Adapter) -> int"
+    brief: "Returns the number of in-flight provider requests."
+  - name: "provider_adapter_destroy"
+    sig: "provider_adapter_destroy :: proc(a: ^Provider_Adapter)"
+    brief: "Closes the provider channel and releases adapter state."
+  - name: "ws_subscription_parse_notification"
+    sig: "ws_subscription_parse_notification :: proc(data: string, max_bytes: u64 = 0, allocator := context.allocator) -> (subscription_id: string, result_raw: string, err: rpc.Error)"
+    brief: "Parses one bounded eth_subscription envelope into owned id and raw result."
+  - name: "ws_subscription_decode_new_heads"
+    sig: "ws_subscription_decode_new_heads :: proc(result_raw: string, allocator := context.allocator) -> (rpc.Block_Header, rpc.Error)"
+    brief: "Decodes a newHeads subscription result into rpc.Block_Header."
+  - name: "ws_subscription_decode_log"
+    sig: "ws_subscription_decode_log :: proc(result_raw: string, allocator := context.allocator) -> (rpc.Log, rpc.Error)"
+    brief: "Decodes a logs subscription result into an owned rpc.Log."
+  - name: "fetch_policy_init"
+    sig: "fetch_policy_init :: proc(policy: ^Fetch_Policy, options: Fetch_Policy_Options) -> rpc.Async_Policy_Status"
+    brief: "Initializes a bounded fetch policy over caller-owned slots and endpoints."
+  - name: "fetch_policy_destroy"
+    sig: "fetch_policy_destroy :: proc(policy: ^Fetch_Policy)"
+    brief: "Detaches endpoints and clears policy state."
+  - name: "fetch_policy_submit"
+    sig: "fetch_policy_submit :: proc(policy: ^Fetch_Policy, request: Fetch_Policy_Request, now: u64) -> (u64, rpc.Error)"
+    brief: "Submits one logical fetch operation with deadline and retry policy."
+  - name: "fetch_policy_advance"
+    sig: "fetch_policy_advance :: proc(policy: ^Fetch_Policy, now: u64) -> (rpc.Async_Policy_Action, rpc.Async_Policy_Status)"
+    brief: "Advances deadlines and retries at now and returns the next action."
+  - name: "fetch_policy_cancel"
+    sig: "fetch_policy_cancel :: proc(policy: ^Fetch_Policy, logical_id: u64) -> (rpc.Async_Policy_Action, rpc.Async_Policy_Status)"
+    brief: "Cancels one logical operation and returns its action."
+ai:
+  purpose: "Run the sans-I/O EVM RPC async session over native browser fetch, WebSocket or an injected EIP-1193 provider on js_wasm32."
+  use_when: "Use only in js_wasm32 browser or extension builds with lib/chain/evm/rpc/browser/host.js loaded after Odin's core/sys/wasm/js/odin.js and its onaz_rpc_bridge imports installed."
+  not_when: "Not for native builds, Node-side transport without load_host.js, or non-browser hosts; use onaz:chain/evm/rpc HTTP/WebSocket transports on native targets."
+  memory: "Adapters are move-only handles: init allocates state and clones URLs, destroy aborts or closes channels and releases state. Call destroy outside every callback; exported host close procs should call it when the app ends. Adapter_Event.result and err are borrowed for the callback only; clone result or copy/destroy err to keep it. Response lengths are bounded by Adapter_Options, but browser allocations happen outside Odin's control."
+  errors: "rpc.Error reports Transport_Error values such as Http_Failed, Http_Status, Response_Too_Large, Ws_Failed, Subscription_Queue_Full and Not_Configured, Decode_Error for malformed JSON, and Rpc_Error for JSON-RPC error objects."
+  example_runs: false
+  example: |
+    package main
+
+    // Host bridge: load lib/chain/evm/rpc/browser/host.js after core/sys/wasm/js/odin.js.
+    import "core:fmt"
+    import browser "onaz:chain/evm/rpc/browser"
+
+    fetch: browser.Fetch_Adapter
+
+    on_event :: proc(user: rawptr, event: browser.Adapter_Event) {
+    	_ = user
+    	if event.err != nil {
+    		fmt.eprintln("rpc failed")
+    	} else {
+    		fmt.printfln("result: %s", event.result)
+    	}
+    }
+
+    close :: proc() { browser.fetch_adapter_destroy(&fetch) }
+
+    main :: proc() {
+    	initialized, ierr := browser.fetch_adapter_init(
+    		"https://rpc.example",
+    		{max_response_bytes = 1 << 20, on_event = on_event},
+    	)
+    	if ierr != nil { return }
+    	fetch = initialized
+    	if _, berr := browser.fetch_adapter_begin(&fetch, "eth_blockNumber"); berr != nil {
+    		browser.fetch_adapter_destroy(&fetch)
+    	}
+    }
+  mistakes:
+    - "Omitting host.js or installing imports after _start -> load lib/chain/evm/rpc/browser/host.js after odin.js and pass onazRpcHost.create_imports to instantiate."
+    - "Retaining Adapter_Event.result or err after the callback -> clone result or copy/destroy err because both are borrowed for the callback only."
+    - "Expecting adapters on native builds -> adapter files are #+build js; native targets only type-check pure subscription helpers."
+    - "Destroying an adapter inside its callback -> keep it alive for the app and call the exported close proc outside every callback."

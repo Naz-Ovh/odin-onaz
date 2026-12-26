@@ -57,3 +57,39 @@ example: |
       // use chain id
       _ = cid
   }
+ai:
+  purpose: "Ethereum JSON-RPC 2.0 client over HTTP, WebSocket, mock or custom transports with typed calls, strict validation and WebSocket subscriptions."
+  use_when: "Use for Ethereum JSON-RPC reads and raw transaction sends, batch responses, WebSocket subscriptions or deterministic offline tests through Mock_Transport."
+  not_when: "Not for signing keys, transaction envelope encoding or ABI codec work; use chain/evm/signer, chain/evm/tx and chain/evm/abi. For wallet method routing use chain/evm/client."
+  memory: "client_init owns the transport and allocates client state; call client_destroy once. Methods return owned []u8, slices or structs released with matching destroy procs or delete(result, allocator). error_destroy frees owned Rpc_Error message and data; Mock_Transport entries and custom callback state are borrowed. WebSocket subscriptions are caller-driven and queue notifications up to the configured bound."
+  errors: "Error is a union of Transport_Error, Rpc_Error and Decode_Error. Transport_Error covers HTTP and WebSocket failures, Not_Configured, Not_Found, Response_Too_Large and Subscription_Queue_Full; Decode_Error covers invalid JSON, envelopes, QUANTITY and DATA values and missing fields; Rpc_Error carries the server code, message and data."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import rpc "onaz:chain/evm/rpc"
+
+    main :: proc() {
+    	// Mock transport: offline example only.
+    	mock := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+    		{
+    			method = "eth_chainId",
+    			params = "[]",
+    			response = `{"jsonrpc":"2.0","id":1,"result":"0x1"}`,
+    		},
+    	}}
+    	c := rpc.client_init(mock)
+    	defer rpc.client_destroy(&c)
+    	cid, err := rpc.chain_id(&c)
+    	if err != nil {
+    		rpc.error_destroy(&err)
+    		return
+    	}
+    	fmt.println("chain id:", cid)
+    }
+  mistakes:
+    - "Dropping an error without error_destroy -> RPC errors own message and data; call error_destroy before returning."
+    - "Using Mock_Transport without matching entries -> entries match method and exact params JSON, with empty params as wildcard; unmatched requests fail."
+    - "Expecting WebSocket subscriptions to read in a background thread -> only transport_send and subscription_next read; the caller drives every read."
+    - "Calling client_destroy twice or copying a Client -> keep one stable owner and destroy it once."

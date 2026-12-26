@@ -95,3 +95,29 @@ example: |
   a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx})
   defer a11y.a11y_bridge_detach(&br)
   // Linux: a11y.a11y_bridge_attach_linux(&br); per frame: a11y.a11y_bridge_flush(&br)
+ai:
+  purpose: "Bridge onaz:ui accessibility snapshots to Windows UI Automation, Linux AT-SPI2 and macOS NSAccessibility."
+  use_when: "Use in a desktop host that wants an opt-in screen-reader bridge over onaz:ui: attach one A11y_Bridge per window, flush changes per committed frame and poll backend events."
+  not_when: "Not for general UI layout, text rendering or window creation; use onaz:ui and onaz:platform. Not for apps that do not expose a UI snapshot."
+  memory: "A11y_Bridge borrows cfg.ctx and optional caller pools; a11y_bridge_attach stores the config and allocates lazy snapshot pools only when the OS asks, freed by a11y_bridge_detach. Caller-supplied pools are never freed by the bridge. a11y_bridge_flush returns entries borrowing ui storage until the next commit."
+  errors: "A11y_Error is an enum: None, Bad_Input, Bad_Handle, Not_Attached, Limit_Reached. Platform hooks such as attach_windows/attach_darwin return plat.Error from onaz:platform."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import a11y "onaz:platform/a11y"
+    import ui "onaz:ui"
+
+    main :: proc() {
+    	ctx: ui.Context
+    	br: a11y.A11y_Bridge
+    	if err := a11y.a11y_bridge_attach(&br, {ctx = &ctx}); err != .None { return }
+    	defer a11y.a11y_bridge_detach(&br)
+    	fmt.println(len(a11y.a11y_bridge_flush(&br).entries))
+    }
+  mistakes:
+    - "Attaching a bridge to a nil ui context -> check Bad_Input from a11y_bridge_attach and pass a non-nil Context."
+    - "Tearing down the ui context while a bridge is attached -> call a11y_bridge_detach first; the bridge keeps only a pointer to the context."
+    - "Expecting pools to allocate at attach -> allocation is lazy on first screen-reader request; bind caller pools or provide an allocator in A11y_Bridge_Config."
+    - "Using a backend flush after detach -> call flush_linux/flush_windows/flush_darwin only while the bridge is attached."

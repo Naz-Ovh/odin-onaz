@@ -52,8 +52,8 @@ defer delete(encoded)
 - Embedded PNG entries are sniffed by signature and decoded with
   `core:image/png`, limited to `max_dim` from the IHDR chunk before full
   decoding.
-- `encode` supports `Encode_Format.Auto` (BMP at 48px and below, PNG from
-  64px up), `.Bmp` (32-bit BGRA + derived AND mask, height `2 * height`)
+- `encode` supports `Encode_Format.Auto` (BMP below 64px, PNG from 64px
+  up), `.Bmp` (32-bit BGRA + derived AND mask, height `2 * height`)
   and `.Png` (RGBA8 PNG payload).
 
 ## Safety

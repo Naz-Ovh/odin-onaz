@@ -33,7 +33,8 @@ api:
       n, ok := widget.layout_split(area, .Horizontal, []widget.Constraint{
         widget.Constraint(widget.Fill(2)), widget.Constraint(widget.Length(12)),
       }, cols[:], 1)
-      _ = n; _ = ok
+      _ = n
+      _ = ok
   - name: "rect_inner"
     sig: "rect_inner :: proc(r: Rect, margin: int) -> Rect"
     brief: "Shrinks a rectangle by margin on every side."
@@ -185,3 +186,34 @@ api:
     brief: "Renders the multi-select prompt and checked states."
     example: |
       widget.multi_select_prompt_render(&s, area, &mp)
+ai:
+  purpose: "Sans-I/O terminal widgets, constraint layout and event-driven prompts over onaz:term."
+  use_when: "Use to render blocks, paragraphs, lists, tables, tabs, gauges, sparklines, bar charts and scrollbars into a term.Screen, or to run text, confirm, select and multi-select prompt state machines without terminal I/O."
+  not_when: "Not for TTY input/output, event loops, windowing or terminal parsing; use onaz:term for screen/TTY primitives and the host application for loops and I/O."
+  memory: "Widgets render into a caller-owned term.Screen and clip to the target rect and screen bounds without heap allocation. Blocks, paragraphs, lists, tables, tabs, gauges and prompts are plain structs with fixed inline buffers; Multi_Select_Prompt borrows a caller selected []bool. Screen buffers are initialized by term.screen_init and freed by term.screen_destroy."
+  errors: "Prompt handlers return Prompt_Status Active/Submitted/Cancelled; layout_split returns ok=false for invalid ratios or undersized out slices; screen and drawing calls return term.Error values such as Invalid_Size or Invalid_Argument."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:term"
+    import widget "onaz:term/widget"
+
+    main :: proc() {
+    	s: term.Screen
+    	if err := term.screen_init(&s, 40, 10); err != .None { return }
+    	defer term.screen_destroy(&s)
+    	block := widget.Block{borders = .Rounded, title = "Status"}
+    	inner := widget.block_render(&s, widget.Rect{0, 0, 40, 10}, block)
+    	gauge := widget.Gauge{ratio = 0.5, label = "50%"}
+    	widget.gauge_render(&s, inner, gauge)
+    	rects: [2]widget.Rect
+    	_, ok := widget.layout_split(inner, .Horizontal, []widget.Constraint{widget.Constraint(widget.Fill(1)), widget.Constraint(widget.Fill(1))}, rects[:])
+    	fmt.println("inner:", inner.w, inner.h, "split:", ok)
+    }
+  mistakes:
+    - "Rendering before screen initialization -> initialize a term.Screen with screen_init, render inside its bounds, and destroy it with screen_destroy."
+    - "Passing fewer output slots than constraints to layout_split -> size out to the constraint count; too-small out returns ok=false without writing."
+    - "Expecting prompts to read or render terminal input themselves -> feed term.Event to *_handle_event and call *_render separately; prompts do no I/O."
+    - "Assuming Multi_Select_Prompt copies its selected slice -> keep the caller-owned []bool alive for the prompt lifetime."

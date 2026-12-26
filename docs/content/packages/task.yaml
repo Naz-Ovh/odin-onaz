@@ -33,7 +33,7 @@ api:
       pool, err := task.pool_make(task.Config{
         workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,
       })
-      if err == .None { defer task.destroy(pool) }
+      defer if err == .None { task.destroy(pool) }
   - name: "pool_storage_size"
     sig: "pool_storage_size :: proc(config: Config) -> (bytes: int, err: Error)"
     brief: "Computes caller storage size for pool_init_into."
@@ -42,7 +42,8 @@ api:
       table; checked arithmetic.
     example: |
       size, err := task.pool_storage_size(config)
-      _ = size; _ = err
+      _ = size
+      _ = err
   - name: "pool_init_into"
     sig: "pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error"
     brief: "Initializes a pool over caller-owned storage."
@@ -176,5 +177,48 @@ example: |
       defer task.destroy(pool)
       id, serr := task.submit(pool, my_job, &ctx)
       _ = task.pump(pool)
-      _ = id; _ = serr
+      _ = id
+      _ = serr
   }
+ai:
+  purpose: "Bounded inline or threaded task pool with ordered per-job results, coalesced progress, priorities, cooperative cancellation, wake callbacks and parallel_for."
+  use_when: "Use to run bounded background jobs on an inline pump or owned worker threads, return ordered results and progress, apply priorities/backpressure/cancellation or parallelize chunked work."
+  not_when: "Not an async event loop, an unbounded thread pool or a timer service; use onaz:net/loop for I/O and host timers for delays."
+  memory: "pool_make allocates one aligned layout and destroy frees it; pool_init_into uses caller storage and destroy zeroes it. Job user_data, wake_ctx and pool storage must outlive their terminal records and results; borrowed Result bytes stay valid until release_result. publish copies into a fixed arena with no post-init allocation. With workers > 0 the context allocator at init must be thread-safe for thread handles."
+  errors: "Error enum has None, Invalid_Config, Bad_Size, Queue_Full, Shutting_Down and Unsupported. Invalid config or alignment returns Bad_Size/Invalid_Config; full rings return Queue_Full; shutdown rejects submissions with Shutting_Down; threaded configs on unsupported targets return Unsupported."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import task "onaz:task"
+
+    Job :: struct { value: int }
+
+    work :: proc(ctx: ^task.Job_Ctx) {
+    	job := cast(^Job)ctx.user_data
+    	data := [1]u8{u8(job.value)}
+    	job.value += 1
+    	_ = task.publish_result(ctx, &data[0], 1)
+    }
+
+    main :: proc() {
+    	cfg := task.Config{workers = 0, submit_capacity = 4, result_capacity = 8, max_result_bytes = 8}
+    	pool, err := task.pool_make(cfg)
+    	if err != .None { return }
+    	defer task.destroy(pool)
+    	job: Job
+    	if _, serr := task.submit(pool, work, &job); serr != .None { return }
+    	_ = task.pump(pool)
+    	for {
+    		rec, ok := task.next_result(pool)
+    		if !ok { break }
+    		fmt.println(rec.kind, job.value, len(rec.bytes))
+    		task.release_result(pool, rec)
+    	}
+    }
+  mistakes:
+    - "Destroying a threaded Pool from a job or wake callback or while a Result is borrowed -> only the owner thread destroys after every Result is released and workers finish; call shutdown first when draining."
+    - "Assuming Pool owns no threads or that shutdown frees them -> workers=0 runs only on the caller via pump; workers>0 creates N core:thread workers owned by Pool; shutdown stops accepting and workers exit after the queue drains, while destroy joins every worker and frees."
+    - "Publishing unbounded results or assuming eviction -> ring capacity rejects new publish; drain with next_result and release_result to free slots and user_data."
+    - "Using workers > 0 on js/wasi and expecting threads -> inline-only targets return Unsupported; use workers=0 and pump."

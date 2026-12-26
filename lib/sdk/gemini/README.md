@@ -12,14 +12,17 @@ Import it as `import "onaz:sdk/gemini"` with `-collection:onaz=<repo>/lib`.
 ## Quick start
 
 ```odin
+import "core:os"
 import "onaz:sdk/gemini"
 
+api_key := os.get_env("GEMINI_API_KEY", context.allocator)
+defer delete(api_key, context.allocator)
 client: gemini.Client
 if err := gemini.client_init(&client, gemini.Config{
-	api_key = "YOUR_API_KEY",
+	api_key = api_key,
 	// base_url defaults to gemini.DEFAULT_BASE_URL;
 	// use a custom URL for proxies or loopback tests.
-}); err != nil {
+}); err != .None {
 	// handle
 }
 defer gemini.client_destroy(&client)
@@ -31,7 +34,7 @@ req := gemini.Generate_Request{
 	}},
 }
 resp, err := gemini.generate_content(&client, "gemini-2.0-flash", req)
-if err != nil {
+if err != .None {
 	// err is one of the gemini.Error values.
 	return
 }
@@ -70,7 +73,7 @@ in a URL query string or in generated error messages.
   `http_options.headers` are merged into the request headers; the managed
   `x-goog-api-key` and default `Content-Type: application/json` are added
   when absent.
-- A zero `Client` is valid; call `client_destroy` to free owned strings.
+- A zero `Client` is not initialized; call `client_init` with a non-empty `api_key` and `client_destroy` to free owned strings.
 
 ## Generate requests
 
@@ -103,7 +106,7 @@ results own their strings and slices with the supplied allocator (default
 - `client_init(client, config, allocator) -> Error` /
   `client_destroy(client)`.
 - `encode_generate_request(req, allocator) -> ([]u8, Error)` — sans-I/O
-  zero-DOM request encoder. Free the returned bytes with `runtime.delete`.
+  zero-DOM request encoder. Free the returned bytes with `delete(bytes, allocator)`.
 - `parse_generate_response(body, allocator) -> (Generate_Response, Error)` —
   sans-I/O `njson.Cursor` decoder with no DOM allocation. Release with
   `generate_response_destroy`.

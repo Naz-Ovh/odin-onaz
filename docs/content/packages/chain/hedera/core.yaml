@@ -66,4 +66,47 @@ example: |
   defer delete(raw)
   hash := hedera.transaction_hash(raw)
   ok := hedera.transaction_verify(raw, context.allocator)
-  _ = hash; _ = ok
+  _ = hash
+  _ = ok
+ai:
+  purpose: "Hedera key handling, HIP-15 account IDs and protobuf CryptoTransfer transaction construction, signing, hashing and verification with no network access."
+  use_when: "Use to derive or parse Hedera Ed25519 and ECDSA keys, validate account IDs with checksums, build and sign HBAR transfer bodies, or inspect and verify serialized Hedera transactions."
+  not_when: "Not for mirror node REST calls or consensus-node networking; use chain/hedera/mirror for read-only network data. Not for unrelated EVM or Solana transactions."
+  memory: "transfer_hbar, body_to_bytes, sign_body and transaction_to_bytes return owned values and slices; free them with matching destroy procs or delete(result, allocator). Key values are plain copies: wipe every caller copy with key_wipe. *_from_bytes results own their slices and need matching destroy procs; inputs to sign_body are borrowed."
+  errors: "Error is an enum covering Invalid_Account_Id, Invalid_Checksum, Invalid_Format, Invalid_Timestamp, Invalid_Duration, Invalid_Memo, Invalid_Amount, Invalid_Der, Invalid_Key, Invalid_Hex, Invalid_Index, Invalid_Mnemonic, Derivation_Failed, Invalid_Signature, Invalid_Protobuf, Crypto_Failed, Alloc_Failed and Overflow."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import hedera "onaz:chain/hedera/core"
+
+    main :: proc() {
+    	body, terr := hedera.transfer_hbar(
+    		hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678},
+    		1000, hedera.Account_Id{num = 3},
+    		hedera.Timestamp{seconds = 1700000000}, 100000, "hi",
+    	)
+    	if terr != .None { return }
+    	defer hedera.transaction_body_destroy(&body)
+    	body_bytes, berr := hedera.body_to_bytes(body)
+    	if berr != .None { return }
+    	defer delete(body_bytes)
+    	// Fixed test seed: examples only.
+    	seed: [32]u8
+    	seed[0] = 1
+    	key := hedera.key_from_ed25519_seed(seed)
+    	defer hedera.key_wipe(&key)
+    	stx, serr := hedera.sign_body(body_bytes, []hedera.Key{key})
+    	if serr != .None { return }
+    	defer hedera.signed_transaction_destroy(&stx)
+    	raw, rerr := hedera.transaction_to_bytes(stx)
+    	if rerr != .None { return }
+    	defer delete(raw)
+    	fmt.println("verified:", hedera.transaction_verify(raw, context.allocator))
+    }
+  mistakes:
+    - "Using a key copy without wiping it -> Key and key structs are plain values; call key_wipe on every live caller copy."
+    - "Passing borrowed literals to destroy procs -> destroy procs free allocator-owned outputs from transfer_hbar, *_to_bytes and *_from_bytes only."
+    - "Ignoring the HIP-15 ledger ID when parsing checksummed account IDs -> pass MAINNET_LEDGER_ID, TESTNET_LEDGER_ID or PREVIEWNET_LEDGER_ID matching the network."
+    - "Assuming arbitrary bytes are a valid transaction -> transaction_verify parses and verifies signatures; transaction_inspect is the fallible detailed parse."

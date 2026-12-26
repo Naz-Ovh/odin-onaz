@@ -167,6 +167,6 @@ blocks:
           if gerr == .None {
             defer js.value_free(name_v)
             name, serr := js.value_as_string(name_v, context.allocator)
-            if serr == .None { defer delete(name, context.allocator) }
+            defer if serr == .None { delete(name, context.allocator) }
           }
         }

@@ -22,6 +22,7 @@ blocks:
       - "Startup negotiation requests protocol 3.2 and accepts a 3.0 downgrade through NegotiateProtocolVersion. Version 3.1 is reserved and rejected with Unsupported_Protocol; servers with server_version_num below 180000 are refused with Unsupported_Server_Version."
       - "BackendKeyData and write_cancel_request use a 4-byte cancel key in protocol 3.0 and a 4..256-byte variable length key in protocol 3.2."
       - "SSL_Mode is Disable, Prefer, Require or Direct (ALPN postgresql). Prefer/Require send SSLRequest and accept S/N; Require fails if the server refuses; TLS 1.3 uses onaz:crypto/tls."
+      - "Quantum-safe TLS is off by default: Conn_Config.quantum_safe (blocking) and Async_Pool_Config.quantum_safe or the async_conn_init quantum_safe argument (async) offer X25519MLKEM768 first and fall back to X25519 when the server does not support it, adding about 6 KB extra only during the handshake and making the first message about 1.2 KB bigger."
       - "Auth supports SCRAM-SHA-256, SCRAM-SHA-256-PLUS with caller-supplied channel binding type and bytes, MD5 and cleartext. The blocking driver derives tls-exporter bytes; core accepts tls-server-end-point data directly. SASLprep is not applied."
       - "Protocol coverage includes simple query, extended Parse/Bind/Describe/Execute/Sync/Flush/Close, pipelining, COPY in/out, LISTEN/NOTIFY, notices, server errors and cancel requests."
   - h2: "Blocking driver: connect, query and struct scan"

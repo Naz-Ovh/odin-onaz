@@ -24,7 +24,7 @@ api:
   - name: "discover_gateways"
     sig: "discover_gateways :: proc(allocator := context.temp_allocator) -> (Gateway_Info, Portmap_Error)"
     brief: "Discovers IPv4 and IPv6 default gateways."
-    details: "Returns lowest-metric default gateways per family with has_ipv4/ipv6 and metric fields; allocator buffer work is released before returning."
+    details: "Returns lowest-metric default gateways per family with has_ipv4/ipv6 and ipv4_metric/ipv6_metric fields; allocator buffer work is released before returning."
     example: |
       gws, err := portmap.discover_gateways()
       if err.kind == .None {
@@ -40,7 +40,7 @@ api:
     example: |
       client, err := portmap.udp_client_open(
         net.Endpoint{address = gw, port = portmap.ROUTER_UDP_PORT}, .Pcp)
-      if err.kind == .None { defer portmap.udp_client_destroy(&client) }
+      defer if err.kind == .None { portmap.udp_client_destroy(&client) }
   - name: "udp_client_open_ipv6"
     sig: "udp_client_open_ipv6 :: proc(router: net.Endpoint, local_ip: net.IP6_Address = {}, allocator := context.allocator) -> (Udp_Client, Portmap_Error)"
     brief: "Opens a PCP UDP client against an IPv6 gateway."
@@ -60,17 +60,17 @@ api:
     details: "SSDP M-SEARCH over 3 seconds plus SOAP service discovery; pair with upnp_client_destroy."
     example: |
       upnp, err := portmap.upnp_discover(gw)
-      if err.kind == .None { defer portmap.upnp_client_destroy(&upnp) }
+      defer if err.kind == .None { portmap.upnp_client_destroy(&upnp) }
   - name: "upnp_client_map"
     sig: "upnp_client_map :: proc(client: ^Upnp_Client, transport: Transport, internal_port, external_port: u16, lifetime: u32, allocator := context.allocator) -> (Lease, Portmap_Error)"
     brief: "Creates or deletes a UPnP mapping using IGDv1 AddPortMapping or IGDv2 AddAnyPortMapping."
   - name: "upnp_client_get_specific_mapping"
     sig: "upnp_client_get_specific_mapping :: proc(client: ^Upnp_Client, transport: Transport, external_port: u16, allocator := context.allocator) -> (Upnp_Specific_Mapping, Portmap_Error)"
     brief: "Reads back the router's mapping entry for an external port."
-    details: "Free the description with upnp_specific_mapping_destroy."
+    details: "Free the description with upnp_specific_mapping_destroy using the same allocator."
   - name: "upnp_client_destroy"
     sig: "upnp_client_destroy :: proc(client: ^Upnp_Client, allocator := context.allocator)"
-    brief: "Frees UPnP client owned strings and state."
+    brief: "Frees UPnP client owned strings and state; pass the allocator used at creation."
   - name: "map_both"
     sig: "map_both :: proc(mapper: Mapper, config: Config) -> (Mapping, Portmap_Error)"
     brief: "Creates TCP and UDP mappings for a port through a Mapper."
@@ -106,7 +106,7 @@ api:
     details: "Backoff starts at 1 second and caps at 60 seconds; an expired lease schedules nothing and reports Lost."
   - name: "renewal_next_deadline"
     sig: "renewal_next_deadline :: proc(sched: ^Renewal_Scheduler) -> (time.Time, bool)"
-    brief: "Reports the next scheduled renewal or retry deadline."
+    brief: "Reports the next scheduled renewal or retry deadline, capped by the lease expiry when earlier."
   - name: "renewal_destroy"
     sig: "renewal_destroy :: proc(sched: ^Renewal_Scheduler)"
     brief: "Frees the renewal scheduler storage."
@@ -121,3 +121,35 @@ example: |
     _ = gws
     // open a UDP or UPnP client, then map_both and track renewal
   }
+ai:
+  purpose: "Map and renew TCP/UDP ports through PCP, NAT-PMP or UPnP gateways with gateway discovery, packet codecs and a pure renewal scheduler."
+  use_when: "Use for router port mapping, discovery of gateway/UPnP control points, PCP/NAT-PMP/XML wire codecs, and driving lease renewal from caller-owned clocks."
+  not_when: "Not for IPv6 NAT-PMP, automatic background renewal or hosts without a usable default gateway; schedule renewal yourself and use a different approach when the router has no PCP/UPnP support."
+  memory: "Udp_Client and Upnp_Client own buffers/control URLs and use their destroy procs with the same allocator; Upnp_Specific_Mapping and Portmap_Error have destroy procs for owned strings. Renewal_Scheduler owns entries and is freed with renewal_destroy. XML parse trees are freed with xml_destroy; names/text borrow input; xml_value returns caller-deleted memory."
+  errors: "Portmap_Error has kind None, Invalid, Malformed, Timeout, Router, Http, Network or Out_Of_Memory, plus message/code and underlying http/net errors; release owned messages with portmap_error_destroy."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:net"
+    import "core:time"
+    import "onaz:net/portmap"
+
+    main :: proc() {
+    	sched: portmap.Renewal_Scheduler
+    	portmap.renewal_init(&sched, context.allocator, 7)
+    	defer portmap.renewal_destroy(&sched)
+    	err := portmap.renewal_track(&sched, 1, .Tcp, 6881,
+    		net.Endpoint{address = net.IP4_Loopback, port = 6881}, 3600, time.now())
+    	if err.kind != .None {
+    		fmt.eprintln(err.message)
+    		portmap.portmap_error_destroy(&err, context.allocator)
+    		return
+    	}
+    	fmt.println("tracked lease")
+    }
+  mistakes:
+    - "Calling discover_gateways without an explicit allocator in long-lived code -> pass your allocator; library code should not rely on context.temp_allocator."
+    - "Forgetting the same allocator on client destroy -> pass the creation allocator to upnp_client_destroy/upnp_specific_mapping_destroy."
+    - "Forgetting expiry caps when scheduling -> renewal_next_deadline returns min(next schedule, lease expiry); handle both."

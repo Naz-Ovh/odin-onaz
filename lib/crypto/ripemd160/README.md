@@ -60,7 +60,7 @@ value. Chunks may split a message anywhere, including mid-block.
 `odin test crypto/ripemd160 -collection:onaz=.` covers the designers'
 published RIPEMD-160 vectors ("", "a", "abc", "message digest", the
 alphabet, and 8×"1234567890"), streaming equivalence for chunk sizes
-1/3/55/63/64 and every input length 0..130 (crossing the 55/56-byte
+1/3/55/63/64 and every input length 0..<130 (0 through 129, crossing the 55/56-byte
 padding and 64-byte block boundaries), and HASH160 pins for "", "abc"
 and "message digest".
 

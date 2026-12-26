@@ -79,7 +79,7 @@ blocks:
         xpub := bip32.to_string(account)
         defer delete(xpub)
         secret, kerr := bip32.evm_account_key(&ctx, seed[:], 0)
-        if kerr == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+        defer if kerr == .None { mem.zero_explicit(&secret, size_of(secret)) }
   - h2: "onaz:crypto/slip10: Ed25519 hardened keys"
   - p: >-
       SLIP-0010 Ed25519 derivation over HMAC-SHA-512 from core:crypto/hmac and

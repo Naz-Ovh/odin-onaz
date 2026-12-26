@@ -134,3 +134,34 @@ example: |
   if res.closed && res.accepted { my_selected = res.index }
   // Paint phase after the base frame:
   _ = overlay.draw(&ov, surface, ov_cfg, text, th)
+ai:
+  purpose: "Provide portable in-window menus, context menus, single-choice selects, anchored popovers and modal popups for onaz:ui hosts."
+  use_when: "Use when an onaz:ui application needs dropdowns, context menus with icons/submenus/checkable rows, select lists, tooltips-like popovers or centered modal confirm/cancel popups."
+  not_when: "Not for native OS menus or tooltips; use onaz:platform or onaz:ui/tooltip. Not for persistent dialogs; use onaz:ui/dialog."
+  memory: "State is caller-owned with a valid closed zero state; Config strings and menu/item slices are borrowed until the next open or draw, and checkable/radio menu state mutates the caller slice. The package allocates nothing; Result.path is a fixed inline array value."
+  errors: "No proc returns an error. Result reports closed, accepted, index, button, clicks, path and checked; draw returns false when closed or text/canvas are unusable."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import ui "onaz:ui"
+    import "onaz:ui/overlay"
+
+    main :: proc() {
+    	ov: overlay.State
+    	choices := []string{"Small", "Large"}
+    	cfg := overlay.Config{
+    		kind = .Select, anchor = canvas.Rect{10, 10, 120, 24},
+    		items = choices, selected = 0,
+    	}
+    	overlay.open(&ov, cfg)
+    	res := overlay.input(&ov, ui.Event(ui.Key{code = .Escape, down = true}))
+    	fmt.println(res.closed)
+    }
+  mistakes:
+    - "Letting base widgets receive events while an overlay is open -> forward events to overlay.input first; it consumes every event while open."
+    - "Retaining Config or menu slices only for open -> keep them valid until the next draw because items and menu_items are borrowed."
+    - "Forgetting to repaint the base UI while open -> repaint base widgets each frame, then draw the overlay last and invalidate on close."
+    - "Using hover submenu opening without input_tick -> call input_tick with a monotonic clock so SUBMENU_DELAY_MS hover timing can advance."

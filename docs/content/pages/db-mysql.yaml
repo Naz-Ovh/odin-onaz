@@ -47,6 +47,7 @@ blocks:
           - "SHA512(password) clamps the first 32 bytes as the Ed25519 scalar and uses the second 32 bytes as the prefix for a standard 64-byte signature over the server nonce."
   - bullets:
       - "TLS uses onaz:crypto/tls (TLS 1.3 client): the handshake emits SSLRequest, upgrades the socket, then sends the encrypted handshake response. The blocking driver fills SNI from the connect host when empty."
+      - "Quantum-safe TLS is off by default: Client_Config.quantum_safe (or Async_Pool_Config.startup.quantum_safe for pooled async connections) offers X25519MLKEM768 first and falls back to X25519 when the server does not support it, adding about 6 KB extra only during the handshake and making the first message about 1.2 KB bigger."
       - "LOAD DATA LOCAL is disabled by default: a server 0xFB request returns Local_Infile_Disabled and fails the connection without emitting file bytes. Enabling allow_load_data_local exposes Event.local_infile for the low-tier stream writers."
       - "Sanitizers quote_ident_into and quote_literal_into wrap identifiers in backticks and escape literals with backslash sequences safe in default mode and injection-safe under NO_BACKSLASH_ESCAPES; binary parameters are safer for exact data."
   - h2: "Zstandard and zlib wire compression"

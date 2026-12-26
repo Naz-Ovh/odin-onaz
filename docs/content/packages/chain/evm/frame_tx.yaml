@@ -1,0 +1,140 @@
+import: "onaz:chain/evm/frame_tx"
+name: "frame_tx"
+path: "lib/chain/evm/frame_tx"
+brief: "Experimental draft EIP-8141 frame transaction codec, validation, gas and proof helpers."
+details: >-
+  This package implements the draft EIP-8141 frame transaction type and is
+  experimental, not for real money. The implementation follows the Draft
+  snapshot pinned at commit ab15ef231550cb202792fa99e16e821ba10fbc7b
+  (2026-12-24); its type byte, addresses, gas costs, limits, flags and
+  default-code rules may still change. Frame_Tx carries chain_id, nonce,
+  sender, Frame values, fee fields and blob hashes; Frame_Mode selects
+  Default, Verify, Sender or Proof frames. Decode and encode use strict
+  canonical RLP with a 64-frame cap; validate reports one named Error per
+  static EIP constraint; gas, hash and proof helpers cover intrinsic gas,
+  fee budgets, signature hashes, claims and secp256k1 proofs. Stable
+  packages such as tx, client and rpc do not import this package.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "experimental"
+depends: ["onaz:crypto/keccak256", "onaz:encoding/rlp", "onaz:crypto/secp256k1", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "Draft EIP-8141 type 0x06 encoding, decoding and static validation."
+  - "Frame transaction builder for ordinary accounts with optional expiry and batch frames."
+  - "Intrinsic gas, calldata floor, fee budget, signature and transaction hashes."
+  - "Plain-data proof frames, claim helpers and built-in secp256k1 signing and verification."
+api:
+  - name: "default_build_options"
+    sig: "default_build_options :: proc(chain_id: u64, nonce: u64, sender: types.Address, max_fee: types.U256, max_priority_fee_per_gas: types.U256) -> Build_Options"
+    brief: "Returns Build_Options with standard approval scope and gas defaults."
+  - name: "build_secp256k1"
+    sig: "build_secp256k1 :: proc(options: Build_Options, allocator := context.allocator) -> (Frame_Tx, Error)"
+    brief: "Builds one secp256k1 frame transaction from the caller's calls and frames."
+  - name: "builder_destroy"
+    sig: "builder_destroy :: proc(tx: ^Frame_Tx, allocator := context.allocator)"
+    brief: "Frees storage owned by a transaction returned from build_secp256k1."
+  - name: "decode"
+    sig: "decode :: proc(raw: []u8, allocator := context.allocator) -> (Frame_Tx, Error)"
+    brief: "Strictly decodes a raw type-0x06 payload into a Frame_Tx."
+  - name: "destroy"
+    sig: "destroy :: proc(tx: ^Frame_Tx, allocator := context.allocator)"
+    brief: "Frees lists and owned data in a decoded or built Frame_Tx."
+  - name: "encoded_len"
+    sig: "encoded_len :: proc(tx: ^Frame_Tx) -> (int, Error)"
+    brief: "Returns the exact RLP payload length for tx."
+  - name: "encode_buf"
+    sig: "encode_buf :: proc(tx: ^Frame_Tx, dst: []u8) -> ([]u8, Error)"
+    brief: "Encodes tx into caller-owned dst and returns the written slice."
+  - name: "encode"
+    sig: "encode :: proc(tx: ^Frame_Tx, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Allocates and returns the canonical RLP payload of tx."
+  - name: "validate"
+    sig: "validate :: proc(tx: ^Frame_Tx) -> Error"
+    brief: "Checks the static EIP-8141 constraints and returns one named Error."
+  - name: "intrinsic_gas"
+    sig: "intrinsic_gas :: proc(tx: ^Frame_Tx) -> (u64, Error)"
+    brief: "Computes intrinsic gas for tx."
+  - name: "calldata_floor_gas"
+    sig: "calldata_floor_gas :: proc(tx: ^Frame_Tx) -> (u64, Error)"
+    brief: "Computes the calldata floor gas for tx."
+  - name: "required_max_fee"
+    sig: "required_max_fee :: proc(tx: ^Frame_Tx, base_fee_per_gas: types.U256, blob_base_fee: types.U256) -> (types.U256, Error)"
+    brief: "Computes the required max fee for the supplied base fees."
+  - name: "fee_budget"
+    sig: "fee_budget :: proc(tx: ^Frame_Tx, base_fee_per_gas: types.U256, blob_base_fee: types.U256) -> (Fee_Budget, Error)"
+    brief: "Computes fee budget values for tx."
+  - name: "sig_hashes"
+    sig: "sig_hashes :: proc(tx: ^Frame_Tx) -> (Sig_Hashes, Error)"
+    brief: "Returns the 32-byte canonical and 40-byte wide signature hashes."
+  - name: "tx_hash"
+    sig: "tx_hash :: proc(tx: ^Frame_Tx) -> (types.Hash, Error)"
+    brief: "Returns the canonical transaction hash."
+  - name: "payload_hash"
+    sig: "payload_hash :: proc(tx: ^Frame_Tx) -> (types.Hash, Error)"
+    brief: "Returns the payload hash for tx."
+  - name: "claim_length"
+    sig: "claim_length :: proc(data: []u8) -> (int, Error)"
+    brief: "Reads and validates the encoded claim length prefix."
+  - name: "claim_resolve"
+    sig: "claim_resolve :: proc(data: []u8, wide_sig_hash: [WIDE_SIG_HASH_LEN]u8, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Resolves a claim using the wide signature hash and returns owned bytes."
+  - name: "proof_data_reserve"
+    sig: "proof_data_reserve :: proc(key, msg: []u8, proof_len: int, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Reserves an elided proof frame payload for a known proof length."
+  - name: "set_proof"
+    sig: "set_proof :: proc(tx: ^Frame_Tx, frame_index: int, proof: []u8) -> Error"
+    brief: "Writes proof bytes into a reserved proof frame."
+  - name: "sign_secp256k1"
+    sig: "sign_secp256k1 :: proc(ctx: ^secp256k1.Context, tx: ^Frame_Tx, frame_index: int, secret: secp256k1.Secret_Key) -> Error"
+    brief: "Signs the proof frame at frame_index with a secp256k1 secret key."
+  - name: "verify_secp256k1_frame"
+    sig: "verify_secp256k1_frame :: proc(ctx: ^secp256k1.Context, frame_data: []u8, wide_sig_hash: [WIDE_SIG_HASH_LEN]u8) -> (bool, Error)"
+    brief: "Verifies one secp256k1 proof frame against the wide signature hash."
+  - name: "set_delegate_data"
+    sig: "set_delegate_data :: proc(delegate: types.Address, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Builds warning default-code data for a set-delegate operation."
+  - name: "set_key_data"
+    sig: "set_key_data :: proc(verifier: types.Address, key: []u8, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Builds warning default-code data for a set-key operation."
+  - name: "vouch_data"
+    sig: "vouch_data :: proc(key: [32]u8, value: [32]u8, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Builds warning default-code data for a vouch operation."
+ai:
+  purpose: "Draft EIP-8141 experimental frame transactions: build, encode, decode, validate and sign proof frames. This is a draft and not for real money."
+  use_when: "Use only in isolated experimental code that must inspect or construct EIP-8141 frames against the pinned draft snapshot."
+  not_when: "Not for production wallets, real funds or stable interoperability; the draft values may change and stable tx/client/rpc packages do not import this package."
+  memory: "Caller owns allocator and returned Frame_Tx, raw bytes and claim slices. Pair build_secp256k1 with builder_destroy, decode with destroy, encode/claim_resolve/proof_data_reserve and default-code helpers with delete using the same allocator, and clear secret keys after signing."
+  errors: "Error is a single enum with None as success, decode/encode errors, one named static-validation error per EIP constraint, claim/proof errors and secp256k1 errors such as Secp_Invalid_Signature or Secp_Key_Mismatch."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:chain/evm/frame_tx"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	sender: types.Address
+    	sender[19] = 0x11
+    	target: types.Address
+    	target[19] = 0x22
+    	opts := frame_tx.default_build_options(
+    		1, 0, sender,
+    		types.u256_from_u64(10_000_000_000_000_000),
+    		types.u256_from_u64(5_000_000_000),
+    	)
+    	opts.calls = []frame_tx.Call{{target = target, execution_gas = 10_000}}
+    	tx, err := frame_tx.build_secp256k1(opts)
+    	if err != .None { panic("build failed") }
+    	defer frame_tx.builder_destroy(&tx)
+    	if verr := frame_tx.validate(&tx); verr != .None { panic("validate failed") }
+    	raw, eerr := frame_tx.encode(&tx)
+    	if eerr != .None { panic("encode failed") }
+    	defer delete(raw)
+    	fmt.printfln("encoded %d bytes", len(raw))
+    }
+  mistakes:
+    - "Using this package for real funds -> it is an experimental draft EIP-8141 snapshot and must stay out of stable wallet and RPC paths."
+    - "Forgetting builder_destroy, destroy or delete(raw) -> free every owned Frame_Tx and byte slice with the allocator that produced it."
+    - "Changing a proof after signing -> reserve proof length, obtain sig_hashes, then write proof once; the hash covers the reserved elided data."

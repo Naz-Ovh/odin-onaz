@@ -79,7 +79,7 @@ api:
       RFC 3339 strings. Returned strings are caller-owned.
     example: |
       text, st := toml.emit(&doc)
-      if st == .Ok { defer delete(text) }
+      defer if st == .Ok { delete(text) }
   - name: "emit_json"
     sig: "emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
     brief: "Emits the toml-test tagged JSON dialect."
@@ -95,7 +95,7 @@ api:
       .Err_Syntax for invalid replacements. Output is owned by allocator.
     example: |
       edited, st := toml.edit_scalar(src, "net.port", "443", allocator)
-      if st == .Ok { defer delete(edited, allocator) }
+      defer if st == .Ok { delete(edited, allocator) }
   - name: "builder_init"
     sig: "builder_init :: proc(b: ^Builder, allocator := context.allocator) -> Status"
     brief: "Starts a procedural BOM-free TOML Document with an empty root table."
@@ -116,7 +116,7 @@ api:
         _ = toml.builder_close(&b)
         _ = toml.builder_close(&b)
         doc, st := toml.builder_finish(&b)
-        if st == .Ok { defer toml.document_destroy(&doc) }
+        defer if st == .Ok { toml.document_destroy(&doc) }
       }
   - name: "builder_finish"
     sig: "builder_finish :: proc(b: ^Builder) -> (Document, Status)"
@@ -132,7 +132,7 @@ api:
       custom_marshalers. Root must be a table. marshal_string returns string.
     example: |
       raw, err := toml.marshal(cfg)
-      if err == .None { defer delete(raw) }
+      defer if err == .None { delete(raw) }
   - name: "marshal_string"
     sig: "marshal_string :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
     brief: "Serializes an Odin value to a TOML string."
@@ -172,5 +172,37 @@ example: |
       port := toml.table_get(root, "port")
       if p, ok := toml.as_int(port); ok { _ = p }
       out, est := toml.emit(&doc)
-      if est == .Ok { defer delete(out) }
+      defer if est == .Ok { delete(out) }
   }
+ai:
+  purpose: "Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, format-preserving scalar editor, Builder and tagged marshal/unmarshal."
+  use_when: "Use to parse TOML config, query typed DOM values, emit canonical TOML or JSON, edit one scalar preserving formatting, or reflect structs/maps with toml tags."
+  not_when: "Not for YAML/JSON or TOML 1.0-only behavior; use encoding/yaml, encoding/njson or encoding/dotenv as appropriate."
+  memory: "parse returns a Document owning an arena with root, nodes and strings; destroy with document_destroy. Keys and simple strings may be zero-copy views into borrowed src; keep src alive. emit, emit_json, emit_json_natural and edit_scalar return owned strings to delete. marshal returns owned bytes; unmarshal allocates into ptr using allocator (arena recommended)."
+  errors: "Status is Ok, Err_Alloc, Err_Syntax, Err_Semantic, Err_Encoding, Err_Depth, Err_Arg or Err_State; document_error exposes positioned parse errors. Marshal_Error covers Unsupported_Type, Invalid_Key and Out_Of_Memory; Unmarshal_Error carries codec kind, line/column and inline field path."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import toml "onaz:encoding/toml"
+
+    main :: proc() {
+    	doc, status := toml.parse("port = 8080\nname = \"demo\"\n")
+    	defer toml.document_destroy(&doc)
+    	if status != .Ok { return }
+    	root := toml.document_root(&doc)
+    	if port_node := toml.table_get(root, "port"); port_node != nil {
+    		if port, ok := toml.as_int(port_node); ok { fmt.println("port:", port) }
+    	}
+    	out, est := toml.emit(&doc)
+    	if est == .Ok {
+    		defer delete(out)
+    		fmt.println(out)
+    	}
+    }
+  mistakes:
+    - "Using a Document after destroying its arena or freeing src -> document views borrow source or arena; keep both alive and call document_destroy once."
+    - "Editing structured values with edit_scalar -> edit_scalar replaces one scalar preserving formatting; structural changes need Builder or parse/emit."
+    - "Ignoring unknown fields in reflection decode -> configure Unmarshal_Options.disallow_unknown_fields and inspect Unmarshal_Error path."
+    - "Forgetting to delete emitted strings/bytes or destroy an unmarshal arena -> free emit and edit results with allocator; use an arena or free decoded fields."

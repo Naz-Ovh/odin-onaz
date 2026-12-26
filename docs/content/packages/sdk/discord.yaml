@@ -29,14 +29,23 @@ api:
     details: >-
       Empty base_url uses DEFAULT_API_URL (https://discord.com/api/v10)
       and trailing slashes are trimmed. Empty bot_token is allowed for
-      webhook-only clients; http_options is borrowed.
+      webhook-only clients; http_options is borrowed. An owned http.Pool
+      reuses keep-alive connections by default; set Config.no_connection_reuse
+      to true to dial fresh per request, or pass http_options.pool to borrow
+      your own pool instead of owning one.
     example: |
       client: discord.Client
       err := discord.client_init(&client, discord.Config{bot_token = bot_token})
-      if err == .None { defer discord.client_destroy(&client) }
+      defer if err == .None { discord.client_destroy(&client) }
   - name: "client_destroy"
     sig: "client_destroy :: proc(c: ^Client)"
-    brief: "Frees cloned config strings and cached rate-limit snapshot."
+    brief: "Closes the owned pool, frees cloned config strings and cached rate-limit snapshot."
+  - name: "client_close_idle"
+    sig: "client_close_idle :: proc(c: ^Client) -> int"
+    brief: "Closes every idle pooled connection and returns how many were closed."
+    details: >-
+      Active connections are left alone; safe on nil, with no_connection_reuse
+      or a borrowed caller pool. Use when the app goes idle in the background.
     example: |
       defer discord.client_destroy(&client)
   - name: "send_message"
@@ -50,7 +59,7 @@ api:
       msg, err := discord.send_message(&client, channel_id, discord.Message_Params{
         content = "Hello!", embeds = []discord.Embed{{title = "Status", description = "All green"}},
       })
-      if err == .None { defer discord.message_destroy(&msg) }
+      defer if err == .None { discord.message_destroy(&msg) }
   - name: "send_message_with_files"
     sig: "send_message_with_files :: proc(c: ^Client, channel_id: string, params: Message_Params, files: []File_Attachment, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
     brief: "Uploads payload_json plus files[0], files[1]... as multipart."
@@ -60,13 +69,13 @@ api:
     example: |
       files := []discord.File_Attachment{{filename = "a.txt", data = bytes}}
       msg, err := discord.send_message_with_files(&client, channel_id, params, files)
-      if err == .None { defer discord.message_destroy(&msg) }
+      defer if err == .None { discord.message_destroy(&msg) }
   - name: "edit_message"
     sig: "edit_message :: proc(c: ^Client, channel_id: string, message_id: string, params: Message_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
     brief: "Patches one channel message."
     example: |
       msg, err := discord.edit_message(&client, channel_id, message_id, discord.Message_Params{content = "Updated"})
-      if err == .None { defer discord.message_destroy(&msg) }
+      defer if err == .None { discord.message_destroy(&msg) }
   - name: "delete_message"
     sig: "delete_message :: proc(c: ^Client, channel_id: string, message_id: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> Error"
     brief: "Deletes one channel message (204)."
@@ -77,7 +86,7 @@ api:
     brief: "Fetches one channel object by ID."
     example: |
       ch, err := discord.get_channel(&client, channel_id)
-      if err == .None { defer discord.channel_destroy(&ch) }
+      defer if err == .None { discord.channel_destroy(&ch) }
   - name: "register_global_command"
     sig: "register_global_command :: proc(c: ^Client, application_id: string, command: Slash_Command, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Slash_Command, Error)"
     brief: "Creates a global application slash command."
@@ -88,7 +97,7 @@ api:
       cmd, err := discord.register_global_command(&client, app_id, discord.Slash_Command{
         name = "ping", description = "Reply with pong",
       })
-      if err == .None { defer discord.slash_command_destroy(&cmd) }
+      defer if err == .None { discord.slash_command_destroy(&cmd) }
   - name: "execute_webhook"
     sig: "execute_webhook :: proc(c: ^Client, webhook_url: string, params: Message_Params, wait := false, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
     brief: "Posts to a full webhook URL without bot authorization."
@@ -98,7 +107,7 @@ api:
       is added.
     example: |
       msg, err := discord.execute_webhook(&client, webhook_url, discord.Message_Params{content = "Ping"}, true)
-      if err == .None { defer discord.message_destroy(&msg) }
+      defer if err == .None { discord.message_destroy(&msg) }
   - name: "request_raw"
     sig: "request_raw :: proc(c: ^Client, method: http.Method, path_or_url: string, body: []u8 = nil, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, rate: Rate_Limit, api_err: Api_Error_Info, err: Error)"
     brief: "Raw REST request returning body, status, rate limit and API error."
@@ -109,14 +118,15 @@ api:
       body, status, rate, api_err, err := discord.request_raw(&client, .GET, "/guilds/123")
       defer discord.rate_limit_destroy(&rate)
       defer discord.api_error_destroy(&api_err)
-      if body != nil { defer delete(body, context.allocator) }
-      _ = status; _ = err
+      defer if body != nil { delete(body, context.allocator) }
+      _ = status
+      _ = err
   - name: "encode_message_params"
     sig: "encode_message_params :: proc(params: Message_Params, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Serializes Message_Params and embeds into compact JSON bytes."
     example: |
       payload, err := discord.encode_message_params(params)
-      if err == .None { defer delete(payload, context.allocator) }
+      defer if err == .None { delete(payload, context.allocator) }
   - name: "parse_rate_limit_headers"
     sig: "parse_rate_limit_headers :: proc(headers: []http.Header, allocator := context.allocator) -> (Rate_Limit, Error)"
     brief: "Extracts Discord rate-limit headers into an owned Rate_Limit."
@@ -139,7 +149,7 @@ api:
     brief: "Opens a WebSocket connection for a Gateway URL."
     example: |
       gw, err := discord.gateway_connect("wss://gateway.discord.gg/?v=10&encoding=json")
-      if err == .None { defer discord.gateway_close(&gw) }
+      defer if err == .None { discord.gateway_close(&gw) }
   - name: "gateway_next_frame"
     sig: "gateway_next_frame :: proc(g: ^Gateway_Client, allocator := context.allocator) -> (Gateway_Frame, Error)"
     brief: "Receives and decodes the next Gateway frame, tracking sequence."
@@ -167,19 +177,19 @@ api:
     brief: "Encodes an op 2 Identify payload."
     example: |
       payload, err := discord.gateway_encode_identify(bot_token, intents)
-      if err == .None { defer delete(payload, context.allocator) }
+      defer if err == .None { delete(payload, context.allocator) }
   - name: "gateway_encode_heartbeat"
     sig: "gateway_encode_heartbeat :: proc(sequence: Maybe(i64), allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes an op 1 Heartbeat payload; nil sequence encodes null."
     example: |
       payload, err := discord.gateway_encode_heartbeat(nil)
-      if err == .None { defer delete(payload, context.allocator) }
+      defer if err == .None { delete(payload, context.allocator) }
   - name: "gateway_encode_resume"
     sig: "gateway_encode_resume :: proc(token: string, session_id: string, sequence: i64, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes an op 6 Resume payload."
     example: |
       payload, err := discord.gateway_encode_resume(bot_token, session_id, seq)
-      if err == .None { defer delete(payload, context.allocator) }
+      defer if err == .None { delete(payload, context.allocator) }
   - name: "gateway_parse_frame"
     sig: "gateway_parse_frame :: proc(data: []u8, allocator := context.allocator) -> (Gateway_Frame, Error)"
     brief: "Decodes one Gateway v10 JSON frame without building a DOM."
@@ -190,4 +200,43 @@ api:
       data bytes; release with gateway_frame_destroy.
     example: |
       frame, err := discord.gateway_parse_frame(json_bytes)
-      if err == .None { defer discord.gateway_frame_destroy(&frame) }
+      defer if err == .None { discord.gateway_frame_destroy(&frame) }
+ai:
+  purpose: "Call the Discord v10 REST API, send messages and multipart uploads, execute webhooks, verify interactions and drive the Gateway."
+  use_when: "Use for typed Discord bot REST calls, webhook execution, slash command registration, interaction signature checks and a blocking Gateway client."
+  not_when: "Not for arbitrary HTTP, an always-on Gateway supervisor or OAuth2 login; use onaz:net/http for generic calls, your event loop for reconnect policy and an OAuth package for user authorization."
+  memory: "client_init clones bot_token, base_url and user_agent; http_options stays borrowed. Decoded messages, channels, commands and rate-limit buckets own strings and use their destroy procs; gateway_close releases the Gateway client. An idle encrypted connection holds about 50 KB until closed: use client_close_idle or client_destroy."
+  errors: "Error: None, Invalid_Argument, Http_Error, Api_Error, Rate_Limited, Closed, Invalid_Json or Out_Of_Memory. Non-2xx returns Api_Error with Api_Error_Info; HTTP 429 returns Rate_Limited."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:os"
+    import discord "onaz:sdk/discord"
+
+    main :: proc() {
+    	token, found := os.lookup_env("DISCORD_BOT_TOKEN", context.allocator)
+    	if !found {
+    		fmt.eprintln("set DISCORD_BOT_TOKEN")
+    		return
+    	}
+    	defer delete(token, context.allocator)
+    	client: discord.Client
+    	if err := discord.client_init(&client, discord.Config{bot_token = token}); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer discord.client_destroy(&client)
+    	msg, err := discord.send_message(&client, "123456789012345678", discord.Message_Params{content = "hello"})
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer discord.message_destroy(&msg)
+    	fmt.println(msg.id)
+    }
+  mistakes:
+    - "Hard-coding bot tokens in source -> read DISCORD_BOT_TOKEN from the environment and free it after use."
+    - "Ignoring 429 rate limits -> handle Rate_Limited and Rate_Limit.retry_after instead of retrying immediately."
+    - "Leaving idle pooled sockets open in the background -> call client_close_idle or client_destroy."

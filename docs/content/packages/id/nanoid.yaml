@@ -1,0 +1,125 @@
+import: "onaz:id/nanoid"
+name: "nanoid"
+path: "lib/id/nanoid"
+brief: "Pure-Odin, WASM-safe NanoID generator with custom alphabets, caller entropy and CSPRNG pool helpers."
+details: >-
+  NanoID implementation whose core maps caller-supplied entropy to IDs in
+  caller-owned buffers without allocation or modulo bias. DEFAULT_ALPHABET
+  is the 64-character URL-safe set _-0-9a-zA-Z and DEFAULT_LEN is 21.
+  alphabet_init validates 2..256 alphabet bytes and precomputes the mask
+  and power-of-two flag; power-of-two alphabets map by masking, while other
+  alphabets reject out-of-range indices. is_valid_default and
+  is_valid_custom reject empty strings. OS helpers use core:crypto rand_bytes
+  and are excluded from js and freestanding builds; allocating new* helpers
+  return one owned string and fixed/pool helpers write into caller storage.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+highlights:
+  - "Zero-allocation entropy mapping for default and custom alphabets."
+  - "Power-of-two masking and unbiased rejection sampling without modulo bias."
+  - "OS CSPRNG wrappers, fixed stack IDs and a zero-init Rng_Pool."
+  - "SIMD fast paths with scalar fallbacks and WASM-safe core."
+api:
+  - name: "alphabet_init"
+    sig: "alphabet_init :: proc(chars: string) -> (Alphabet, Error)"
+    brief: "Validates an alphabet of 2..256 bytes and precomputes its mapping."
+  - name: "recommended_step"
+    sig: "recommended_step :: proc(alpha_len: int, out_len: int) -> int"
+    brief: "Returns the entropy bytes needed to fill out_len characters with headroom."
+  - name: "from_entropy_into"
+    sig: "from_entropy_into :: proc(dst: []u8, entropy: []u8) -> (string, Error)"
+    brief: "Fills dst with a default-alphabet ID from borrowed entropy."
+    details: >-
+      Requires non-empty dst and at least len(dst) entropy bytes. Returns a
+      string view of dst; callers own dst and keep it alive while using the
+      result.
+  - name: "from_entropy_custom_into"
+    sig: "from_entropy_custom_into :: proc(dst: []u8, alpha: Alphabet, entropy: []u8) -> (s: string, consumed: int, err: Error)"
+    brief: "Fills dst with a custom-alphabet ID and reports consumed entropy."
+    details: >-
+      Power-of-two alphabets consume len(dst) bytes and return
+      Insufficient_Entropy without a prefix when entropy is short.
+      Non-power-of-two alphabets reject out-of-range indices and may return
+      a written prefix with Insufficient_Entropy when entropy runs out.
+  - name: "is_valid_default"
+    sig: "is_valid_default :: proc(s: string) -> bool"
+    brief: "Reports whether s is non-empty and uses only default alphabet bytes."
+  - name: "is_valid_custom"
+    sig: "is_valid_custom :: proc(s: string, alpha: Alphabet) -> bool"
+    brief: "Reports whether s is non-empty and uses only alpha characters."
+  - name: "generate_into"
+    sig: "generate_into :: proc(dst: []u8) -> (string, Error)"
+    brief: "Fills dst with a default-alphabet ID using the OS CSPRNG."
+  - name: "generate_custom_into"
+    sig: "generate_custom_into :: proc(dst: []u8, alpha: Alphabet) -> (string, Error)"
+    brief: "Fills dst with a custom-alphabet ID using the OS CSPRNG."
+  - name: "new_fixed"
+    sig: "new_fixed :: proc() -> [DEFAULT_LEN]u8"
+    brief: "Returns a stack-allocated 21-byte default NanoID."
+  - name: "new"
+    sig: "new :: proc(allocator := context.allocator) -> (string, Error)"
+    brief: "Returns a freshly allocated 21-character default NanoID."
+    details: >-
+      Allocates exactly DEFAULT_LEN bytes with allocator. Caller owns the
+      result and frees it with delete(result, allocator).
+  - name: "new_len"
+    sig: "new_len :: proc(size: int, allocator := context.allocator) -> (string, Error)"
+    brief: "Returns a newly allocated default-alphabet NanoID of size bytes."
+    details: >-
+      Rejects size <= 0 with Invalid_Length. Caller owns the returned string
+      and frees it with delete(result, allocator).
+  - name: "new_custom"
+    sig: "new_custom :: proc(size: int, alpha: Alphabet, allocator := context.allocator) -> (string, Error)"
+    brief: "Returns a newly allocated custom-alphabet NanoID of size bytes."
+  - name: "pool_generate_into"
+    sig: "pool_generate_into :: proc(p: ^Rng_Pool, dst: []u8) -> (string, Error)"
+    brief: "Fills dst with a default-alphabet ID using entropy buffered in p."
+  - name: "pool_generate_custom_into"
+    sig: "pool_generate_custom_into :: proc(p: ^Rng_Pool, dst: []u8, alpha: Alphabet) -> (string, Error)"
+    brief: "Fills dst with a custom-alphabet ID using entropy buffered in p."
+  - name: "pool_new_fixed"
+    sig: "pool_new_fixed :: proc(p: ^Rng_Pool) -> [DEFAULT_LEN]u8"
+    brief: "Returns a stack-allocated 21-byte default NanoID from p."
+  - name: "pool_new"
+    sig: "pool_new :: proc(p: ^Rng_Pool, allocator := context.allocator) -> (string, Error)"
+    brief: "Returns a freshly allocated 21-character NanoID from p."
+ai:
+  purpose: "Generate short random NanoID strings from the default alphabet, custom alphabets and caller-supplied or OS entropy."
+  use_when: "Use when short URL-safe IDs are needed and the caller wants explicit entropy control, custom alphabets, fixed-buffer generation or a reusable CSPRNG pool."
+  not_when: "Not for RFC 9562 UUIDs, sortable ULIDs or cryptographic hashes; use onaz:id/nuuid, onaz:id/ulid or a crypto hash instead."
+  memory: "Core procs write into caller-owned dst and borrow entropy, allocating nothing. new, new_len, new_custom and pool_new return one string allocated with the supplied allocator; free it with delete(s, allocator). Rng_Pool is caller-owned and its zero value is valid."
+  errors: "Error is an enum with None, Invalid_Length, Invalid_Alphabet, Buffer_Too_Small, Insufficient_Entropy and Out_Of_Memory. Custom rejection calls can return a written prefix with Insufficient_Entropy when entropy runs out."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:id/nanoid"
+
+    main :: proc() {
+    	entropy := []u8{0, 1, 2, 11, 12, 37, 38, 63}
+    	buf: [8]u8
+    	id, err := nanoid.from_entropy_into(buf[:], entropy)
+    	if err != .None || id != "_-09azAZ" || !nanoid.is_valid_default(id) {
+    		panic("known vector failed")
+    	}
+    	fmt.println(id)
+
+    	alpha, aerr := nanoid.alphabet_init("0123")
+    	if aerr != .None { panic("bad alphabet") }
+    	custom_buf: [4]u8
+    	custom, consumed, cerr := nanoid.from_entropy_custom_into(custom_buf[:], alpha, []u8{3, 1, 2, 0})
+    	if cerr != .None || custom != "3120" || consumed != 4 { panic("custom vector failed") }
+    	fmt.println(custom)
+
+    	generated, gerr := nanoid.new()
+    	if gerr != .None { panic("new failed") }
+    	defer delete(generated)
+    	fmt.println(generated)
+    }
+  mistakes:
+    - "Forgetting to free a new/new_len/new_custom string -> pair the call with defer delete(id, allocator)."
+    - "Passing an uninitialized Alphabet to a custom call -> call alphabet_init and check its Error first."
+    - "Using a short entropy slice for a power-of-two alphabet -> supply at least len(dst) entropy bytes; short input returns Insufficient_Entropy without a prefix."

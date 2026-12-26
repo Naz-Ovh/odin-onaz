@@ -1,0 +1,100 @@
+import: "onaz:crypto/blake3"
+name: "blake3"
+path: "lib/crypto/blake3"
+brief: "Pure-Odin BLAKE3 with one-shot, keyed, derive-key, streaming and seekable XOF APIs."
+details: >-
+  Pure-Odin BLAKE3 matching the official 1.8.9 test vectors. Digest and Key
+  are [32]u8; BLOCK_SIZE is 64, CHUNK_SIZE is 1024 and MAX_DEPTH is 54.
+  One-shot hash, keyed_hash and derive_key return 32-byte digests; the *_xof
+  procs fill caller-owned dst with len(dst) bytes starting at seek. Context
+  is a streaming state whose zero value is a valid empty unkeyed message:
+  init, init_keyed and init_derive_key set the mode, update absorbs bytes,
+  finalize and finalize_digest write output without consuming the message,
+  and reset clears the message while keeping the mode. All procs are
+  allocation-free and infallible; SIMD dispatch uses runtime CPU features
+  with a scalar fallback.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "crypto"
+highlights:
+  - "Official BLAKE3 1.8.9 vectors for one-shot, keyed and derive-key modes."
+  - "Streaming Context with a valid zero value and non-consuming finalize."
+  - "Caller-sized XOF output with seek; no allocation and no C bindings."
+  - "Runtime AVX2, SSE4.1/SSSE3 and 128-bit SIMD dispatch with scalar fallback."
+api:
+  - name: "hash"
+    sig: "hash :: proc(data: []u8) -> Digest"
+    brief: "Returns the 32-byte BLAKE3 digest of data in one call."
+  - name: "hash_xof"
+    sig: "hash_xof :: proc(data: []u8, dst: []u8, seek: u64 = 0)"
+    brief: "Writes len(dst) bytes of XOF output starting at byte seek."
+    details: >-
+      Uses the unkeyed BLAKE3 root; dst length selects the output length and
+      seek selects the byte offset, so repeated calls can extend output.
+  - name: "keyed_hash"
+    sig: "keyed_hash :: proc(key: Key, data: []u8) -> Digest"
+    brief: "Returns the keyed 32-byte BLAKE3 digest of data with key."
+  - name: "keyed_hash_xof"
+    sig: "keyed_hash_xof :: proc(key: Key, data: []u8, dst: []u8, seek: u64 = 0)"
+    brief: "Writes keyed XOF output starting at byte seek."
+  - name: "derive_key"
+    sig: "derive_key :: proc(context_string: string, material: []u8) -> Digest"
+    brief: "Derives a 32-byte key from a context string and key material."
+  - name: "derive_key_xof"
+    sig: "derive_key_xof :: proc(context_string: string, material: []u8, dst: []u8, seek: u64 = 0)"
+    brief: "Writes derived XOF output starting at byte seek."
+  - name: "init"
+    sig: "init :: proc(ctx: ^Context)"
+    brief: "Initializes ctx for a new empty unkeyed message."
+  - name: "init_keyed"
+    sig: "init_keyed :: proc(ctx: ^Context, key: Key)"
+    brief: "Initializes ctx for keyed hashing with key."
+  - name: "init_derive_key"
+    sig: "init_derive_key :: proc(ctx: ^Context, context_string: string)"
+    brief: "Initializes ctx for key derivation from context_string."
+  - name: "update"
+    sig: "update :: proc(ctx: ^Context, data: []u8)"
+    brief: "Absorbs data into the streaming context; chunks may split anywhere."
+  - name: "finalize"
+    sig: "finalize :: proc(ctx: ^Context, dst: []u8, seek: u64 = 0)"
+    brief: "Writes len(dst) output bytes from ctx; the state is not consumed."
+    details: >-
+      Repeated calls return the same output, and more input may follow.
+      Nil ctx or empty dst is ignored.
+  - name: "finalize_digest"
+    sig: "finalize_digest :: proc(ctx: ^Context) -> Digest"
+    brief: "Returns the 32-byte digest from ctx without consuming it."
+  - name: "reset"
+    sig: "reset :: proc(ctx: ^Context)"
+    brief: "Returns ctx to an empty message with its current key and mode."
+ai:
+  purpose: "Compute BLAKE3 digests, keyed hashes and derived keys, including streaming and extended output."
+  use_when: "Use when content hashing, key derivation or XOF output needs a fast pure-Odin hash with no allocation and no C dependency."
+  not_when: "Not for password hashing or KDFs that need salt and work factor; use a dedicated password KDF, and use SHA-256 when a protocol requires SHA-2."
+  memory: "No proc allocates. Caller owns data, dst and Context; the Context has no destroy proc and its zero value is valid. Reset or init starts a new message; finalize does not free or wipe the state."
+  errors: "No proc returns an error; nil contexts are ignored and output length is the caller's dst length."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:crypto/blake3"
+
+    main :: proc() {
+    	// Official empty-input vector starts af1349b9 and ends 41f3262e.
+    	d := blake3.hash(nil)
+    	fmt.printf("%x\n", d)
+
+    	ctx: blake3.Context
+    	blake3.update(&ctx, transmute([]u8)string("hello "))
+    	blake3.update(&ctx, transmute([]u8)string("world"))
+    	out: [64]u8
+    	blake3.finalize(&ctx, out[:])
+    	fmt.printf("%x\n", out)
+    }
+  mistakes:
+    - "Assuming finalize consumes the context -> call reset or init before a new message; more input after finalize extends the same message."
+    - "Passing a shorter key than KEY_SIZE -> Key is fixed [32]u8; fill the full key before keyed_hash or init_keyed."
+    - "Expecting an error return -> BLAKE3 procs are infallible; choose dst length for XOF output and check nil inputs yourself."

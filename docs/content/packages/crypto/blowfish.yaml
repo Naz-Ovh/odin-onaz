@@ -51,6 +51,9 @@ api:
       init_salted.
     example: |
       blowfish.expand_key(&cipher, key, salt)
+  - name: "reset"
+    sig: "reset :: proc(c: ^Cipher)"
+    brief: "Wipes the cipher state and P/S tables with crypto.zero_explicit."
   - name: "encrypt_block"
     sig: "encrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
     brief: "Encrypts one big-endian 8-byte block."
@@ -76,3 +79,33 @@ example: |
   err := blowfish.init(&cipher, key)
   _ = err
   defer blowfish.reset(&cipher)
+ai:
+  purpose: "Compute the Blowfish and Eksblowfish block cipher used by OpenSSH bcrypt_pbkdf."
+  use_when: "Use only as the low-level Blowfish/Eksblowfish building block behind bcrypt_pbkdf or to match its exact cipher schedule."
+  not_when: "Not for new encryption, file protection or authenticated ciphers; raw Blowfish has no mode, padding or MAC. Use an AEAD such as core:crypto/aes-gcm or chacha20poly1305 instead."
+  memory: "No proc allocates. Cipher is caller-owned and its zero value is valid; call reset on teardown to wipe tables with crypto.zero_explicit. Keys, salts and block buffers are borrowed, and encrypt_block/decrypt_block allow dst == src."
+  errors: "Error has None, Invalid_Key_Size and Invalid_Salt_Size; init rejects keys outside 1..72 bytes and init_salted also rejects an empty salt. Buffer_Too_Small is declared but not returned: short buffers are ignored without writing."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:crypto/blowfish"
+
+    main :: proc() {
+    	// Test key: official zero-key vector, not a production secret.
+    	key := [8]u8{}
+    	cipher: blowfish.Cipher
+    	defer blowfish.reset(&cipher)
+    	if err := blowfish.init(&cipher, key[:]); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	block := [8]u8{}
+    	blowfish.encrypt_block(&cipher, block[:], block[:])
+    	fmt.printf("%x\n", block)
+    }
+  mistakes:
+    - "Using blowfish.Cipher as an encryption mode -> it only transforms one 8-byte block; use an authenticated mode for real data."
+    - "Always calling init for Eksblowfish -> init_salted loads the schedule; expand_key then runs each salted expansion step."
+    - "Forgetting to wipe key tables -> defer blowfish.reset so P and S tables are cleared with crypto.zero_explicit."

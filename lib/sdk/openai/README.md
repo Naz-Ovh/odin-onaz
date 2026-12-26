@@ -10,11 +10,14 @@ with `-collection:onaz=<repo>/lib`.
 ## Quick start
 
 ```odin
+import "core:os"
 import "onaz:sdk/openai"
 
+api_key := os.get_env("OPENAI_API_KEY", context.allocator) // may be empty for local Ollama/vLLM
+defer delete(api_key, context.allocator)
 client: openai.Client
 if err := openai.client_init(&client, openai.Config{
-	api_key = "sk-...", // may be empty for local Ollama/vLLM
+	api_key = api_key,
 	// base_url = "http://127.0.0.1:11434/v1", // default is DEFAULT_BASE_URL
 	// organization = "org-...", project = "proj-...",
 	// extra_headers = []http.Header{{name = "X-Title", value = "my-app"}},
@@ -114,8 +117,8 @@ for {
 	chunk, cerr := openai.chat_stream_next(&stream)
 	if cerr == .Eof { break }
 	if cerr != .None { break }
-	defer openai.chat_chunk_destroy(&chunk)
 	// consume chunk.content, chunk.reasoning_content, chunk.tool_calls, chunk.usage
+	openai.chat_chunk_destroy(&chunk)
 }
 ```
 

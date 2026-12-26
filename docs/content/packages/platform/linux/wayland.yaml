@@ -47,7 +47,8 @@ api:
       received or Wayland_Error.
     example: |
       n, err := wayland.read_events(&conn)
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "next_event"
     sig: "next_event :: proc(c: ^Connection) -> (ev: Event, ok: bool, err: Error)"
     brief: "Pops one decoded event from the connection queue."
@@ -69,7 +70,8 @@ api:
       call sync/flush and read REGISTRY_GLOBAL events to discover globals.
     example: |
       registry, rerr := wayland.get_registry(&conn)
-      _ = registry; _ = rerr
+      _ = registry
+      _ = rerr
   - name: "bind"
     sig: "bind :: proc(c: ^Connection, registry: u32, name: u32, interface: string, version: u32) -> (id: u32, err: Error)"
     brief: "Binds a global object from the registry."
@@ -78,7 +80,8 @@ api:
       interface name and version; returns the new object id or error.
     example: |
       compositor, berr := wayland.bind(&conn, registry, 1, "wl_compositor", 4)
-      _ = compositor; _ = berr
+      _ = compositor
+      _ = berr
 example: |
   import "onaz:platform/linux/wayland"
 
@@ -88,4 +91,31 @@ example: |
   }
   defer wayland.close(&conn)
   registry, rerr := wayland.get_registry(&conn)
-  _ = registry; _ = rerr
+  _ = registry
+  _ = rerr
+ai:
+  purpose: "Implement the Wayland client wire protocol and Linux socket connection without linking libwayland."
+  use_when: "Use on Linux when driving a Wayland display directly: connecting, requesting globals, binding interfaces, flushing requests and reading or decoding events."
+  not_when: "Not for X11 and not for high-level window management or input translation; use onaz:platform for windows and onaz:platform/linux/xkb for keys."
+  memory: "Connection uses fixed internal buffers; connect opens or adopts the socket and close releases it plus queued fds and events. Event.args and Arg_Reader views borrow connection input buffers until the next read or close. Message builders use caller-owned Message storage."
+  errors: "Error is a union #shared_nil of Wayland_Error, linux.Errno and runtime.Allocator_Error. Wayland_Error includes No_Display, Path_Too_Long, Connection_Lost, Protocol_Error, Malformed, Message_Too_Large, Too_Many_Fds, Out_Of_Ids and Timed_Out."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:platform/linux/wayland"
+
+    main :: proc() {
+    	conn: wayland.Connection
+    	if err := wayland.connect(&conn); err != nil { return }
+    	defer wayland.close(&conn)
+    	registry, rerr := wayland.get_registry(&conn)
+    	if rerr != nil { return }
+    	fmt.println(registry)
+    }
+  mistakes:
+    - "Reading event arguments after the next read_events or close -> decode or copy needed arguments before reading more; Arg_Reader views borrow input storage."
+    - "Blocking the event loop on socket reads -> use wait_readable with a timeout and drain read_events without sleeping."
+    - "Sending requests without flush -> call flush after writing messages; pending output is not sent automatically."
+    - "Assuming non-Linux has a display connection -> the stub returns No_Display; guard platform-specific code with build tags."

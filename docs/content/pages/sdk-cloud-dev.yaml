@@ -85,7 +85,7 @@ blocks:
         }
 
         url, perr := s3.presign_get(&cfg, "hello.txt", 3600)
-        if perr == .None { defer delete(url, context.allocator) }
+        defer if perr == .None { delete(url, context.allocator) }
   - h2: "onaz:sdk/github"
   - p: >-
       Lean pure-Odin GitHub REST v3 and GraphQL SDK built on onaz:net/http,
@@ -127,12 +127,12 @@ blocks:
         issues, ierr := github.list_repo_issues(&client, "octo", "demo", github.List_Issues_Params{
           state = "open", per_page = 20,
         })
-        if ierr == .None { defer github.issues_destroy(issues) }
+        defer if ierr == .None { github.issues_destroy(issues) }
 
         created, cerr := github.create_issue(&client, "octo", "demo", github.Create_Issue_Params{
           title = "Bug report", body = "Details", labels = []string{"bug"},
         })
-        if cerr == .None { defer github.issue_destroy(&created) }
+        defer if cerr == .None { github.issue_destroy(&created) }
 
         data_json, errors_json, gql_err, gerr := github.graphql_query(
           &client,
@@ -141,8 +141,8 @@ blocks:
         )
         _ = gql_err
         if gerr == .None {
-          if data_json != nil { defer delete(data_json, context.allocator) }
-          if errors_json != nil { defer delete(errors_json, context.allocator) }
+          defer if data_json != nil { delete(data_json, context.allocator) }
+          defer if errors_json != nil { delete(errors_json, context.allocator) }
         }
 
         // Webhook route:
@@ -159,7 +159,7 @@ blocks:
           defer delete(tok, context.allocator)
           install, terr := github.create_installation_token(&client, tok, 42)
           _ = terr
-          if terr == .None { defer github.installation_token_destroy(&install) }
+          defer if terr == .None { github.installation_token_destroy(&install) }
         }
   - code:
       lang: odin
@@ -170,7 +170,7 @@ blocks:
         )
         defer github.page_links_destroy(&links, context.allocator)
         defer github.api_error_destroy(&raw_err)
-        if body != nil { defer delete(body, context.allocator) }
+        defer if body != nil { delete(body, context.allocator) }
         // status, links.next, rate.remaining, rate.reset_unix
         _ = status
         _ = rate

@@ -32,18 +32,18 @@ api:
       should be wiped with key_wipe.
     example: |
       master, err := slip10.master_from_seed(seed)
-      if err == .None { defer slip10.key_wipe(&master) }
+      defer if err == .None { slip10.key_wipe(&master) }
   - name: "derive_child"
     sig: "derive_child :: proc(key: Key, index: u32) -> (Key, Error)"
     brief: "Performs one hardened CKD step."
     details: >-
       Ed25519 derivation accepts hardened indexes only; non-hardened returns
-      Not_Hardened, depth 255 returns Depth_Overflow, and invalid derived
-      material returns Invalid_Index/Crypto_Failed. Wipes intermediate
+      Not_Hardened and depth 255 returns Depth_Overflow. Wipes intermediate
       secrets.
     example: |
       child, err := slip10.derive_child(master, 0x8000002c)
-      _ = child; _ = err
+      _ = child
+      _ = err
   - name: "derive_path"
     sig: "derive_path :: proc(seed: []u8, path: string) -> (Key, Error)"
     brief: "Derives a key from seed along a hardened path."
@@ -53,7 +53,7 @@ api:
       derived Key; caller wipes.
     example: |
       account, err := slip10.derive_path(seed, "m/44'/501'/0'/0'")
-      if err == .None { defer slip10.key_wipe(&account) }
+      defer if err == .None { slip10.key_wipe(&account) }
   - name: "solana_account"
     sig: "solana_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
     brief: "Derives the Solana account secret and public key."
@@ -62,7 +62,7 @@ api:
       must wipe secret with mem.zero_explicit; intermediate keys are wiped.
     example: |
       secret, pub, err := slip10.solana_account(seed, 0)
-      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      defer if err == .None { mem.zero_explicit(&secret, size_of(secret)) }
       _ = pub
   - name: "sui_account"
     sig: "sui_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
@@ -72,7 +72,7 @@ api:
       Caller wipes secret; intermediate keys and HMAC outputs are wiped.
     example: |
       secret, pub, err := slip10.sui_account(seed, 0)
-      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      defer if err == .None { mem.zero_explicit(&secret, size_of(secret)) }
       _ = pub
 example: |
   import "core:mem"
@@ -81,5 +81,37 @@ example: |
   master, err := slip10.master_from_seed(seed)
   account, aerr := slip10.derive_path(seed, "m/44'/501'/0'/0'")
   secret, pub, serr := slip10.solana_account(seed, 0)
-  if serr == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
-  _ = master; _ = account; _ = pub; _ = err; _ = aerr
+  defer if serr == .None { mem.zero_explicit(&secret, size_of(secret)) }
+  _ = master
+  _ = account
+  _ = pub
+  _ = err
+  _ = aerr
+ai:
+  purpose: "Derive SLIP-0010 Ed25519 hierarchical keys and Solana or Sui account keys from a seed."
+  use_when: "Use for Solana, Sui or other Ed25519 hardened HD paths, including helper account derivation from BIP-39 seeds."
+  not_when: "Not for secp256k1 or Bitcoin/Ethereum HD keys and not for non-hardened Ed25519 derivation; use onaz:crypto/bip32 for secp256k1 and keep SLIP-0010 paths hardened."
+  memory: "Key is returned by value and wiped with slip10.key_wipe; solana_account and sui_account return secret and public arrays where the caller wipes the secret with mem.zero_explicit. No proc keeps allocations; inputs are borrowed and temporary buffers are wiped on all paths."
+  errors: "Error: None, Invalid_Seed_Length, Invalid_Path, Invalid_Index, Not_Hardened, Depth_Overflow, Buffer_Too_Small or Crypto_Failed. Non-hardened derive_child indexes return Not_Hardened; account indexes above the 31-bit range return Invalid_Index."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:mem"
+    import "onaz:crypto/slip10"
+
+    main :: proc() {
+    	seed := [16]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+    	secret, pub, err := slip10.solana_account(seed[:], 0)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer mem.zero_explicit(&secret, size_of(secret))
+    	fmt.printf("%x\n", pub)
+    }
+  mistakes:
+    - "Using a non-hardened path component -> Ed25519 derivation is hardened-only; every path segment needs a hardened index."
+    - "Leaving returned secrets in memory -> wipe Key with key_wipe and wipe secret arrays with mem.zero_explicit."
+    - "Using slip10 for Ethereum or Bitcoin keys -> those use secp256k1 BIP-32 in onaz:crypto/bip32."

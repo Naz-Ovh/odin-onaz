@@ -134,8 +134,8 @@ data_json, errors_json, api_err, err := github.graphql_query(
 	`{"owner":"octo"}`,
 )
 defer github.api_error_destroy(&api_err)
-if data_json != nil { defer delete(data_json, context.allocator) }
-if errors_json != nil { defer delete(errors_json, context.allocator) }
+defer if data_json != nil { delete(data_json, context.allocator) }
+defer if errors_json != nil { delete(errors_json, context.allocator) }
 ```
 
 `graphql_query` posts to `${base_url}/graphql`. On HTTP 2xx it returns the raw

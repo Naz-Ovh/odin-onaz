@@ -1,0 +1,127 @@
+import: "onaz:id/ulid"
+name: "ulid"
+path: "lib/id/ulid"
+brief: "Pure-Odin, WASM-safe ULID generation, monotonic generation, parsing and Crockford Base32 formatting."
+details: >-
+  ULID is 16 bytes: a 48-bit big-endian Unix millisecond timestamp followed
+  by 80-bit big-endian entropy. NIL, MAX, ENCODED_LEN (26), MAX_TIMESTAMP_MS,
+  ALPHABET and ENTROPY_MASK are package constants. from_parts builds a value
+  from time and entropy, from_bytes/to_bytes expose raw 16-byte interop,
+  timestamp_ms and entropy inspect it, and compare orders big-endian.
+  encode_into writes 26 Crockford Base32 characters; to_string allocates
+  one string. parse is tolerant of lowercase and Crockford aliases I/L/O,
+  while parse_strict accepts only uppercase ALPHABET bytes. gen_next is a
+  monotonic generator across equal or backwards timestamps and returns
+  Overflow without mutating the generator when entropy cannot increment.
+  OS helpers new, gen_new and the Rng_Pool wrappers live in os.odin and are
+  excluded from js and freestanding builds.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+highlights:
+  - "48-bit timestamp plus 80-bit entropy in a lexicographically sortable 16-byte value."
+  - "Monotonic gen_next across equal and backward timestamps with explicit overflow."
+  - "Tolerant and strict Crockford Base32 parsers with canonical encoding."
+  - "Zero-allocation core and SIMD fast paths with a CSPRNG Rng_Pool."
+api:
+  - name: "from_parts"
+    sig: "from_parts :: proc(unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Error)"
+    brief: "Builds a ULID from a 48-bit Unix millisecond timestamp and 10 entropy bytes."
+    details: >-
+      Returns Clock_Overflow when unix_ms exceeds MAX_TIMESTAMP_MS (2^48-1);
+      otherwise places the timestamp big-endian in bytes 0..5 and entropy in
+      bytes 6..15.
+  - name: "from_bytes"
+    sig: "from_bytes :: proc(raw: [16]u8) -> Ulid"
+    brief: "Reinterprets 16 raw bytes as a ULID."
+  - name: "to_bytes"
+    sig: "to_bytes :: proc(u: Ulid) -> [16]u8"
+    brief: "Returns the raw 16 bytes of u."
+  - name: "timestamp_ms"
+    sig: "timestamp_ms :: proc(u: Ulid) -> u64"
+    brief: "Returns the 48-bit big-endian Unix millisecond timestamp."
+  - name: "entropy"
+    sig: "entropy :: proc(u: Ulid) -> [10]u8"
+    brief: "Returns the 80-bit big-endian randomness as 10 bytes."
+  - name: "is_nil"
+    sig: "is_nil :: proc(u: Ulid) -> bool"
+    brief: "Reports whether u is the all-zero NIL ULID."
+  - name: "is_max"
+    sig: "is_max :: proc(u: Ulid) -> bool"
+    brief: "Reports whether u is the all-ones MAX ULID."
+  - name: "compare"
+    sig: "compare :: proc(a, b: Ulid) -> int"
+    brief: "Orders ULIDs by their big-endian bytes, matching encoded text order."
+  - name: "gen_next"
+    sig: "gen_next :: proc(g: ^Generator, unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Error)"
+    brief: "Returns the next monotonic ULID for unix_ms."
+    details: >-
+      Uses rand_bytes for a fresh or forward timestamp. On the same or a
+      backwards timestamp it increments the previous ULID's 80-bit entropy;
+      if that entropy is already all 0xff it returns Overflow without
+      mutating g.last. Timestamps above MAX_TIMESTAMP_MS return Clock_Overflow.
+  - name: "encode_into"
+    sig: "encode_into :: proc(u: Ulid, dst: []u8) -> (string, Error)"
+    brief: "Encodes u as 26 Crockford Base32 characters into dst."
+    details: >-
+      Requires dst length at least ENCODED_LEN (26); shorter buffers return
+      Buffer_Too_Small. NIL encodes as 26 zeroes and MAX as
+      "7ZZZZZZZZZZZZZZZZZZZZZZZZZ".
+  - name: "to_string"
+    sig: "to_string :: proc(u: Ulid, allocator := context.allocator) -> (string, Error)"
+    brief: "Allocates a 26-character ULID string with allocator."
+  - name: "parse"
+    sig: "parse :: proc(s: string) -> (Ulid, Error)"
+    brief: "Parses 26 Crockford Base32 characters, accepting case and I/L/O aliases."
+    details: >-
+      Rejects wrong lengths with Invalid_Length, unknown characters with
+      Invalid_Character and a first value above 7 with Overflow.
+  - name: "parse_strict"
+    sig: "parse_strict :: proc(s: string) -> (Ulid, Error)"
+    brief: "Parses only exact uppercase ALPHABET characters."
+  - name: "new"
+    sig: "new :: proc() -> (Ulid, Error)"
+    brief: "Returns a random ULID stamped with the current Unix millisecond."
+  - name: "gen_new"
+    sig: "gen_new :: proc(g: ^Generator) -> (Ulid, Error)"
+    brief: "Returns the next monotonic ULID stamped with the current millisecond."
+  - name: "pool_new"
+    sig: "pool_new :: proc(p: ^Rng_Pool) -> (Ulid, Error)"
+    brief: "Returns a random ULID using entropy buffered in p."
+  - name: "pool_gen_new"
+    sig: "pool_gen_new :: proc(p: ^Rng_Pool, g: ^Generator) -> (Ulid, Error)"
+    brief: "Returns the next monotonic ULID using entropy buffered in p."
+ai:
+  purpose: "Generate and parse ULIDs: 48-bit timestamp plus 80-bit entropy encoded as 26 Crockford Base32 characters."
+  use_when: "Use when IDs must sort by creation time as text and binary, or when a monotonic generator is needed across equal or backwards clock readings."
+  not_when: "Not for randomness without a timestamp, RFC 9562 UUID formats or encrypted tokens; use onaz:id/nanoid, onaz:id/nuuid or crypto rand_bytes instead."
+  memory: "Core procs allocate nothing and return timestamps and entropy by value into caller storage. to_string allocates one 26-character string with allocator; free it with delete(s, allocator). Rng_Pool and Generator are caller-owned with valid zero values."
+  errors: "Error is an enum: None, Invalid_Length, Invalid_Character, Overflow, Clock_Overflow, Buffer_Too_Small and Out_Of_Memory. Parser and generator failures return the matching Error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:id/ulid"
+
+    main :: proc() {
+    	u, err := ulid.parse_strict("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+    	if err != .None || ulid.timestamp_ms(u) != 1469922850259 {
+    		panic("spec vector failed")
+    	}
+    	buf: [ulid.ENCODED_LEN]u8
+    	text, ferr := ulid.encode_into(u, buf[:])
+    	if ferr != .None || text != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+    		panic("encode failed")
+    	}
+    	fmt.println(text)
+
+    	tolerant, terr := ulid.parse("01arz3ndektsv4rrffq69g5fav")
+    	if terr != .None || tolerant != u { panic("tolerant parse failed") }
+    	fmt.println(ulid.compare(ulid.NIL, u) < 0)
+    }
+  mistakes:
+    - "Forgetting to free to_string output -> pair the call with defer delete(text, allocator)."
+    - "Reusing a Generator after entropy overflow -> overflow leaves g.last unchanged; stop or start a new generator rather than assuming progress."
+    - "Calling encode_into with fewer than ENCODED_LEN bytes -> allocate 26 bytes and check Buffer_Too_Small."

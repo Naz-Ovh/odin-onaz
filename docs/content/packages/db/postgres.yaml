@@ -14,7 +14,12 @@ details: >-
   LISTEN/NOTIFY, notices and cancel requests. Blocking and async
   onaz:net/loop drivers reuse growable buffers; the lock-free per-loop
   Pool and Async_Pool implement PgBouncer-style policies with DISCARD ALL
-  reset on release.
+  reset on release. Optional quantum-safe TLS is off by default:
+  Conn_Config.quantum_safe (blocking) and Async_Pool_Config.quantum_safe
+  (or the async_conn_init optional quantum_safe argument) offer
+  X25519MLKEM768 first and fall back to X25519 when the server does not
+  support it, adding about 6 KB extra only during the handshake and making
+  the first message about 1.2 KB bigger.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -24,11 +29,12 @@ highlights:
   - "Protocol 3.2 startup negotiation, SCRAM-SHA-256/-PLUS, MD5, cleartext auth, SSL/TLS, and binary/text codecs."
   - "Blocking core:net driver plus async net/loop driver and lock-free per-loop connection pool policy."
   - "Extended-query helpers, transactions with isolation options, savepoints, zero-reflection struct scanning, and sanitizers."
+  - "Optional off-by-default quantum-safe TLS 1.3 (Conn_Config.quantum_safe, Async_Pool_Config.quantum_safe) offers X25519MLKEM768 first with X25519 fallback."
 api:
   - name: "connect"
     sig: "connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> Error"
     brief: "Opens and authenticates a blocking PostgreSQL connection."
-    details: "Zero port means 5432. SSL_Mode Disable/Prefer/Require/Direct; Prefer accepts a server N response and Require fails if refused. Handles SCRAM-SHA-256/-PLUS, MD5 and cleartext."
+    details: "Zero port means 5432. SSL_Mode Disable/Prefer/Require/Direct; Prefer accepts a server N response and Require fails if refused. Handles SCRAM-SHA-256/-PLUS, MD5 and cleartext. quantum_safe (off by default) offers X25519MLKEM768 first and falls back to X25519 when the server does not support it, adding about 6 KB extra only during the handshake and making the first message about 1.2 KB bigger."
     example: |
       c: pg.Conn
       pg.connect(&c, pg.Conn_Config{
@@ -47,7 +53,7 @@ api:
     details: "Result{rows, tag, allocator}; free with result_destroy."
     example: |
       res, err := pg.query_all(&c, "SELECT 1")
-      if err == nil { defer pg.result_destroy(&res) }
+      defer if err == nil { pg.result_destroy(&res) }
   - name: "result_destroy"
     sig: "result_destroy :: proc(result: ^Result)"
     brief: "Frees rows and the command tag owned by a query_all Result."
@@ -81,7 +87,7 @@ api:
     details: "Tx_Options{isolation, read_only, deferrable}; rejection of an active transaction returns Tx_Already_Active."
     example: |
       tx, err := pg.tx_begin(&c, pg.Tx_Options{isolation = .Serializable, read_only = true})
-      if err == .None { defer _ = pg.tx_rollback(&tx) }
+      defer if err == .None { _ = pg.tx_rollback(&tx) }
   - name: "tx_commit"
     sig: "tx_commit :: proc(tx: ^Tx) -> Error"
     brief: "Commits the blocking transaction."
@@ -120,7 +126,8 @@ api:
     example: |
       buf: [128]u8
       n, err := pg.quote_ident_into(buf[:], "select")
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "quote_literal_into"
     sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
     brief: "Writes a single-quoted PostgreSQL literal into a caller buffer."
@@ -160,7 +167,7 @@ api:
   - name: "async_conn_init"
     sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Core_Config, tls_cfg: Maybe(tls.Client_Config), cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
     brief: "Initializes an async PostgreSQL connection on a caller-owned loop."
-    details: "Core_Config is Startup_Config (user, database, password, application_name, channel binding, nonce, extra). Callbacks: on_ready, on_event, on_error, on_close, user_data. No internal threads or locks."
+    details: "Core_Config is Startup_Config (user, database, password, application_name, channel binding, nonce, extra). Optional quantum_safe (default false) enables the quantum-safe TLS offer. Callbacks: on_ready, on_event, on_error, on_close, user_data. No internal threads or locks."
     example: |
       cbs := pg.Async_Conn_Callbacks{
         on_ready = proc(c: ^pg.Async_Conn, ud: rawptr) {},
@@ -207,4 +214,35 @@ example: |
   if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != .None { return }
   defer pg.close(&c)
   rows, err := pg.query_all(&c, "SELECT 1")
-  if err == .None { defer pg.result_destroy(&rows) }
+  defer if err == .None { pg.result_destroy(&rows) }
+ai:
+  purpose: "Pure-Odin PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, extended queries, pooling and strict struct scanning."
+  use_when: "Use for PostgreSQL 18+ connections with parameterized extended queries, transactions/savepoints, pooled async loop integration, COPY/LISTEN/NOTIFY or struct scanning."
+  not_when: "Not for MySQL, SQLite/Turso or Redis; use onaz:db/mysql, onaz:db/sqlite, onaz:db/turso or onaz:db/redis. Servers below protocol 18 return Unsupported_Server_Version."
+  memory: "connect initializes a caller-provided Conn and close releases its buffers. query_all returns an owned Result freed with result_destroy. query_all_struct and query_one_struct allocate owned strings/bytes; free each owned field and row slice with the same allocator or an arena. Tx, Pool, Async_Conn and Async_Pool have matching destroy or release paths. Params and config strings are borrowed."
+  errors: "Error is an enum with protocol and auth failures (Need_More_Data, Protocol_Error, Unsupported_Server_Version, Unsupported_Protocol, Auth_Failed, Server_Error, Copy_In_Progress), Pool and IO failures, transaction errors, row-count errors and scan validation errors such as Null_Into_Non_Null, Integer_Overflow, Type_Mismatch, Invalid_UTF8, Unknown_Column and Missing_Column."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import pg "onaz:db/postgres"
+
+    main :: proc() {
+    	c: pg.Conn
+    	// Local test server credentials: example only.
+    	err := pg.connect(&c, pg.Conn_Config{
+    		host = "127.0.0.1", port = 5432, user = "app",
+    		database = "app", password = "secret", ssl_mode = .Prefer,
+    	})
+    	if err != .None { return }
+    	defer _ = pg.close(&c)
+    	if err = pg.exec(&c, "CREATE TABLE IF NOT EXISTS t (name TEXT)"); err != .None { return }
+    	if _, err = pg.exec_params(&c, "INSERT INTO t (name) VALUES ($1)", pg.Param("ada")); err != .None { return }
+    	fmt.println("inserted via bound parameter")
+    }
+  mistakes:
+    - "Interpolating user values into SQL -> bind pg.Param values in exec_params and query_all_struct; parameters never enter SQL text."
+    - "Connecting to a pre-18 server or protocol 3.1 -> the server must negotiate 3.2 or 3.0 and report server_version_num >= 180000."
+    - "Disabling TLS verification on untrusted networks -> prefer ssl_mode Require or Direct; insecure_skip_verify is an explicit opt-out and not for production."
+    - "Leaking owned query result fields -> call result_destroy for Result; delete owned string and byte fields plus row slices from struct scans."

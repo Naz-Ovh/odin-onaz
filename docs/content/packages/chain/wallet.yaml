@@ -54,7 +54,7 @@ api:
       path; input phrase/passphrase remain caller-owned.
     example: |
       w, err := wallet.wallet_import_mnemonic(phrase, "", "password", context.allocator)
-      if err == .None { defer wallet.wallet_destroy(&w) }
+      defer if err == .None { wallet.wallet_destroy(&w) }
   - name: "wallet_unlock"
     sig: "wallet_unlock :: proc(w: ^Wallet, password: string) -> Error"
     brief: "Unlocks the encrypted seed with the password."
@@ -97,7 +97,8 @@ api:
       addresses as verified.
     example: |
       addr, err := wallet.account_address(&w, h)
-      _ = addr; _ = err
+      _ = addr
+      _ = err
   - name: "sign_message"
     sig: "sign_message :: proc(w: ^Wallet, account: Account_Handle, msg: []u8, allocator := context.allocator) -> (Message_Signature, Error)"
     brief: "Signs a message with the selected chain account."
@@ -109,7 +110,7 @@ api:
       message_signature_destroy (frees Sui string).
     example: |
       sig, err := wallet.sign_message(&w, h, transmute([]u8)string("hello"))
-      if err == .None { defer wallet.message_signature_destroy(&sig) }
+      defer if err == .None { wallet.message_signature_destroy(&sig) }
   - name: "sign_transaction"
     sig: "sign_transaction :: proc(w: ^Wallet, account: Account_Handle, payload: Tx_Payload, allocator := context.allocator) -> (Signed_Transaction, Error)"
     brief: "Signs a chain-specific transaction payload."
@@ -123,7 +124,7 @@ api:
       signed_transaction_destroy.
     example: |
       signed, err := wallet.sign_transaction(&w, h, payload)
-      if err == .None { defer wallet.signed_transaction_destroy(&signed) }
+      defer if err == .None { wallet.signed_transaction_destroy(&signed) }
   - name: "wallet_save"
     sig: "wallet_save :: proc(w: ^Wallet, path: string) -> Error"
     brief: "Writes the encrypted wallet file crash-safely."
@@ -146,7 +147,7 @@ api:
       the metadata MAC is only verified on unlock.
     example: |
       loaded, err := wallet.wallet_load("wallet.owal", context.allocator)
-      if err == .None { defer wallet.wallet_destroy(&loaded) }
+      defer if err == .None { wallet.wallet_destroy(&loaded) }
 example: |
   import wallet "onaz:chain/wallet"
 
@@ -164,3 +165,38 @@ example: |
       _ = address
   }
   _ = phrase
+ai:
+  purpose: "Multi-chain wallet core for EVM, Solana, Sui, Hedera Ed25519 and Hedera ECDSA state, account derivation, signing and encrypted OWAL storage."
+  use_when: "Use for managing mnemonic or imported-key wallets, adding chain accounts, signing messages and transactions, and encoding or loading encrypted OWAL blobs on native or js targets."
+  not_when: "Not for network access, RPC calls or transport setup; use the chain client packages for chain I/O. Not for secrets stored outside the encrypted wallet blob."
+  memory: "wallet_create, wallet_import_mnemonic, wallet_import_key and wallet_load return owned Wallets; release with wallet_destroy, which wipes secrets. The mnemonic returned by wallet_create is caller-owned: show once, wipe with mem.zero_explicit and delete it. account_address and account_list borrow wallet storage. message_signature_destroy and signed_transaction_destroy free signing results; input strings and paths are borrowed. LIGHT_KDF is only for tests and examples; DEFAULT_KDF is the production cost."
+  errors: "Error is an enum with Invalid_Password, Locked, Corrupt, Invalid_Chain, Invalid_Index, Invalid_Mnemonic, Invalid_Secret, Invalid_Public_Key, Invalid_Payload, Payload_Mismatch, Invalid_Account, Account_Exists, Account_Not_Found, No_Seed, Invalid_Params, Derivation_Failed, Crypto_Failed, Io_Error and Out_Of_Memory. Bad files load as Corrupt; wrong passwords return Invalid_Password."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import wallet "onaz:chain/wallet"
+
+    main :: proc() {
+    	// Known test phrase and LIGHT_KDF: tests only. Real wallets use DEFAULT_KDF.
+    	w, err := wallet.wallet_import_mnemonic(
+    		"test test test test test test test test test test test junk",
+    		"", "password", context.allocator, wallet.LIGHT_KDF,
+    	)
+    	if err != .None { return }
+    	defer wallet.wallet_destroy(&w)
+    	h, aerr := wallet.account_add(&w, .Evm, 0, "main")
+    	if aerr != .None { return }
+    	addr, aderr := wallet.account_address(&w, h)
+    	if aderr != .None { return }
+    	sig, serr := wallet.sign_message(&w, h, transmute([]u8)string("hello"))
+    	if serr != .None { return }
+    	defer wallet.message_signature_destroy(&sig)
+    	fmt.println("address:", addr)
+    }
+  mistakes:
+    - "Showing an address from a locked loaded wallet as verified -> metadata is unauthenticated until wallet_unlock succeeds; unlock before showing addresses or signing."
+    - "Forgetting to wipe the mnemonic returned by wallet_create -> zero and delete the one-time caller copy after backup."
+    - "Copying a Wallet by value or destroying it twice -> treat Wallet as move-only and call wallet_destroy once on the original."
+    - "Using DEFAULT_KDF in tests or examples -> pass LIGHT_KDF in tests and examples; keep DEFAULT_KDF for real wallets."

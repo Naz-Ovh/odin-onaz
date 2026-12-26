@@ -534,6 +534,20 @@ render_search :: proc(cat: ^Catalog, query: string, allocator := context.allocat
 }
 
 @(private)
+write_llms_page_link :: proc(
+	b: ^strings.Builder,
+	cat: ^Catalog,
+	page: ^Page,
+	indent: int,
+	allocator: runtime.Allocator,
+) {
+	write_indent(b, indent)
+	url := page_url(&cat.site, page, allocator)
+	fmt.sbprintf(b, "- [%s](%s): %s\n", page.title, url, page.brief)
+	delete(url, allocator)
+}
+
+@(private)
 write_llms_page_links :: proc(
 	b: ^strings.Builder,
 	cat: ^Catalog,
@@ -541,16 +555,17 @@ write_llms_page_links :: proc(
 	indent: int,
 	allocator: runtime.Allocator,
 	depth: int,
+	skip_key := "",
 ) {
 	if depth > 64 {
 		return
 	}
 	for pi in 0 ..< len(pages) {
 		page := &pages[pi]
-		write_indent(b, indent)
-		url := page_url(&cat.site, page, allocator)
-		fmt.sbprintf(b, "- [%s](%s): %s\n", page.title, url, page.brief)
-		delete(url, allocator)
+		if len(skip_key) > 0 && page.key == skip_key {
+			continue
+		}
+		write_llms_page_link(b, cat, page, indent, allocator)
 		if len(page.children) > 0 {
 			write_llms_page_links(b, cat, page.children, indent + 1, allocator, depth + 1)
 		}
@@ -569,10 +584,9 @@ write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runti
 	if len(cat.site.license) > 0 {
 		fmt.sbprintf(b, "License: %s\n", cat.site.license)
 	}
-	strings.write_string(b, "\n## Docs\n\n")
-	for si in 0 ..< len(cat.sections) {
-		section := &cat.sections[si]
-		write_llms_page_links(b, cat, section.pages, 0, allocator, 0)
+	if agents, has_agents := find_page(cat, "agents"); has_agents && agents != nil {
+		strings.write_string(b, "\n## Start Here\n\n")
+		write_llms_page_link(b, cat, agents, 0, allocator)
 	}
 	strings.write_string(b, "\n## Packages\n\n")
 	for group in cat.package_groups {
@@ -581,36 +595,19 @@ write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runti
 			fmt.sbprintf(b, "%s\n\n", group.description)
 		}
 		for pkg in group.packages {
-			fmt.sbprintf(b, "- **%s** (`%s`): %s\n", pkg.name, pkg.import_path, pkg.brief)
+			purpose := pkg.brief
+			if ai, has_ai := pkg.ai.?; has_ai {
+				purpose = ai.purpose
+			}
+			rel := strings.trim_prefix(pkg.import_path, "onaz:")
+			fmt.sbprintf(b, "- **%s** (`%s`): %s - YAML: `docs/content/packages/%s.yaml`\n", pkg.name, pkg.import_path, purpose, rel)
 		}
 		strings.write_byte(b, '\n')
 	}
-	ai_count := 0
-	for group in cat.package_groups {
-		for pkg in group.packages {
-			if _, has_ai := pkg.ai.?; has_ai {
-				ai_count += 1
-			}
-		}
-	}
-	if ai_count == 0 {
-		return
-	}
-	strings.write_string(b, "\n## AI Guides\n\n")
-	base := strings.trim_right(cat.site.base_url, "/")
-	for group in cat.package_groups {
-		for pkg in group.packages {
-			ai, has_ai := pkg.ai.?
-			if !has_ai {
-				continue
-			}
-			rel := strings.trim_prefix(pkg.import_path, "onaz:")
-			if len(base) > 0 {
-				fmt.sbprintf(b, "- [%s](%s/packages/%s): %s\n", pkg.import_path, base, rel, ai.purpose)
-			} else {
-				fmt.sbprintf(b, "- [%s](/packages/%s): %s\n", pkg.import_path, rel, ai.purpose)
-			}
-		}
+	strings.write_string(b, "\n## Docs\n\n")
+	for si in 0 ..< len(cat.sections) {
+		section := &cat.sections[si]
+		write_llms_page_links(b, cat, section.pages, 0, allocator, 0, "agents")
 	}
 }
 

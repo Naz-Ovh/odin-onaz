@@ -188,7 +188,10 @@ api:
       Config.undo_snaps.
     example: |
       res, _ := ui.text_field(&ctx, "name", app_name(app), {placeholder = "Name"})
-      if res.changed { pending_name_len = copy(pending_name_buf[:], res.value); pending_name_set = true }
+      if res.changed {
+      	pending_name_len = copy(pending_name_buf[:], res.value)
+      	pending_name_set = true
+      }
   - name: "checkbox"
     sig: "checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := Checkbox_Opts{}) -> (bool, Error)"
     brief: "Draws a checkbox and returns the provisional post-activation value."
@@ -219,7 +222,10 @@ api:
       normalised passed value. Adopt after commit.
     example: |
       val, changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100, step = 1})
-      if changed { pending_volume = val; volume_dirty = true }
+      if changed {
+      	pending_volume = val
+      	volume_dirty = true
+      }
   - name: "tabs"
     sig: "tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tabs_Opts = {}) -> (new_active: int, changed: bool, err: Error)"
     brief: "Draws a tab strip with pending selection semantics and optional per-item icons."
@@ -238,8 +244,10 @@ api:
       top/bottom. Pending ratios win until a commit consumes them.
     example: |
       ratio, changed, _ := ui.split_pane(&ctx, "split", app.ratio, {min_first = 160, min_second = 240})
-      _ = ui.column(&ctx, "left", {grow = 1}); _ = ui.end(&ctx)
-      _ = ui.column(&ctx, "right", {grow = 1}); _ = ui.end(&ctx)
+      _ = ui.column(&ctx, "left", {grow = 1})
+      _ = ui.end(&ctx)
+      _ = ui.column(&ctx, "right", {grow = 1})
+      _ = ui.end(&ctx)
       _ = ui.end(&ctx)
       committed, _ := ui.frame_end(&ctx)
       if committed && changed { app.ratio = ratio }
@@ -295,7 +303,10 @@ api:
       committed, _ := ui.frame_end(&ctx)
       if committed {
           if res.changed { app.sel = res.selected }
-          if res.sort_changed { app.sort_col = res.sort_col; app.sort_desc = res.sort_desc }
+          if res.sort_changed {
+              app.sort_col = res.sort_col
+              app.sort_desc = res.sort_desc
+          }
       }
   - name: "tree_view"
     sig: "tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: Tree_Row_Fn, opts: Tree_Opts = {}) -> (Tree_Result, Error)"
@@ -337,7 +348,10 @@ api:
       reports valid=false and paints the danger border. Adopt value after commit.
     example: |
       res, _ := ui.number_input(&ctx, "width", app.width, {min_val = 16, max_val = 4096, step = 1})
-      if res.changed { pending_width = res.value; width_dirty = true }
+      if res.changed {
+      	pending_width = res.value
+      	width_dirty = true
+      }
   - name: "combo_box"
     sig: "combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts: Combo_Box_Opts = {}) -> (Combo_Result, Error)"
     brief: "Editable field with case-insensitive filtered suggestions in a popup layer."
@@ -348,7 +362,10 @@ api:
       accepted_index/open; text is a staged view valid this frame.
     example: |
       res, _ := ui.combo_box(&ctx, "env", app_env(app), len(envs), &envs, get_env, {placeholder = "Environment"})
-      if res.changed { pending_env_len = copy(pending_env_buf[:], res.text); env_dirty = true }
+      if res.changed {
+      	pending_env_len = copy(pending_env_buf[:], res.text)
+      	env_dirty = true
+      }
   - name: "file_picker"
     sig: "file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File_Picker_Opts = {}) -> (res: File_Picker_Result, err: Error)"
     brief: "Drop zone with Browse and clear strips plus drag-and-drop results."
@@ -359,7 +376,10 @@ api:
       dispatch (Drop_Hover, Drop_Leave, File_Drop).
     example: |
       res, _ := ui.file_picker(&ctx, "import", app_path(app), {accept = ".png,.jpg"})
-      if res.dropped { pending_path_len = copy(pending_path_buf[:], res.dropped_path); pending_path_set = true }
+      if res.dropped {
+      	pending_path_len = copy(pending_path_buf[:], res.dropped_path)
+      	pending_path_set = true
+      }
   - name: "a11y_snapshot"
     sig: "a11y_snapshot :: proc(ctx: ^Context) -> []A11y_Node"
     brief: "Returns the latest committed preorder accessibility snapshot."
@@ -459,3 +479,61 @@ example: |
           _ = ui.context_present_ack(&ctx, true)
       }
   }
+ai:
+  purpose: "Headless immediate-style widget core over caller-owned retained storage with staged and committed frames, hit testing, focus, layout and painting."
+  use_when: "Use for a portable desktop or embedded widget UI driven by the host's own event loop and pixel surface, with no OS code and no heap allocation in steady state."
+  not_when: "Not for window creation, native menus, OS dialogs or text shaping and font rendering; use onaz:platform, onaz:ui/app, onaz:ui/overlay, onaz:ui/dialog, onaz:platform/filedialog and onaz:gfx/text for those."
+  memory: "The app owns all storage bound in Config (nodes, equal-length strings_a/strings_b halves, damage rects, theme and Text_Iface); the core never grows or frees it. Widget values and strings are staged in the inactive half and committed by frame_end. Staged strings such as Text_Result.value borrow staging storage and are valid only this frame; after frame_end reports committed, copy app state (for example into a fixed buffer) before the next frame_begin. frame_end paints damage and arms an acknowledgement gate: present then call context_present_ack(true) to clear painted damage or false to retain it before the next dispatch or frame_begin."
+  errors: "Error is a union #shared_nil of Ui_Error and runtime.Allocator_Error. Ui_Error covers Bad_Config, Bad_Handle, Bad_Id, Duplicate_Id, Frame_Order, Out_Of_Nodes, Out_Of_Strings, Bad_Scale, Bad_Theme, Bad_Input and Text_Failed; widget calls also report frame-order and layout failures."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import ui "onaz:ui"
+    import theme "onaz:ui/theme"
+
+    measure :: proc(_: rawptr, text: string, style: ui.Text_Style) -> (i32, i32, ui.Error) {
+    	return i32(len(text)) * 6, style.size_px, nil
+    }
+
+    draw :: proc(_: rawptr, _: ^canvas.Canvas, _: i32, _: i32, text: string, _: ui.Text_Style, _: canvas.Color, max_w: i32) -> (i32, ui.Error) {
+    	return min(i32(len(text)) * 6, max_w), nil
+    }
+
+    metrics :: proc(_: rawptr, style: ui.Text_Style) -> (i32, i32, i32) {
+    	return style.size_px * 4 / 5, style.size_px / 5, style.size_px * 6 / 5
+    }
+
+    main :: proc() {
+    	th: theme.Theme
+    	theme.init(&th)
+    	nodes: [128]ui.Node
+    	damage: [16]canvas.Rect
+    	pixels: [320 * 200]u32
+    	sa, sb: [4096]u8
+    	text := ui.Text_Iface{measure = measure, draw = draw, metrics = metrics}
+    	ctx: ui.Context
+    	cfg := ui.Config{
+    		nodes = nodes[:], strings_a = sa[:], strings_b = sb[:],
+    		damage = damage[:], theme = &th, text = text,
+    	}
+    	if err := ui.context_init(&ctx, cfg); err != nil { return }
+    	name_buf: [64]u8
+    	name_len := 0
+    	_ = ui.frame_begin(&ctx, canvas.canvas_make(pixels[:], 320, 200, 320), 320, 200, 1000)
+    	_ = ui.column(&ctx, "root", {gap = 8, pad = 8})
+    	clicked, _ := ui.button(&ctx, "go", "Save", {kind = .Primary})
+    	edit, _ := ui.text_field(&ctx, "name", string(name_buf[:name_len]), {placeholder = "Name"})
+    	_ = ui.end(&ctx)
+    	committed, _ := ui.frame_end(&ctx)
+    	if committed && edit.changed { name_len = copy(name_buf[:], edit.value) }
+    	if committed && clicked { fmt.println("saved", string(name_buf[:name_len])) }
+    	if ui.context_needs_ack(&ctx) { _ = ui.context_present_ack(&ctx, true) }
+    }
+  mistakes:
+    - "Applying widget results before frame_end reports committed -> stage side effects and adopt clicked, edited and selected values only after a committed frame."
+    - "Keeping Text_Result.value or other staged strings past the frame -> copy them into app-owned storage before the next frame_begin because they borrow the inactive string half."
+    - "Binding stack arrays that die before the Context does -> keep nodes, strings, damage store, theme and Text_Iface alive until context_reset or teardown; the core never grows or frees them."
+    - "Omitting context_present_ack after frame_end -> present the painted damage, then call context_present_ack(true or false) before dispatching or beginning the next frame."

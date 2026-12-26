@@ -73,7 +73,8 @@ api:
     brief: "Returns code, native name, and RTL metadata for a language."
     example: |
       info := i18n.lang_info(catalog, lang)
-      _ = info.code; _ = info.rtl
+      _ = info.code
+      _ = info.rtl
   - name: "detect_os_lang"
     sig: "detect_os_lang :: proc(catalog: Catalog) -> int"
     brief: "Detects a catalog language from LC_ALL, LC_MESSAGES or LANG."
@@ -104,7 +105,8 @@ api:
     example: |
       buf: [128]u8
       line, ok := i18n.format_into(buf[:], "{size}/s", []i18n.Placeholder{{"size", "1.2 MB"}})
-      _ = line; _ = ok
+      _ = line
+      _ = ok
   - name: "format_catalog_into"
     sig: "format_catalog_into :: proc(dst: []u8, catalog: Catalog, lang: int, key: int, params: []Placeholder) -> (string, bool)"
     brief: "Resolves a catalog text and formats placeholders in one call."
@@ -122,4 +124,44 @@ example: |
   text := i18n.get(catalog, lang, key)
   buf: [128]u8
   line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{{"size", "1.2 MB"}})
-  _ = text; _ = line; _ = ok
+  _ = text
+  _ = line
+  _ = ok
+ai:
+  purpose: "Build-time internationalization runtime over caller-supplied packed string catalogs with fallback chains, CLDR integer plurals, locale lookup and zero-allocation placeholder formatting."
+  use_when: "Use in apps that ship generated catalog blobs and offset tables, need allocation-free lookups and formatter buffers, locale fallback and CLDR plural selection without built-in languages."
+  not_when: "Not a catalog generator, message extractor, date/number formatting library or plural-rule generator; generate tables at build time and keep number/date formatting outside."
+  memory: "Catalog tables, blob and placeholders are borrowed and never owned; lookups return borrowed blob slices valid while catalog.blob lives. Out-of-range or short tables fail safe to empty strings or the fallback language. format_* writes into caller dst and returns a borrowed slice; there is no allocation or destroy proc."
+  errors: "There is no error enum: invalid or out-of-range indices return empty strings or the fallback language, format_into returns ok=false on buffer overflow with the written prefix, and resolve_chain/lang_from_code report a found bool."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import i18n "onaz:i18n"
+
+    main :: proc() {
+    	blob := "enEnglishHello {name}!"
+    	code_off := [1]u32{0}
+    	code_len := [1]u16{2}
+    	native_off := [1]u32{2}
+    	native_len := [1]u16{7}
+    	rtl := [1]bool{false}
+    	text_off := [1]u32{9}
+    	text_len := [1]u16{13}
+    	cat := i18n.Catalog{
+    		blob = blob, language_count = 1, key_count = 1, default_language = 0,
+    		lang_code_offsets = code_off[:], lang_code_lens = code_len[:],
+    		lang_native_offsets = native_off[:], lang_native_lens = native_len[:],
+    		lang_rtl = rtl[:], text_offsets = text_off[:], text_lens = text_len[:],
+    	}
+    	buf: [64]u8
+    	line, ok := i18n.format_catalog_into(buf[:], cat, 0, 0, []i18n.Placeholder{{"name", "Ada"}})
+    	info := i18n.lang_info(cat, 0)
+    	fmt.println(i18n.get(cat, 0, 0), line, ok, info.code, i18n.plural_category(cat, 0, 2))
+    }
+  mistakes:
+    - "Freeing lookup strings -> get, get_plural and format results borrow the catalog blob or caller buffer; keep them alive instead of delete."
+    - "Using an empty or truncated catalog expecting built-in English -> no languages are built in; construct matching offset and length tables and default_language."
+    - "Assuming format_into allocates or resizes -> provide enough dst; overflow returns ok=false and the written prefix."
+    - "Treating a missing placeholder as an error -> unknown placeholders stay literal; validate templates at build time if needed."

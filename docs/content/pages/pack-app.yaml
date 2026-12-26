@@ -98,7 +98,7 @@ blocks:
 
         // Standalone script generation:
         // script_path, serr := pack.run_bash(&lc.config)
-        // if serr == .None { defer delete(script_path, context.allocator) }
+        // defer if serr == .None { delete(script_path, context.allocator) }
   - h2: "onaz:pack/core"
   - p: >-
       Low-level reusable primitives shared by pack and its target subpackages:
@@ -121,9 +121,9 @@ blocks:
 
         digest := core.sha256_bytes(data)
         hex, herr := core.sha256_hex(data)
-        if herr == .None { defer delete(hex, context.allocator) }
+        defer if herr == .None { delete(hex, context.allocator) }
         build_id, berr := core.compute_build_id("1.2.0", files, nil)
-        if berr == .None { defer delete(build_id, context.allocator) }
+        defer if berr == .None { delete(build_id, context.allocator) }
         _ = digest
   - h2: "onaz:pack/squashfs"
   - p: >-
@@ -142,7 +142,7 @@ blocks:
         import "onaz:pack/squashfs"
 
         image, err := squashfs.build(tree_entries, pack_core.DEFAULT_MTIME, context.allocator)
-        if err == .None { defer delete(image, context.allocator) }
+        defer if err == .None { delete(image, context.allocator) }
   - h2: "onaz:pack/linux"
   - p: >-
       App-agnostic Linux package and installer builders accepting any
@@ -191,17 +191,17 @@ blocks:
         opts := core.Linux_Options{arch = "x86_64", manifest_file = "linux-manifest.json"}
 
         deb, derr := linux.build_deb(info, files, opts, "dist")
-        if derr == .None { defer core.build_result_destroy(&deb, context.allocator) }
+        defer if derr == .None { core.build_result_destroy(&deb, context.allocator) }
 
         tarball, terr := linux.build_tarball(info, files, opts, .Gzip, "dist")
-        if terr == .None { defer core.build_result_destroy(&tarball, context.allocator) }
+        defer if terr == .None { core.build_result_destroy(&tarball, context.allocator) }
 
         script := linux.Script_Options{
           app_name = info.name, pkg_id = info.id,
           default_base_url = "https://example.com/dl",
         }
         text, serr := linux.render_install_script(script)
-        if serr == .None { defer delete(text, context.allocator) }
+        defer if serr == .None { delete(text, context.allocator) }
   - h2: "onaz:pack/windows"
   - p: >-
       Pure-Odin, app-agnostic Windows Installer (.msi) builder over pack/core:
@@ -227,7 +227,7 @@ blocks:
           done_steps_heading = "Installation complete",
         }
         msi, merr := windows.build_msi(info, files, wopts, "dist")
-        if merr == .None { defer core.build_result_destroy(&msi, context.allocator) }
+        defer if merr == .None { core.build_result_destroy(&msi, context.allocator) }
 
         pscript := windows.Pwsh_Script_Options{
           app_name = "My App", pkg_id = "my-app",
@@ -235,7 +235,7 @@ blocks:
           default_base_url = "https://example.com/dl",
         }
         pwsh_text, perr := windows.render_pwsh_script(pscript)
-        if perr == .None { defer delete(pwsh_text, context.allocator) }
+        defer if perr == .None { delete(pwsh_text, context.allocator) }
   - h2: "onaz:pack/setup_ui"
   - p: >-
       Customizable two-column graphical installer wizard (680x460) built

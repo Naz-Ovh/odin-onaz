@@ -37,8 +37,8 @@ blocks:
           c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries})
           defer jsonrpc.client_destroy(&c)
           result, err := jsonrpc.call(&c, "ping", "[]")
-          if err == nil {
-            defer delete(result)
+          defer if err == nil {
+            delete(result)
             // result is `"pong"`
           } else {
             jsonrpc.error_destroy(&err)
@@ -147,7 +147,7 @@ blocks:
   - bullets:
       - "Mailer: send_mail(cfg, msg, allocator) opens one connection, authenticates, sends one message and quits; Client adds client_connect, client_send, client_noop, client_rset, client_quit and client_close for a batch over one connection."
       - "Config{host, port: u16, username, password, helo_domain, tls_mode, timeout_ms, allow_insecure_auth}: Tls_Mode is StartTLS (default port 587), Implicit_TLS (465) or None (25); zero port picks the default and zero timeout_ms uses 30 s."
-      - "The mailer speaks EHLO with HELO fallback, STARTTLS, PIPELINING, SIZE and AUTH PLAIN/LOGIN. Credentials are never sent over plaintext unless allow_insecure_auth is true; otherwise connect fails closed with .Tls_Required."
+      - "The mailer speaks EHLO with HELO fallback, STARTTLS, PIPELINING, SIZE and AUTH PLAIN/LOGIN. Credentials are never sent over plaintext unless allow_insecure_auth is true; otherwise connect fails closed with .Tls_Required. TLS uses core:crypto/tls, which offers X25519MLKEM768 by default; there is no switch."
       - "Message{from, to, cc, bcc, reply_to, subject, text_body, html_body, headers, attachments}: build_mime(msg, dst, boundary) writes From, To, Cc, Reply-To (Bcc is envelope-only), Subject, Date, Message-ID, custom headers, text, HTML, multipart/alternative and multipart/mixed Base64 attachments wrapped at 76 columns."
       - "Non-ASCII subjects and filenames use RFC 2047 UTF-8 B encoded-words; body line endings normalize to CRLF; CR or LF in any address, subject, header, filename, content type, inline cid or boundary returns .Header_Injection."
       - "Protocol core: parse_command, parse_reply_line and parse_reply parse borrowed slices; dot_stuff and Dot_Unstuffer/dot_unstuff_feed handle SMTP DATA transparency and termination across chunk boundaries with optional output caps."

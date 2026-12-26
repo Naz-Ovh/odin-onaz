@@ -59,6 +59,11 @@ JSON: parse_json_abi reads the standard solc/Foundry array format
 skipped), including nested tuple components and tuple[] /
 tuple[k] suffixes, indexed flags and stateMutability.
 
+Code generation: for a known contract ABI, `tools/abigen` reads a
+standard `.abi.json` (or a Foundry/Hardhat artifact with an `abi`
+array) and writes typed Odin constants, structs and encode/decode
+wrappers over this package; see `tools/abigen/README.md`.
+
 ## Memory and ownership
 
 Everything allocating takes an explicit allocator parameter

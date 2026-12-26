@@ -45,7 +45,9 @@ api:
     brief: "Parses a struct tag such as toml or yaml into name, skip, and omit-empty flags."
     example: |
       name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
-      _ = name; _ = skip; _ = omit
+      _ = name
+      _ = skip
+      _ = omit
   - name: "unwrap_nullable"
     sig: "unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool)"
     brief: "Dereferences pointers and active union or Maybe variants."
@@ -77,4 +79,31 @@ example: |
   codec.field_cache_init(&fc, context.allocator)
   defer codec.field_cache_destroy(&fc)
   name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
-  _ = name; _ = skip; _ = omit
+  _ = name
+  _ = skip
+  _ = omit
+ai:
+  purpose: "Shared reflection, struct-tag, nullable, numeric, map, hook and error-path helpers for TOML, YAML and njson codecs."
+  use_when: "Use when building an Odin format codec that needs cached struct-field metadata, tag parsing, nullable unwrapping, checked integer narrowing, map entry collection, hook lookup or inline error paths."
+  not_when: "Not a standalone serialization format; use onaz:encoding/toml, onaz:encoding/yaml or onaz:encoding/njson for actual parse and marshal APIs."
+  memory: "Field_Cache owns temporary field lists; initialize with field_cache_init and release with field_cache_destroy before the owning operation ends. Map entry collection appends caller-owned slices to the supplied dynamic array; paths use inline buffers and never allocate. Other helpers operate on borrowed values or caller storage."
+  errors: "Unmarshal_Error_Kind covers Parse_Error, Io_Error, Invalid_Target, Type_Mismatch, Integer_Overflow, Unknown_Field, Unsupported_Type and Out_Of_Memory; Map_Error reports unsupported map shapes or allocation failure."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:encoding/codec"
+
+    main :: proc() {
+    	fc: codec.Field_Cache
+    	codec.field_cache_init(&fc, context.allocator)
+    	defer codec.field_cache_destroy(&fc)
+    	name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+    	skip_name, skip_flag, _ := codec.parse_field_tag(`yaml:"-"`, "yaml", "secret")
+    	fmt.println(name, skip, omit, skip_name, skip_flag)
+    }
+  mistakes:
+    - "Keeping a Field_Cache past its operation -> destroy with field_cache_destroy before returning; entries reference reflection state owned by the operation."
+    - "Reading arbitrary integer values without checking ranges -> use read_any_int and write_int_checked so narrowing returns Integer_Overflow instead of truncating."
+    - "Allocating error text separately -> use inline Path_Stack and unmarshal_error_path; paths never allocate."

@@ -51,7 +51,7 @@ blocks:
         if bytes_err != .None { return }
         defer delete(tx_bytes)
         digest, digest_err := sui.transaction_digest(tx)
-        if digest_err == .None { defer delete(digest) }
+        defer if digest_err == .None { delete(digest) }
         sig, sig_err := sui.sign_transaction(kp, tx_bytes)
         if sig_err != .None { return }
         defer delete(sig)

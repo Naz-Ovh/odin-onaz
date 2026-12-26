@@ -44,7 +44,8 @@ api:
       frame_end commits.
     example: |
       action, err := setup.wizard_build(&ctx, wizard_cfg, &state)
-      _ = action; _ = err
+      _ = action
+      _ = err
   - name: "wizard_commit"
     sig: "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action"
     brief: "Commits staged edits and navigation after frame_end."
@@ -77,3 +78,36 @@ example: |
   setup.wizard_state_init(&state, install_dir)
   ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
   _ = ok
+ai:
+  purpose: "Customizable 680x460 two-column graphical installer wizard over onaz:ui, with preset run_window and embeddable wizard_build/wizard_commit host mode."
+  use_when: "Use when building a graphical installer with a step sidebar, progress page, light/dark theme and custom titlebar on Linux, Windows or macOS."
+  not_when: "Not for package archive creation or console prompts; use onaz:pack/linux, onaz:pack/windows, onaz:pack/squashfs for builders and onaz:term/widget for terminal widgets."
+  memory: "Wizard_State is caller-owned and uses fixed inline buffers for part lists and install directory; Part_Option and Wizard_Config strings are borrowed. run_window owns the window loop and returns bool; UI/app theme and Text_Iface are borrowed. No heap destroy proc is required for state."
+  errors: "wizard_add_part returns false when state is full; wizard_build returns ui.Error such as Bad_Input for nil context or theme; run_window returns false on window init failure; Wizard_Action carries page and navigation decisions."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import setup "onaz:pack/setup_ui"
+    import "onaz:ui"
+    import "onaz:ui/theme"
+
+    main :: proc() {
+    	state: setup.Wizard_State
+    	setup.wizard_state_init(&state, "/opt/demo")
+    	ok := setup.wizard_add_part(&state, setup.Part_Option{
+    		id = "core", title = "Core", size_bytes = 12_000_000, required = true,
+    	})
+    	cfg := setup.Wizard_Config{app_name = "Demo", version = "1.0.0"}
+    	th: theme.Theme
+    	text: ui.Text_Iface
+    	if !ok { return }
+    	if !setup.run_window(cfg, &state, {}, &th, text) { return }
+    	fmt.println("wizard closed")
+    }
+  mistakes:
+    - "Calling run_window before wizard_state_init -> initialize state first, then add parts and launch the window."
+    - "Adding more than MAX_PARTS parts -> wizard_add_part returns false when full; check the result."
+    - "Ignoring wizard_build and wizard_commit order in custom loops -> call wizard_build inside the frame and wizard_commit after frame_end commits."
+    - "Expecting the wizard to install files by itself -> callbacks and host code perform installation work; the package supplies UI, state and action decisions only."

@@ -33,7 +33,7 @@ api:
       rlp([...]). Returns caller-owned bytes to delete with allocator.
     example: |
       preimage, err := tx.tx_encode_unsigned(t, context.allocator)
-      if err == .None { defer delete(preimage, context.allocator) }
+      defer if err == .None { delete(preimage, context.allocator) }
   - name: "tx_signing_hash"
     sig: "tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, Error)"
     brief: "Computes keccak256 of the unsigned signing preimage."
@@ -42,7 +42,8 @@ api:
       internal preimage allocation is freed on every path.
     example: |
       hash, err := tx.tx_signing_hash(t)
-      _ = hash; _ = err
+      _ = hash
+      _ = err
   - name: "signed_tx_encode"
     sig: "signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes a signed transaction to raw EIP-2718 bytes."
@@ -52,7 +53,7 @@ api:
       caller-owned raw bytes to delete with allocator.
     example: |
       raw, err := tx.signed_tx_encode(signed)
-      if err == .None { defer delete(raw) }
+      defer if err == .None { delete(raw) }
   - name: "signed_tx_decode"
     sig: "signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error)"
     brief: "Decodes a raw signed transaction by envelope type."
@@ -64,7 +65,7 @@ api:
       slices; release with signed_tx_destroy.
     example: |
       decoded, err := tx.signed_tx_decode(raw)
-      if err == .None { defer tx.signed_tx_destroy(&decoded) }
+      defer if err == .None { tx.signed_tx_destroy(&decoded) }
   - name: "tx_sign"
     sig: "tx_sign :: proc(ctx: ^secp256k1.Context, t: Tx, seckey: secp256k1.Secret_Key, allocator := context.allocator) -> (Signed_Tx, Error)"
     brief: "Signs a transaction with a local secp256k1 secret key."
@@ -88,7 +89,8 @@ api:
       address or error; allocations are owned internally.
     example: |
       sender, err := tx.signed_tx_recover_sender(&ctx, signed)
-      _ = sender; _ = err
+      _ = sender
+      _ = err
   - name: "signed_tx_destroy"
     sig: "signed_tx_destroy :: proc(stx: ^Signed_Tx, allocator := context.allocator)"
     brief: "Releases owned slices in a decoded signed transaction."
@@ -122,3 +124,46 @@ example: |
   decoded, _ := tx.signed_tx_decode(raw)
   defer tx.signed_tx_destroy(&decoded)
   _ = sender
+ai:
+  purpose: "Ethereum transaction envelopes for Legacy, EIP-2930, EIP-1559 and EIP-7702 with signing preimages, raw encoding, local signing and sender recovery."
+  use_when: "Use to build and encode unsigned preimages, sign transaction envelopes with a local key, encode raw EIP-2718 bytes for RPC, decode signed transactions or recover senders."
+  not_when: "Not for RPC calls, ABI calldata building or signer management; use chain/evm/rpc, chain/evm/abi and chain/evm/signer. Use only known test keys in examples."
+  memory: "tx_encode_unsigned and signed_tx_encode return caller-owned []u8 to delete with the matching allocator; _buf forms borrow dst. signed_tx_decode returns an owned Signed_Tx released with signed_tx_destroy; tx_sign borrows the source Tx slices, so keep the Tx alive and never destroy a borrowed result. The secp256k1 Context is borrowed and caller-owned."
+  errors: "Error is an enum with Unsupported_Tx_Type, Invalid_Rlp, Trailing_Bytes, Invalid_Address, Invalid_Signature, High_S, Invalid_V, Invalid_Chain_Id, Invalid_Auth_List, Empty_To_Disallowed, Sign_Failed, Recover_Failed, Alloc_Failed and Buffer_Too_Small."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import secp256k1 "onaz:crypto/secp256k1"
+    import tx "onaz:chain/evm/tx"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	ctx, cerr := secp256k1.context_create()
+    	if cerr != .None { return }
+    	defer secp256k1.context_destroy(&ctx)
+    	seckey: secp256k1.Secret_Key
+    	_, herr := types.hex_decode_buf("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", seckey[:]) // test key
+    	if herr != .None { return }
+    	defer secp256k1.secret_key_zero(&seckey)
+    	t := tx.Eip1559_Tx{chain_id = 1, max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),
+    		max_fee_per_gas = types.u256_from_u64(20_000_000_000), gas_limit = 21000, value = types.u256_from_u64(1)}
+    	signed, serr := tx.tx_sign(&ctx, t, seckey)
+    	if serr != .None { return }
+    	raw, rerr := tx.signed_tx_encode(signed)
+    	if rerr != .None { return }
+    	defer delete(raw)
+    	sender, verr := tx.signed_tx_recover_sender(&ctx, signed)
+    	if verr != .None { return }
+    	decoded, derr := tx.signed_tx_decode(raw)
+    	if derr != .None { return }
+    	defer tx.signed_tx_destroy(&decoded)
+    	buf: [42]u8
+    	fmt.println(types.address_to_checksum_buf(sender, &buf))
+    }
+  mistakes:
+    - "Calling signed_tx_destroy on a tx_sign result -> tx_sign borrows the source transaction slices; decode or clone to owned memory before destroying."
+    - "Using a high-S signature with default recovery -> signed_tx_recover_sender enforces EIP-2 low-S; normalize signatures or pass enforce_low_s=false only when required."
+    - "Using a real private key in examples -> use a known test key only and wipe your local copy with secret_key_zero or mem.zero_explicit."
+    - "Ignoring trailing bytes or empty EIP-7702 lists on decode -> signed_tx_decode rejects non-canonical RLP, trailing data, invalid v or parity and malformed authorization lists."

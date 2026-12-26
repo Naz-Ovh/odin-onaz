@@ -4,8 +4,8 @@ A pure-Odin RFC 6455 + RFC 7692 (permessage-deflate) WebSocket codec with
 no I/O: bytes go in, events come out. The same codec serves the blocking
 client, the event-loop client and the server; the caller owns transport,
 buffers and the handshake byte stream. Frame, UTF-8 and handshake logic
-was moved here from the sibling `onaz:net/ws` package (those files are
-untouched; an integration task will switch `net/ws` to this codec).
+lives here and is shared by the sibling `onaz:net/ws` client, its async
+server and other transports.
 Design ideas (zero-copy fast path, in-place unmasking, shared vs
 dedicated deflate state) follow uWebSockets, see Credits.
 
@@ -32,7 +32,7 @@ High-level (one call does the common job):
   compresses with RSV1 set. Masking follows the role: clients always
   mask (key from `generate_mask_key()`; any key including zeros is
   valid), servers never mask and ignore the key.
-- `encode_close(dst, code, reason, mask_key = {})` — one Close frame.
+- `encode_close(dst, code, reason, masked = false, mask_key = {})` — one Close frame.
 - `compress_permessage(data, allocator)` /
   `decompress_permessage(data, max_output, allocator)` — stateless
   one-shot deflate pair (no context takeover).

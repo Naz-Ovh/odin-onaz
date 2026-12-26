@@ -30,13 +30,15 @@ api:
       input never panics. The zero Schedule is valid and matches nothing.
     example: |
       s, err := cron.parse("*/15 9-17 * * MON-FRI")
-      _ = s; _ = err
+      _ = s
+      _ = err
   - name: "parse_with_seconds"
     sig: "parse_with_seconds :: proc(expr: string) -> (Schedule, Error)"
     brief: "Parses a 6-field sec min hour dom month dow expression or @macro."
     example: |
       s, err := cron.parse_with_seconds("*/5 * * * * *")
-      _ = s; _ = err
+      _ = s
+      _ = err
   - name: "matches"
     sig: "matches :: proc(s: Schedule, unix_sec: i64) -> bool"
     brief: "Reports whether unix_sec matches the schedule."
@@ -51,20 +53,23 @@ api:
     brief: "Returns the first scheduled instant strictly after unix_sec."
     example: |
       next, err := cron.next_after(s, unix_sec)
-      _ = next; _ = err
+      _ = next
+      _ = err
   - name: "prev_before"
     sig: "prev_before :: proc(s: Schedule, unix_sec: i64) -> (i64, Error)"
     brief: "Returns the last scheduled instant strictly before unix_sec."
     example: |
       prev, err := cron.prev_before(s, unix_sec)
-      _ = prev; _ = err
+      _ = prev
+      _ = err
   - name: "next_n"
     sig: "next_n :: proc(s: Schedule, unix_sec: i64, out: []i64) -> (count: int, err: Error)"
     brief: "Writes up to len(out) consecutive runs strictly after unix_sec."
     example: |
       buf: [8]i64
       n, err := cron.next_n(s, unix_sec, buf[:])
-      _ = n; _ = err
+      _ = n
+      _ = err
 example: |
   import "onaz:cron"
 
@@ -74,4 +79,34 @@ example: |
       // due
   }
   next, nerr := cron.next_after(s, unix_sec)
-  _ = next; _ = nerr
+  _ = next
+  _ = nerr
+ai:
+  purpose: "Zero-allocation 5/6-field cron expression parser and bitmask scheduler with macros and Vixie DOM/DOW semantics in UTC."
+  use_when: "Use inside a caller-owned loop to parse cron expressions, test whether an instant matches, or compute next and previous run instants in UTC on a 1..9999 Gregorian calendar."
+  not_when: "Not a background scheduler, timer or timezone-aware calendar; it owns no threads and calls no OS time API, so the caller drives time, sleeping and cancellation."
+  memory: "Schedule is a small value of integer bitmasks with no heap allocation; parse, matches, next_after, prev_before and next_n allocate nothing. next_n writes a caller i64 slice and returns count; there is no global state, thread or destroy proc."
+  errors: "Error is an enum u8 with Empty, Invalid_Field_Count, Invalid_Number, Out_Of_Range, Invalid_Range, Invalid_Step, Invalid_Macro and No_Match; zero Schedule matches nothing and searches return No_Match after a bounded search."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:cron"
+
+    main :: proc() {
+    	schedule, err := cron.parse("*/15 9-17 * * MON-FRI")
+    	if err != .None { return }
+    	now := i64(1700000000)
+    	next, nerr := cron.next_after(schedule, now)
+    	if nerr != .None { return }
+    	buf: [4]i64
+    	n, nnerr := cron.next_n(schedule, now, buf[:])
+    	if nnerr != .None { return }
+    	fmt.println(cron.matches(schedule, next), n, buf[0])
+    }
+  mistakes:
+    - "Starting or stopping a cron thread -> cron owns no thread; the caller's thread calls matches/next_after and owns the loop and shutdown."
+    - "Assuming local timezone -> searches use UTC Gregorian seconds; convert timestamps accordingly."
+    - "Expecting impossible dates to loop -> search stops after one 400-year cycle at year 9999 with No_Match."
+    - "Treating restricted DOM/DOW as AND -> Vixie cron matches either when both are restricted; star fields use AND."

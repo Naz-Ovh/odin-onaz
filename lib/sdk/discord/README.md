@@ -13,11 +13,14 @@ Import it as `import "onaz:sdk/discord"` with `-collection:onaz=<repo>/lib`.
 ## Quick start
 
 ```odin
+import "core:os"
 import "onaz:sdk/discord"
 
+bot_token := os.get_env("DISCORD_BOT_TOKEN", context.allocator)
+defer delete(bot_token, context.allocator)
 client: discord.Client
 if err := discord.client_init(&client, discord.Config{
-	bot_token = "YOUR_BOT_TOKEN",
+	bot_token = bot_token,
 	// base_url defaults to discord.DEFAULT_API_URL;
 	// override it for proxies or loopback tests.
 }); err != .None {

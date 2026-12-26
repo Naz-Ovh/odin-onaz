@@ -4,6 +4,7 @@ package main
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+import tool_format "core:odin/tool-format"
 import "core:path/filepath"
 import "core:strings"
 import docs_ir "../docs_ir"
@@ -79,7 +80,53 @@ write_example_file :: proc(dir, name, content: string, allocator: runtime.Alloca
 }
 
 @(private)
-check_ai_example_compile :: proc(source: string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
+write_wasm_test_overlay :: proc(dir: string, allocator: runtime.Allocator) -> (path: string, ok: bool) {
+	lib_path, aerr := os.get_absolute_path("lib", allocator)
+	if aerr != nil {
+		return "", false
+	}
+	defer delete(lib_path, allocator)
+	replace := make(map[string]string, allocator)
+	defer {
+		for key in replace {
+			delete(key, allocator)
+		}
+		delete(replace)
+	}
+	walker := os.walker_create(lib_path)
+	defer os.walker_destroy(&walker)
+	for info in os.walker_walk(&walker) {
+		if _, walk_err := os.walker_error(&walker); walk_err != nil {
+			return "", false
+		}
+		if info.type != .Regular || !strings.has_suffix(info.name, "_test.odin") {
+			continue
+		}
+		key, kerr := strings.clone(info.fullpath, allocator)
+		if kerr != nil {
+			return "", false
+		}
+		replace[key] = ""
+	}
+	overlay := tool_format.Overlay{replace = replace}
+	data, merr := tool_format.marshal_overlay(overlay, allocator)
+	if merr != nil {
+		return "", false
+	}
+	defer delete(data, allocator)
+	overlay_path, jerr := filepath.join({dir, "overlay.json"}, allocator)
+	if jerr != nil {
+		return "", false
+	}
+	if werr := os.write_entire_file(overlay_path, data); werr != nil {
+		delete(overlay_path, allocator)
+		return "", false
+	}
+	return overlay_path, true
+}
+
+@(private)
+check_ai_example_compile :: proc(source, target: string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
 	temp_dir, derr := os.make_directory_temp("", "onaz-ai-example-*", allocator)
 	if derr != nil {
 		return fmt.aprintf("cannot create temp directory: %v", derr, allocator = allocator), false
@@ -94,7 +141,32 @@ check_ai_example_compile :: proc(source: string, allocator: runtime.Allocator) -
 	cmd: [dynamic]string
 	cmd.allocator = allocator
 	defer delete(cmd)
+	target_flag, overlay_path, overlay_flag: string
+	defer {
+		if len(target_flag) > 0 {
+			delete(target_flag, allocator)
+		}
+		if len(overlay_path) > 0 {
+			delete(overlay_path, allocator)
+		}
+		if len(overlay_flag) > 0 {
+			delete(overlay_flag, allocator)
+		}
+	}
 	append(&cmd, "odin", "check", temp_dir, "-collection:onaz=lib")
+	if len(target) > 0 {
+		target_flag = fmt.aprintf("-target:%s", target, allocator = allocator)
+		append(&cmd, target_flag)
+		if target == "js_wasm32" {
+			overlay_ok: bool
+			overlay_path, overlay_ok = write_wasm_test_overlay(temp_dir, allocator)
+			if !overlay_ok {
+				return fmt.aprintf("cannot write test overlay", allocator = allocator), false
+			}
+			overlay_flag = fmt.aprintf("-overlay:%s", overlay_path, allocator = allocator)
+			append(&cmd, overlay_flag)
+		}
+	}
 	append_example_flags(&cmd)
 	return run_example_process(cmd[:], allocator)
 }
@@ -171,6 +243,10 @@ check_ai_examples :: proc(cat: ^docs_ir.Catalog, allocator := context.allocator)
 			if value, has_runs := ai.example_runs.?; has_runs {
 				runs = value
 			}
+			target := ""
+			if len(pkg.platforms) == 1 && pkg.platforms[0] == "js_wasm32" {
+				target = "js_wasm32"
+			}
 			message: string
 			passed: bool
 			if runs {
@@ -178,7 +254,7 @@ check_ai_examples :: proc(cat: ^docs_ir.Catalog, allocator := context.allocator)
 				message, passed = run_ai_example(ai.example, allocator)
 			} else {
 				compile_only += 1
-				message, passed = check_ai_example_compile(ai.example, allocator)
+				message, passed = check_ai_example_compile(ai.example, target, allocator)
 			}
 			if !passed {
 				failed += 1

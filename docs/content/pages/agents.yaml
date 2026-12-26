@@ -1,163 +1,174 @@
 key: agents
-title: "AI and Agents"
-brief: "Use Onaz with AI agents: the onaz CLI, llms.txt, mandatory Odin rules and common pitfalls."
+title: "AI Agents Start Here"
+brief: "Start page for coding agents: add Onaz, read the catalog, follow the shared rules, find the package and verify the code."
 aliases:
   - llm
   - ai
   - cli
 see:
   - paradigm
-  - overview
   - quickstart
-  - ui
+  - overview
+  - contract
 blocks:
-  - h2: "Working with Onaz and coding agents"
-  - p: >-
-      Humans and agents reach Onaz through the repository itself: AGENTS.md,
-      the package READMEs, the canonical YAML documentation catalog, llms.txt
-      and the onaz CLI. The paradigm page is the shared contract. A model that
-      does not know it falls back on habits from Dear ImGui or retained
-      toolkits; the code looks plausible but breaks Onaz contracts, for example
-      applying side effects as soon as button returns true instead of after a
-      committed frame.
-  - h2: "The onaz CLI"
-  - p: >-
-      The onaz CLI reads the canonical catalog in docs/content through
-      tools/docs_ir (loader, validator, terminal renderers and llms.txt
-      emitters). Use it to inspect pages and packages without opening the
-      source tree.
-  - table:
-      headers:
-        - "Command"
-        - "What it does"
-      rows:
-        - - "onaz docs"
-          - "Renders the documentation home: site name and tagline, sections with page titles, keys and briefs, and package groups with package entries."
-        - - "onaz docs details <key>"
-          - "Renders one page as a terminal manual: title, brief, key, slug, folder, doc path, URL, aliases, see links and all blocks, headings, code, callouts, tabs, steps, tables, file trees, cards, accordions, do/don't pairs and package group references. Accepts page keys or aliases."
-        - - "onaz docs pkg <name>"
-          - "Renders one package by import path, path or name (case-insensitive): group, status, platforms, WASM-safety flag, depends, guide, highlights, API summary and example."
-        - - "onaz docs search <q>"
-          - "Case-insensitive search across page title, key, slug, brief and aliases, and package name, import path, path, brief and highlights."
-        - - "llms.txt"
-          - "Served by the website at /llms.txt. Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs."
-        - - "llms-full.txt"
-          - "Served by the website at /llms-full.txt. Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference."
+  - h2: "1. Add the collection and import a package"
+  - bullets:
+      - "Onaz packages live under `lib/`; there is no framework or scaffold. An application imports only the packages it needs."
+      - "Point the Odin collection at `lib/`: `odin run . -collection:onaz=/path/to/odin-onaz/lib`. Inside the repository use `-collection:onaz=lib`."
+      - "Import with `onaz:` plus the path under `lib/`, for example `import \"onaz:encoding/njson\"` or `import \"onaz:net/http\"`."
   - code:
       lang: sh
-      title: "Look up Onaz from the command line"
+      title: "Build one file against the collection"
       code: |
-        onaz docs
-        onaz docs details paradigm
-        onaz docs details ui
-        onaz docs details architecture
-        onaz docs pkg encoding/yaml
-        onaz docs pkg onaz:net/ws
-        onaz docs search websocket
-  - p: >-
-      Page keys are overview, paradigm, quickstart, ui, net, db, encoding,
-      crypto, pack, benchmarks and agents; aliases such as index, architecture,
-      rules, install, setup, widgets, theme, http, ws, loop, ssh, sql, sqlite,
-      postgres, mysql, turso, yaml, toml, protobuf, zstd, vault, tls, secp256k1,
-      packaging, installer, perf, performance, llm, ai and cli resolve through
-      find_page.
-  - callout:
-      kind: tip
-      title: "Catalog contract"
-      body: >-
-        docs/content/index.yaml defines site metadata, three sections and the
-        ordered package_groups list. docs/content/pages/<key>.yaml defines each
-        page. docs/content/packages/groups/<group>.yaml defines each package
-        group and its ordered import list; docs/content/packages/<path under
-        lib>.yaml defines each package. The loader and validator enforce unique
-        keys, slugs and aliases, valid see and card cross-links, table column
-        counts, do_dont required fields, package path/import agreement, that
-        every package file is listed by a group, and package group references.
-        The catalog uses YAML 1.2 Core Schema (strict parser defaults): use
-        spaces, no tabs, no duplicate keys and quote ambiguous scalars.
-  - h2: "Mandatory Odin rules summary"
-  - p: >-
-      From AGENTS.md; read .agents/docs/ODIN_RULES.md and
-      .agents/docs/ODIN_PATTERNS.md for detail. Correctness, bounds integrity and
-      cross-platform behaviour outrank performance.
+        odin run . -collection:onaz=/path/to/odin-onaz/lib
+        odin test lib/encoding/njson -collection:onaz=lib
+  - h2: "2. Where the documentation lives"
   - bullets:
-      - "Data before speed: never lose or corrupt data; persistent state is crash-safe (write, flush, rename); untrusted sizes/offsets/ranges use checked arithmetic and explicit bounds checks; never silently truncating cast; never discard an error in network, parser, storage or filesystem code."
-      - "Core/backend isolation: core packages (protocols, parsers, codecs, database engines, UI model) are OS-agnostic with no foreign imports, no OS APIs and no _linux.odin/_windows.odin files. Portable core:os, core:time, core:mem and core:net are allowed. OS code lives only in one backend package per OS; the core never imports or calls a backend."
-      - "Sans-I/O by default, except where truly not needed. Select backends at compile time with file suffixes or #+build tags, never procedure-pointer tables; cross the boundary with big pieces of work (one event batch, one buffer, one present per frame)."
-      - "Zero idle cost and RAM ceiling: block on OS events (epoll on Linux, IOCP/message loop on Windows), never poll or sleep-loop; allocate work state on demand and release when done with vmem.arena_destroy; measure resident memory instead of estimating it."
-      - "Native per-OS features: Windows uses Win32/IOCP/its own TLS and fonts where they serve; Linux is Wayland only, never X11; never add GTK, Qt, SDL, Electron or WebView, and never bundle one OS's libraries onto another."
-      - "No distro assumptions: on Linux load only libraries every desktop distro ships, lazily with core:dynlib; never rely on distro packages, paths or package managers."
-      - "Explicit allocators and arenas: group lifetimes with core:mem/virtual arenas; library packages never use context.temp_allocator; allocating procs accept allocator := context.allocator and pair resources with an immediate defer; reuse fixed I/O buffers with no heap allocation per packet; enable mem.Tracking_Allocator under when ODIN_DEBUG."
-      - "Modern 2026 Odin only: target odin dev-2026-12+; use new core:os (explicit allocator, returns os.Error; never core:os/old or (data, bool)); use #+build, #+private and #+vet, never //+; ban do and using statements and params (using on struct fields only)."
-      - "Data-oriented flat layouts: flat contiguous storage ([]T, [dynamic]T, #soa, core:container/small_array, ring buffers) and generational index handles; no raw pointers into resized arrays or linked lists; use tagged unions or enums with exhaustive switch, not OOP or vtables."
-      - "Explicit errors and valid zero-init: T{} is a valid initial state; return named (value, Error) or (value, bool) and propagate with or_return, or_else, or_break, or_continue; mark fallible or allocating procs @(require_results); no hidden control flow or allocations."
-      - "Concurrency: threads only where measured to help; prefer bounded queues and short-held locks; never hold a lock across blocking I/O; atomics carry a comment stating ordering and why it is correct and must pass -vet-atomic-access."
-      - "Bounds and raw memory: #no_bounds_check, transmute, raw [^]T and pointer arithmetic only on a measured hot path, each with a comment proving bounds, alignment, lifetime and aliasing; validate length, alignment and endianness before reinterpreting bytes."
-      - "Style: Ada_Case types; snake_case procs, vars, fields and packages; SCREAMING_SNAKE_CASE constants; hard tabs; trailing commas on multiline literals; no unnecessary semicolons; keep switches exhaustive (#partial switch only when intentional). Files split by responsibility with a 300-550 line sweet spot and 800-line hard cap (100 per proc); tests live in sibling *_test.odin files."
-      - "Vet and test gate: every change passes just check (odin check with -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors) and just test (odin test with the same flags plus -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true). Release builds use -o:speed -lto:thin -min-link-libs. Never delete tests or weaken asserts, and never claim an unrun check passed."
-      - "Strict C FFI: isolate foreign bindings in dedicated backend files, convert cstring and [^]T to Odin string and []T at the boundary, prefer proc contextless callbacks."
-      - "Verify local stdlib and stay flat: never guess core: or vendor: signatures; check /usr/local/Odin/core/ and /usr/local/Odin/vendor/. Keep packages flat and single-purpose and build only what the plan specifies."
-  - h2: "Common pitfalls"
-  - accordions:
-      - title: "Applying UI side effects inside the build"
-        blocks:
-          - p: >-
-              Widget returns are provisional. Stage effects in application state
-              and apply them only after ui.frame_end returns committed; otherwise
-              a rolled-back frame leaves application state ahead of the retained
-              tree.
-          - code:
-              lang: odin
-              title: "Wrong"
-              code: |
-                clicked, _ := ui.button(&ctx, "save", "Save")
-                if clicked {
-                  apply_save(&app)
-                }
-                _ = ui.frame_end(&ctx)
-      - title: "Using context.temp_allocator in a library package"
-        blocks:
-          - p: >-
-              Library packages never use context.temp_allocator. Accept
-              allocator := context.allocator, pair ownership with an immediate
-              defer, and let applications reset temp storage per event batch or
-              frame.
-      - title: "Ignoring ownership and secret cleanup"
-        blocks:
-          - p: >-
-              Owned results are freed with the same allocator that produced
-              them. Trees/documents use their destroy procs; vault and key
-              material use mem.zero_explicit on every exit path. Wiping only on
-              success is a bug.
-      - title: "Polling or sleeping instead of blocking on OS events"
-        blocks:
-          - p: >-
-              Zero idle cost means blocking on epoll/AFD_POLL/kqueue or the
-              platform message loop. For the UI, context_next_frame_at returning
-              (0, false) means arm no timer. Workers belong in onaz:task, not
-              hidden threads inside a package.
-      - title: "Putting OS code or another UI stack in a core package"
-        blocks:
-          - p: >-
-              No foreign imports or OS APIs in core packages, no X11, no GTK,
-              Qt, SDL, Electron or WebView, and no distro assumptions. OS code
-              belongs in one backend per OS selected by #+build or file suffix.
-      - title: "Using retired Odin patterns"
-        blocks:
-          - p: >-
-              Do not use core:os/old or (data, bool) file reads, //+ comments, do
-              statements or using statements/params. Target odin dev-2026-12+
-              with new core:os returning os.Error and #+build/#+private/#+vet.
-      - title: "Adding silent dependencies or guessing stdlib signatures"
-        blocks:
-          - p: >-
-              Ask before adding a dependency; prefer modern toolchain and latest
-              dependency. Verify core: and vendor: signatures against
-              /usr/local/Odin/core/ and /usr/local/Odin/vendor/ instead of
-              guessing.
-      - title: "Claiming an unrun gate passed"
-        blocks:
-          - p: >-
-              Run just check and just test for your target (plus check-cross and
-              check-wasm when relevant). Report the exact command and result; a
-              partial or skipped check is not a pass.
+      - "Read `docs/content/packages/<path under lib>.yaml` first; one YAML file describes one package. Start with its `ai:` block."
+      - "The `ai:` block states `purpose`, `use_when`, `not_when`, `memory`, `errors`, `example_runs`, `example` and `mistakes`. Read it before the package source."
+      - "Package groups are in `docs/content/packages/groups/`, cross-package guides in `docs/content/pages/`, and `docs/content/README.md` states the `ai:` style rules."
+      - "After `ai:`, open the package `README.md` and the public `.odin` files in `lib/<path>/` for exact signatures, tests and build notes."
+      - "Use `onaz docs pkg <name>` or `onaz docs details <key>` to read the catalog from the terminal; `llms.txt` is the compact index and `llms-full.txt` contains the full manual and `ai:` blocks."
+      - "Generated files are outputs, not sources: edit YAML under `docs/content/`, then regenerate with the docs tools. Never hand-edit `docs/website/` or `tools/onaz/docs_embedded_gen.odin`."
+  - h2: "3. Rules that hold everywhere"
+  - bullets:
+      - "Memory: allocating procs take `allocator := context.allocator`; free with the same allocator. Types with a destroy proc must be destroyed on every exit path; `T{}` is a valid initial state unless the package says otherwise."
+      - "Libraries never use `context.temp_allocator`; only applications may, resetting it per frame or event batch. Use explicit arenas, fixed I/O buffers and caller storage."
+      - "Borrowed data is not owned: slices returned as views stay valid only until the next call or while the source lives. Copy data before retaining it. Wipe secrets with `mem.zero_explicit`."
+      - "Errors are explicit return values: check `.None` on error enums and `nil` on error unions; free owned error payloads with their destroy proc. Never discard errors in network, parser, storage or filesystem code."
+      - "Threads: packages start no hidden threads. Async drivers run on a caller-owned `onaz:net/loop`; only `loop_wakeup` and `loop_defer` cross threads. Blocking drivers block only the calling proc; do not hold locks across blocking I/O."
+      - "Sans-I/O cores own no sockets, threads or clocks; thin drivers own transport. OS code lives in backend files selected by `#+build` or file suffix; cores stay OS-agnostic."
+      - "Platforms and WASM: check `platforms` and `wasm_safe` in the package YAML and native-only notes in its README. `just check-wasm` lists the WASM-safe packages. Linux UI is Wayland only; no X11, GTK, Qt, SDL, Electron or WebView."
+      - "Facts come from the source: do not invent APIs, defaults or error values. Read signatures from `lib/`; do not guess `core:` or `vendor:` signatures. Keep changes inside the requested package and match its existing style."
+      - "A public example marked `example_runs: true` runs offline under a tracking allocator; otherwise it is compile-only because it needs a network, files or a window."
+  - h2: "4. I want to... -> package"
+  - h3: "UI, graphics and platform"
+  - table:
+      headers: ["I want to...", "Package"]
+      rows:
+        - ["Build immediate-style widgets and staged frames", "`onaz:ui`"]
+        - ["Run a desktop app loop or multi-window runner", "`onaz:ui/app`"]
+        - ["Apply theme tokens", "`onaz:ui/theme`"]
+        - ["Use menus or dialogs", "`onaz:ui/overlay`, `onaz:ui/dialog`"]
+        - ["Show toasts or tooltips", "`onaz:ui/toast`, `onaz:ui/tooltip`"]
+        - ["Pick a colour", "`onaz:ui/color_picker`"]
+        - ["Draw shapes, paths and damage-tracked pixels", "`onaz:gfx/canvas`"]
+        - ["Decode PNG/JPEG or build thumbnails", "`onaz:gfx/image`"]
+        - ["Shape, lay out and rasterize text", "`onaz:gfx/text`"]
+        - ["Open a native window and handle events/clipboard", "`onaz:platform`"]
+        - ["Show native file dialogs or accessibility bridges", "`onaz:platform/filedialog`, `onaz:platform/a11y`"]
+        - ["Used by onaz:platform/filedialog and onaz:platform/a11y; you rarely import it directly", "`onaz:platform/linux/dbus`"]
+        - ["Used by onaz:platform; you rarely import it directly", "`onaz:platform/linux/wayland`"]
+        - ["Used by onaz:platform; you rarely import it directly", "`onaz:platform/linux/xkb`"]
+  - h3: "Web, networking and protocols"
+  - table:
+      headers: ["I want to...", "Package"]
+      rows:
+        - ["Serve HTTP with routing, middleware and extractors", "`onaz:ono`"]
+        - ["Validate request or form input", "`onaz:valo`"]
+        - ["Apply rate limits", "`onaz:ratelimit`"]
+        - ["Run a single-owner TCP/Unix readiness loop", "`onaz:net/loop`"]
+        - ["Make blocking HTTP requests, streams, uploads or pools", "`onaz:net/http`"]
+        - ["Run an HTTP/1.1 server, router or sendfile handler", "`onaz:net/http/server`"]
+        - ["Parse HTTP heads or chunked bodies in place", "`onaz:net/http/parse`"]
+        - ["Parse or build multipart/form-data bodies", "`onaz:net/http/multipart`"]
+        - ["Use the WebSocket client or async server", "`onaz:net/ws`, `onaz:net/ws/server`"]
+        - ["Encode or decode WebSocket frames", "`onaz:net/ws/codec`"]
+        - ["Parse or stream Server-Sent Events", "`onaz:net/sse`"]
+        - ["Call or serve JSON-RPC 2.0", "`onaz:net/jsonrpc`"]
+        - ["Implement MCP tools, resources or prompts", "`onaz:net/mcp`"]
+        - ["Send SMTP mail or build MIME messages", "`onaz:net/smtp`"]
+        - ["Use SSH transport, keys, auth or channels", "`onaz:net/ssh`"]
+        - ["Transfer files over SFTP or run an SFTP server", "`onaz:net/sftp`"]
+        - ["Map router ports with PCP, NAT-PMP or UPnP", "`onaz:net/portmap`"]
+        - ["Connect TCP with deadlines and Happy Eyeballs", "`onaz:net/dial`"]
+        - ["Resolve DNS or parse DNS/resolv.conf data", "`onaz:net/dns`"]
+  - h3: "Data, encoding and compression"
+  - table:
+      headers: ["I want to...", "Package"]
+      rows:
+        - ["Use one SQL layer over the supported drivers", "`onaz:db`"]
+        - ["Use embedded SQLite or Turso", "`onaz:db/sqlite`, `onaz:db/turso`"]
+        - ["Use PostgreSQL or MySQL", "`onaz:db/postgres`, `onaz:db/mysql`"]
+        - ["Use Redis", "`onaz:db/redis`"]
+        - ["Parse or emit JSON", "`onaz:encoding/njson`"]
+        - ["Used by onaz:encoding/njson and other format codecs; you rarely import it directly", "`onaz:encoding/codec`"]
+        - ["Parse or emit YAML or TOML", "`onaz:encoding/yaml`, `onaz:encoding/toml`"]
+        - ["Load `.env` files", "`onaz:encoding/dotenv`"]
+        - ["Parse or emit protobuf or RLP data", "`onaz:encoding/protobuf`, `onaz:encoding/rlp`"]
+        - ["Encode or decode Base58 or BCS data", "`onaz:encoding/base58`, `onaz:encoding/bcs`"]
+        - ["Compress or decompress Zstandard", "`onaz:compress/zstd`"]
+        - ["Encode or decode ICO/CUR or WebP images", "`onaz:nimage/ico`, `onaz:nimage/webp`"]
+  - h3: "Crypto, authentication and chains"
+  - table:
+      headers: ["I want to...", "Package"]
+      rows:
+        - ["Hash with BLAKE3 or Keccak-256", "`onaz:crypto/blake3`, `onaz:crypto/keccak256`"]
+        - ["Hash with RIPEMD-160/HASH160", "`onaz:crypto/ripemd160`"]
+        - ["Derive BIP-39 mnemonics or BIP-32 keys", "`onaz:crypto/bip39`, `onaz:crypto/bip32`"]
+        - ["Derive SLIP-0010 keys", "`onaz:crypto/slip10`"]
+        - ["Sign/verify secp256k1 ECDSA, recover keys or ECDH", "`onaz:crypto/secp256k1`"]
+        - ["Run TLS 1.3 core or blocking TLS 1.2 client", "`onaz:crypto/tls`, `onaz:crypto/tls12`"]
+        - ["Sign or verify JWTs and parse JWKS", "`onaz:crypto/jwt`"]
+        - ["Use OAuth2 or TOTP", "`onaz:crypto/oauth2`, `onaz:crypto/totp`"]
+        - ["Verify WebAuthn assertions", "`onaz:crypto/webauthn`"]
+        - ["Store encrypted keys in a vault", "`onaz:crypto/vault`"]
+        - ["Derive OpenSSH bcrypt keys", "`onaz:crypto/bcrypt_pbkdf`, `onaz:crypto/blowfish`"]
+        - ["Build EVM types or transactions", "`onaz:chain/evm/types`, `onaz:chain/evm/tx`"]
+        - ["Encode or decode EVM ABI data", "`onaz:chain/evm/abi`"]
+        - ["Sign EVM typed data or SIWE messages", "`onaz:chain/evm/eip712`, `onaz:chain/evm/siwe`"]
+        - ["Resolve ENS names", "`onaz:chain/evm/ens`"]
+        - ["Call EVM JSON-RPC or use the client", "`onaz:chain/evm/rpc`, `onaz:chain/evm/client`"]
+        - ["Call EVM JSON-RPC from browser hosts", "`onaz:chain/evm/rpc/browser`"]
+        - ["Sign EVM transactions", "`onaz:chain/evm/signer`"]
+        - ["Generate typed contract code from an ABI file", "`tools/abigen`"]
+        - ["Send wallet batch calls (EIP-5792)", "`onaz:chain/evm/eip5792`, `onaz:chain/evm/wallet_calls`"]
+        - ["Index contract events", "`onaz:chain/evm/indexer`"]
+        - ["Experimental draft frame transactions", "`onaz:chain/evm/frame_tx`"]
+        - ["Encrypted wallet storage in the browser", "`onaz:chain/wallet/browser`"]
+        - ["Use the multi-chain wallet", "`onaz:chain/wallet`"]
+        - ["Use Solana core or RPC packages", "`onaz:chain/solana/core`, `onaz:chain/solana/rpc`"]
+        - ["Use Sui core or RPC packages", "`onaz:chain/sui/core`, `onaz:chain/sui/rpc`"]
+        - ["Use Hedera core or mirror packages", "`onaz:chain/hedera/core`, `onaz:chain/hedera/mirror`"]
+  - h3: "SDKs, CLI, text and utilities"
+  - table:
+      headers: ["I want to...", "Package"]
+      rows:
+        - ["Call OpenAI or Anthropic models", "`onaz:sdk/openai`, `onaz:sdk/anthropic`"]
+        - ["Call Gemini models", "`onaz:sdk/gemini`"]
+        - ["Use GitHub or S3 APIs", "`onaz:sdk/github`, `onaz:sdk/s3`"]
+        - ["Use Telegram or Discord bots", "`onaz:sdk/telegram`, `onaz:sdk/discord`"]
+        - ["Parse CLI arguments", "`onaz:clio`"]
+        - ["Build terminal apps or widgets", "`onaz:term`, `onaz:term/widget`"]
+        - ["Parse Markdown or match globs", "`onaz:text/markdown`, `onaz:text/glob`"]
+        - ["Normalize Unicode text", "`onaz:text/unicode_norm`"]
+        - ["Describe an application package", "`onaz:pack`"]
+        - ["Package an application for Linux or Windows", "`onaz:pack/linux`, `onaz:pack/windows`"]
+        - ["Build an installer UI or SquashFS image", "`onaz:pack/setup_ui`, `onaz:pack/squashfs`"]
+        - ["Used by onaz:pack/linux and onaz:pack/windows; you rarely import it directly", "`onaz:pack/core`"]
+        - ["Schedule cron expressions", "`onaz:cron`"]
+        - ["Run bounded background tasks", "`onaz:task`"]
+        - ["Translate messages or log to a rotating file", "`onaz:i18n`, `onaz:log`"]
+        - ["Generate UUIDs or ULIDs", "`onaz:id/nuuid`, `onaz:id/ulid`"]
+        - ["Generate NanoIDs", "`onaz:id/nanoid`"]
+        - ["Run JavaScript", "`onaz:js`"]
+        - ["Encode or decode BitTorrent bencode", "`onaz:bittorrent/bencode`"]
+        - ["Use a BitTorrent tracker or DHT", "`onaz:bittorrent/tracker`, `onaz:bittorrent/dht`"]
+        - ["Detect or batch downloads", "`onaz:download/detect`, `onaz:download/batch`"]
+        - ["Mux streams or build thumbnails", "`onaz:download/mux`, `onaz:download/thumbnail`"]
+        - ["Parse YouTube pages and resolve formats", "`onaz:download/detect/youtube`"]
+        - ["Solve YouTube JavaScript challenges", "`onaz:download/detect/youtube/jsdecipher`"]
+  - h2: "5. Check your own code"
+  - code:
+      lang: sh
+      title: "Package and repository checks"
+      code: |
+        odin check lib/<path> -collection:onaz=lib -no-entry-point -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+        odin test lib/<path> -collection:onaz=lib -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+        just check
+        just test
+        just check-cross
+        just check-wasm
+        just docs-validate
+  - p: >-
+      Report the exact command and result. Never claim an unrun check passed; keep tests broad and never weaken an assert. Read the package's `ai:` block and README before changing it.

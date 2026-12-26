@@ -117,7 +117,7 @@ blocks:
         if uerr == .None {
           defer totp.uri_destroy(&uri)
           text, ferr := totp.format_uri(uri)
-          if ferr == .None { defer delete(text) }
+          defer if ferr == .None { delete(text) }
         }
   - callout:
       kind: warn

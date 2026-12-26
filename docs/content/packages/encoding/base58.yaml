@@ -33,7 +33,7 @@ api:
     brief: "Decodes Base58 text into owned bytes."
     example: |
       decoded, err := base58.decode(encoded)
-      if err == .None { defer delete(decoded) }
+      defer if err == .None { delete(decoded) }
   - name: "check_encode"
     sig: "check_encode :: proc(payload: []u8, allocator := context.allocator) -> string"
     brief: "Appends the 4-byte double-SHA256 checksum and Base58-encodes the payload."
@@ -56,7 +56,7 @@ api:
       if err == .None { _ = string(out[:n]) }
   - name: "decode_into"
     sig: "decode_into :: proc(dst: []u8, s: string) -> (n: int, err: Error)"
-    brief: "Decodes Base58 into a caller buffer, failing with Buffer_Too_Small if short."
+    brief: "Decodes Base58 into a caller buffer, failing with Buffer_Too_Small defer if short."
   - name: "encoded_len_max"
     sig: "encoded_len_max :: proc(data_len: int) -> int"
     brief: "Returns a safe upper bound on encoded character length for data_len bytes."
@@ -69,9 +69,40 @@ example: |
   encoded := base58.encode(transmute([]u8)string("hello world"))
   defer delete(encoded)
   decoded, err := base58.decode(encoded)
-  if err == .None { defer delete(decoded) }
+  if err == .None { delete(decoded) }
 
   checked := base58.check_encode(transmute([]u8)string("payload"))
   defer delete(checked)
   back, cerr := base58.check_decode(checked)
-  if cerr == .None { defer delete(back) }
+  defer if cerr == .None { delete(back) }
+ai:
+  purpose: "Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocating and caller-buffer variants."
+  use_when: "Use for Base58/Base58Check encoding or decoding of keys, addresses or payloads, or for fixed-buffer conversion without persistent allocation."
+  not_when: "Not for other Base58 alphabets, Bech32 or general text encodings; use the matching codec package or another format."
+  memory: "encode, check_encode, decode and check_decode return caller-owned strings or bytes to delete with the supplied allocator. encode_into, decode_into and their check variants write caller buffers and return written lengths; short buffers return Buffer_Too_Small. Scratch in *_into uses wiped temp allocator memory; inputs are borrowed."
+  errors: "Error is an enum with Invalid_Character, Buffer_Too_Small, Invalid_Checksum, Invalid_Length and Alloc_Failed; None is success."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:encoding/base58"
+
+    main :: proc() {
+    	data := transmute([]u8)string("hello world")
+    	encoded := base58.encode(data)
+    	defer delete(encoded)
+    	decoded, err := base58.decode(encoded)
+    	if err != .None { return }
+    	defer delete(decoded)
+    	checked := base58.check_encode(data)
+    	defer delete(checked)
+    	payload, cerr := base58.check_decode(checked)
+    	if cerr != .None { return }
+    	defer delete(payload)
+    	fmt.printf("%s -> %s (payload %d)\n", decoded, checked, len(payload))
+    }
+  mistakes:
+    - "Using Base58 when a checksummed Base58Check string is required -> check_encode and check_decode add and verify the 4-byte double-SHA256 checksum."
+    - "Forgetting delete on allocating results or resizing after Buffer_Too_Small -> compute sizes with encoded_len_max or decoded_len_max and delete results."
+    - "Assuming leading zeros disappear -> leading zero bytes map to leading '1' characters and round-trip cleanly."

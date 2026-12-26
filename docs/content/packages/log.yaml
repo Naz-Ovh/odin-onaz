@@ -32,8 +32,8 @@ api:
       logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
       if ok {
         context.logger = logger
-        defer applog.destroy(state)
       }
+      defer if ok { applog.destroy(state) }
   - name: "install_with_options"
     sig: "install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)"
     brief: "Installs a logger with custom file name, label, level, format, and outputs."
@@ -50,7 +50,9 @@ api:
         format = .Text,
         outputs = []applog.Output{applog.output_file(.Text), applog.output_stderr(.Json_Lines)},
       }, context.allocator)
-      _ = logger; _ = state; _ = ok
+      _ = logger
+      _ = state
+      _ = ok
   - name: "write_start"
     sig: "write_start :: proc(state: ^Data)"
     brief: "Writes a process start line."
@@ -148,10 +150,44 @@ example: |
   if ok {
       context.logger = logger
       applog.write_start(state)
-      defer applog.destroy(state)
   }
+  defer if ok { applog.destroy(state) }
   log.infof("download started id=%d file=%s", id, name)
   applog.info_fields(state, "download done", {
       applog.field_str("file", "a b.bin"),
       applog.field_u64("id", 7),
   })
+ai:
+  purpose: "Central rotating application log file with core:log integration, structured fields, JSON lines, multiple outputs, start/exit lines and URL redaction."
+  use_when: "Use for a process-wide append-only log file under <data_dir>/logs with rotation, optional stderr mirror, structured key/value or JSON lines, and optional environment-gated debug level."
+  not_when: "Not a background logger, remote shipper, log aggregator or general redaction engine; never log cookies, auth headers, POST bodies or URL query strings, and high-rate hot loops should batch their own logging."
+  memory: "install and install_with_options allocate Data owning copied paths, outputs and options; the caller owns Data and calls destroy once after all logging stops, after clearing context.logger. The returned core:log.Logger references Data. No background thread or timer exists: each call formats into a fixed stack buffer and writes synchronously on the calling thread, serialized by Data's mutex."
+  errors: "install and install_with_options return ok=false on invalid file_name, process_label, env_var, outputs, backups or max_bytes before allocating; log calls have no error result and failed writes are dropped. valid_* helpers return bool."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:log"
+    import applog "onaz:log"
+
+    main :: proc() {
+    	logger, state, ok := applog.install("data", "worker", false, context.allocator)
+    	if !ok { return }
+    	context.logger = logger
+    	applog.write_start(state)
+    	defer {
+    		applog.write_exit(state, 0)
+    		context.logger = log.Logger{}
+    		applog.destroy(state)
+    	}
+    	log.infof("download started id=%d", 7)
+    	applog.info_fields(state, "download done", {
+    		applog.field_str("file", "a b.bin"),
+    		applog.field_u64("id", 7),
+    	})
+    }
+  mistakes:
+    - "Destroying state while worker threads log or context.logger still points to it -> stop and join all workers and clear context.logger before destroy; each thread needs the logger in its context."
+    - "Expecting a background log thread or timer -> none exists; rotation and file open/append/close happen synchronously on the calling thread, so destroy only after those calls finish."
+    - "Logging raw URLs, cookies or tokens -> use redact_url for URLs and keep secrets out of messages and fields; redaction only strips userinfo, query and fragment."
+    - "Assigning context.logger inside an if or nested block -> assign at the top level of the owning proc body so the context mutation survives for later calls."

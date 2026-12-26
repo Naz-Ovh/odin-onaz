@@ -5,6 +5,202 @@
 Repository: https://github.com/Naz-Ovh/odin-onaz
 License: zlib
 
+## Start Here
+
+- [AI Agents Start Here](https://odin-onaz.com/docs/reference/agents): Start page for coding agents: add Onaz, read the catalog, follow the shared rules, find the package and verify the code.
+
+## Packages
+
+### User Interface (`ui`)
+
+Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels.
+
+- **ui** (`onaz:ui`): Headless immediate-style widget core over caller-owned retained storage with staged and committed frames, hit testing, focus, layout and painting. - YAML: `docs/content/packages/ui.yaml`
+- **theme** (`onaz:ui/theme`): Define portable UI color and metric design tokens with Precision Compact light and dark defaults, optional tokens and WCAG contrast helpers. - YAML: `docs/content/packages/ui/theme.yaml`
+- **overlay** (`onaz:ui/overlay`): Provide portable in-window menus, context menus, single-choice selects, anchored popovers and modal popups for onaz:ui hosts. - YAML: `docs/content/packages/ui/overlay.yaml`
+- **tooltip** (`onaz:ui/tooltip`): Show portable hover and focus tooltips with timer-driven visibility, word-wrapped text and edge-aware placement. - YAML: `docs/content/packages/ui/tooltip.yaml`
+- **toast** (`onaz:ui/toast`): Show transient notification toasts with optional action and dismiss buttons, inline safe message buffers and host-driven expiry timers. - YAML: `docs/content/packages/ui/toast.yaml`
+- **dialog** (`onaz:ui/dialog`): Provide portable centered dialog frames with optional modal backdrop, title bar close button, footer actions and a caller-filled content rect. - YAML: `docs/content/packages/ui/dialog.yaml`
+- **color_picker** (`onaz:ui/color_picker`): Provide a portable HSV color picker with hue wheel, saturation-value triangle, alpha pill, readouts, presets and optional floating popover. - YAML: `docs/content/packages/ui/color_picker.yaml`
+
+### Application, Graphics, and Platform (`app_gfx_platform`)
+
+Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping, and native window, input, accessibility, file-dialog, and desktop protocol layers.
+
+- **app** (`onaz:ui/app`): Run a managed multi-window UI loop or use standalone monotonic clock, platform-to-UI event translation and draw-in-place frame helpers. - YAML: `docs/content/packages/ui/app.yaml`
+- **canvas** (`onaz:gfx/canvas`): Rasterize premultiplied-ARGB shapes, paths, strokes, gradients, text masks and scaled blits onto caller-owned pixels with damage tracking and tiles. - YAML: `docs/content/packages/gfx/canvas.yaml`
+- **gfx_image** (`onaz:gfx/image`): Decode PNG and JPEG bytes into premultiplied-ARGB canvas images and build area-average Fit or Cover thumbnails. - YAML: `docs/content/packages/gfx/image.yaml`
+- **webp** (`onaz:nimage/webp`): Probe and decode WebP still images (lossless VP8L, lossy VP8, VP8X with ALPH) and encode lossless RGBA8 WebP. - YAML: `docs/content/packages/nimage/webp.yaml`
+- **ico** (`onaz:nimage/ico`): Probe, decode and encode Windows ICO and CUR containers with uncompressed DIB entries and embedded PNG entries. - YAML: `docs/content/packages/nimage/ico.yaml`
+- **text** (`onaz:gfx/text`): Shape and rasterize text, resolve UAX #9 bidirectional levels, itemize scripts, lay out paragraphs and hit-test clusters across Linux, Windows and macOS backends. - YAML: `docs/content/packages/gfx/text.yaml`
+- **platform** (`onaz:platform`): Portable window, event, clipboard, popup, drag-and-drop and frame-buffer ownership layer with native Linux Wayland, Windows Win32 and macOS AppKit backends. - YAML: `docs/content/packages/platform.yaml`
+- **a11y** (`onaz:platform/a11y`): Bridge onaz:ui accessibility snapshots to Windows UI Automation, Linux AT-SPI2 and macOS NSAccessibility. - YAML: `docs/content/packages/platform/a11y.yaml`
+- **filedialog** (`onaz:platform/filedialog`): Open native folder, open-file and save-as dialogs over xdg-desktop-portal, Win32 file dialogs and macOS panels behind one handle and result pair. - YAML: `docs/content/packages/platform/filedialog.yaml`
+- **wayland** (`onaz:platform/linux/wayland`): Implement the Wayland client wire protocol and Linux socket connection without linking libwayland. - YAML: `docs/content/packages/platform/linux/wayland.yaml`
+- **dbus** (`onaz:platform/linux/dbus`): Implement D-Bus wire encoding and decoding, session or system bus connections, and a client/server layer without libdbus. - YAML: `docs/content/packages/platform/linux/dbus.yaml`
+- **xkb** (`onaz:platform/linux/xkb`): Wrap libxkbcommon lazily for keymap installation, keycode-to-keysym and text translation, modifiers, locks, layouts and compose sequences on Linux. - YAML: `docs/content/packages/platform/linux/xkb.yaml`
+
+### Web & Validation (`web_validation`)
+
+Embedded HTTP serving with trie routing and middleware, zero-reflection validation and single-pass parsing, and integer-nanosecond rate limiting.
+
+- **ono** (`onaz:ono`): Embedded HTTP framework over onaz:net/http/server and onaz:net/loop with typed App(State)/Ctx(State), trie router, onion middleware, extractors, static files, streaming and SSE. - YAML: `docs/content/packages/ono.yaml`
+- **valo** (`onaz:valo`): Zero-reflection, Valibot-style validation and single-pass JSON/KV parsing into bound Odin fields, plus optional OS-thread batch validation. - YAML: `docs/content/packages/valo.yaml`
+- **ratelimit** (`onaz:ratelimit`): Integer-nanosecond rate limiting with GCRA, lock-free atomic GCRA, lazy-refill token bucket and bounded keyed limiter. - YAML: `docs/content/packages/ratelimit.yaml`
+
+### Networking (`net`)
+
+Event-loop, DNS, HTTP, WebSocket, SSE, JSON-RPC, MCP, SMTP, SSH, SFTP, and router port-mapping packages with sans-I/O protocol cores and native drivers.
+
+- **loop** (`onaz:net/loop`): Drive non-blocking TCP and AF_UNIX sockets for one owner thread with a readiness loop, timers, backpressure and minimal idle memory. - YAML: `docs/content/packages/net/loop.yaml`
+- **dial** (`onaz:net/dial`): Connect TCP sockets with overall and per-attempt deadlines, Happy Eyeballs endpoint racing and a cancel token. - YAML: `docs/content/packages/net/dial.yaml`
+- **dns** (`onaz:net/dns`): Parse DNS wire messages and resolv.conf/hosts files, and resolve hostnames with a sans-I/O query state machine or blocking resolver. - YAML: `docs/content/packages/net/dns.yaml`
+- **http** (`onaz:net/http`): Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier. - YAML: `docs/content/packages/net/http.yaml`
+- **parse** (`onaz:net/http/parse`): Parse HTTP/1.x heads with zero copy and zero allocation and decode chunked bodies in place. - YAML: `docs/content/packages/net/http/parse.yaml`
+- **server** (`onaz:net/http/server`): Serve HTTP/1.1 on onaz:net/loop with routing, streaming bodies, backpressure, sendfile and upgrade handoff. - YAML: `docs/content/packages/net/http/server.yaml`
+- **multipart** (`onaz:net/http/multipart`): Parse and write multipart/form-data bodies without I/O through a streaming pull parser, a one-shot Form DOM or a CRLF writer. - YAML: `docs/content/packages/net/http/multipart.yaml`
+- **ws** (`onaz:net/ws`): Open blocking RFC 6455 WebSocket connections over ws:// or wss:// and send or receive text, binary and control messages. - YAML: `docs/content/packages/net/ws.yaml`
+- **ws_codec** (`onaz:net/ws/codec`): Encode and decode RFC 6455 WebSocket frames, handshake checks, UTF-8 streaming and RFC 7692 permessage-deflate without I/O. - YAML: `docs/content/packages/net/ws/codec.yaml`
+- **sse** (`onaz:net/sse`): Parse and encode WHATWG Server-Sent Events incrementally, and optionally consume streams with the blocking HTTP client. - YAML: `docs/content/packages/net/sse.yaml`
+- **ws_server** (`onaz:net/ws/server`): Run an async RFC 6455 WebSocket server or ws:// client on onaz:net/loop with pub/sub topics and backpressure. - YAML: `docs/content/packages/net/ws/server.yaml`
+- **jsonrpc** (`onaz:net/jsonrpc`): Build, send and parse JSON-RPC 2.0 requests, responses, batches and subscriptions over mock, HTTP, WebSocket or custom transports. - YAML: `docs/content/packages/net/jsonrpc.yaml`
+- **mcp** (`onaz:net/mcp`): Implement MCP 2025-03-26 servers with tools/resources/prompts, a stdio line framer and a blocking Streamable HTTP client. - YAML: `docs/content/packages/net/mcp.yaml`
+- **smtp** (`onaz:net/smtp`): Send SMTP mail with TLS/AUTH, build RFC 5322 MIME messages, and run the sans-I/O SMTP protocol or loop-backed server. - YAML: `docs/content/packages/net/smtp.yaml`
+- **ssh** (`onaz:net/ssh`): Implement SSH transport, keys, authentication, channels, agent codec and blocking or loop-driven client/server sessions. - YAML: `docs/content/packages/net/ssh.yaml`
+- **sftp** (`onaz:net/sftp`): Run SFTP v3 packet engines, optional portable filesystem servers, SSH/loop drivers and pipelined file transfers with explicit flow control. - YAML: `docs/content/packages/net/sftp.yaml`
+- **portmap** (`onaz:net/portmap`): Map and renew TCP/UDP ports through PCP, NAT-PMP or UPnP gateways with gateway discovery, packet codecs and a pure renewal scheduler. - YAML: `docs/content/packages/net/portmap.yaml`
+
+### Databases (`db`)
+
+Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning, plus a standalone RESP2/RESP3 Redis client.
+
+- **db** (`onaz:db`): Thin shared SQL layer over PostgreSQL, MySQL, SQLite and Turso drivers with one Conn/Stmt/Row API, bound parameters, placeholder translation, transactions and strict struct scanning. - YAML: `docs/content/packages/db.yaml`
+- **sqlite** (`onaz:db/sqlite`): Pure-Odin SQLite-compatible engine with writable memory/file VFS, rollback-journal pager, SQL compiler, prepared statements, transactions/savepoints and struct scanning. - YAML: `docs/content/packages/db/sqlite.yaml`
+- **turso** (`onaz:db/turso`): Pure-Odin Turso SQLite-compatible engine with completion IO, WAL append/checkpoint, writable pager/B-trees, SQL parser/VM, prepared statements, savepoints and struct scanning. - YAML: `docs/content/packages/db/turso.yaml`
+- **postgres** (`onaz:db/postgres`): Pure-Odin PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, extended queries, pooling and strict struct scanning. - YAML: `docs/content/packages/db/postgres.yaml`
+- **mysql** (`onaz:db/mysql`): Pure-Odin MySQL and MariaDB client with blocking and loop drivers, TLS, compression, binary prepared parameters, transactions and strict struct scanning. - YAML: `docs/content/packages/db/mysql.yaml`
+- **redis** (`onaz:db/redis`): Pure-Odin Redis and Valkey client with sans-I/O RESP2/RESP3 parser, blocking and async loop drivers, typed commands, pipelines, pub/sub, transactions and pool policy. - YAML: `docs/content/packages/db/redis.yaml`
+
+### Encoding and Compression (`encoding_compress`)
+
+JSON, YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, dotenv, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard.
+
+- **njson** (`onaz:encoding/njson`): Parse and emit RFC 8259 JSON through a zero-allocation cursor, a flat DOM or direct struct marshal/unmarshal, with optional schema-plan caching and duplicate-key detection. - YAML: `docs/content/packages/encoding/njson.yaml`
+- **yaml** (`onaz:encoding/yaml`): Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter/event/JSON converters, format-preserving scalar editor and tagged marshal/unmarshal. - YAML: `docs/content/packages/encoding/yaml.yaml`
+- **toml** (`onaz:encoding/toml`): Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, format-preserving scalar editor, Builder and tagged marshal/unmarshal. - YAML: `docs/content/packages/encoding/toml.yaml`
+- **dotenv** (`onaz:encoding/dotenv`): Sans-I/O .env parser, variable expander, canonical encoder, typed getters and native file/process-environment helpers. - YAML: `docs/content/packages/encoding/dotenv.yaml`
+- **codec** (`onaz:encoding/codec`): Shared reflection, struct-tag, nullable, numeric, map, hook and error-path helpers for TOML, YAML and njson codecs. - YAML: `docs/content/packages/encoding/codec.yaml`
+- **protobuf** (`onaz:encoding/protobuf`): Pure-Odin proto3 wire-format codec with low-level Encoder/Decoder and reflection struct marshal/unmarshal using pb tags. - YAML: `docs/content/packages/encoding/protobuf.yaml`
+- **rlp** (`onaz:encoding/rlp`): Pure-Odin Ethereum Recursive Length Prefix encoder and strict canonical decoder for bytes, strings, integers, bools and lists. - YAML: `docs/content/packages/encoding/rlp.yaml`
+- **base58** (`onaz:encoding/base58`): Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocating and caller-buffer variants. - YAML: `docs/content/packages/encoding/base58.yaml`
+- **bcs** (`onaz:encoding/bcs`): Pure-Odin Binary Canonical Serialization codec for Sui/Aptos structs, enums, options, sequences and fixed arrays with strict decoding. - YAML: `docs/content/packages/encoding/bcs.yaml`
+- **zstd** (`onaz:compress/zstd`): Compress and decompress Zstandard frames in memory or with reusable streaming state and raw or formatted dictionaries. - YAML: `docs/content/packages/compress/zstd.yaml`
+
+### Cryptography & Auth (`crypto`)
+
+Pure-Odin TLS clients, JWT/JWKS, TOTP, OAuth 2.0 + PKCE, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults.
+
+- **onaz_tls** (`onaz:crypto/tls`): Run a TLS 1.3 client handshake and encrypt/decrypt records over caller-owned byte buffers. - YAML: `docs/content/packages/crypto/tls.yaml`
+- **tls12** (`onaz:crypto/tls12`): Perform a blocking TLS 1.2 client handshake and send/receive encrypted data over an existing TCP socket. - YAML: `docs/content/packages/crypto/tls12.yaml`
+- **jwt** (`onaz:crypto/jwt`): Sign and verify compact JWT/JWS tokens over 12 algorithms and parse JWKS keys; HMAC tag checks use constant-time compare while parsing is not constant time. - YAML: `docs/content/packages/crypto/jwt.yaml`
+- **totp** (`onaz:crypto/totp`): Generate and verify RFC 4226 HOTP and RFC 6238 TOTP codes, Base32 secrets and otpauth URIs; verify evaluates the full window with constant-time code comparison. - YAML: `docs/content/packages/crypto/totp.yaml`
+- **oauth2** (`onaz:crypto/oauth2`): Build OAuth 2.0 authorization-code, PKCE S256, device-flow and revocation requests and parse their responses; the state comparison is constant time while parsing is not. - YAML: `docs/content/packages/crypto/oauth2.yaml`
+- **secp256k1** (`onaz:crypto/secp256k1`): Provide a low-level secp256k1 binding for key handling, ECDSA, recovery, BIP-32 tweaks and ECDH. - YAML: `docs/content/packages/crypto/secp256k1.yaml`
+- **bip39** (`onaz:crypto/bip39`): Generate, validate and convert BIP-39 English mnemonics and derive the 64-byte PBKDF2 seed. - YAML: `docs/content/packages/crypto/bip39.yaml`
+- **bip32** (`onaz:crypto/bip32`): Derive BIP-32/BIP-44 secp256k1 hierarchical keys and serialize xprv/xpub extended keys. - YAML: `docs/content/packages/crypto/bip32.yaml`
+- **slip10** (`onaz:crypto/slip10`): Derive SLIP-0010 Ed25519 hierarchical keys and Solana or Sui account keys from a seed. - YAML: `docs/content/packages/crypto/slip10.yaml`
+- **ripemd160** (`onaz:crypto/ripemd160`): Compute RIPEMD-160 and HASH160 digests with one-shot or streaming APIs. - YAML: `docs/content/packages/crypto/ripemd160.yaml`
+- **blowfish** (`onaz:crypto/blowfish`): Compute the Blowfish and Eksblowfish block cipher used by OpenSSH bcrypt_pbkdf. - YAML: `docs/content/packages/crypto/blowfish.yaml`
+- **bcrypt_pbkdf** (`onaz:crypto/bcrypt_pbkdf`): Derive OpenSSH bcrypt_pbkdf keys with a zero-allocation into proc or an allocating helper. - YAML: `docs/content/packages/crypto/bcrypt_pbkdf.yaml`
+- **vault** (`onaz:crypto/vault`): Encrypt, authenticate and decrypt stored secrets with Web3 Keystore v3 JSON or the binary ONZV vault format. - YAML: `docs/content/packages/crypto/vault.yaml`
+- **blake3** (`onaz:crypto/blake3`): Compute BLAKE3 digests, keyed hashes and derived keys, including streaming and extended output. - YAML: `docs/content/packages/crypto/blake3.yaml`
+- **keccak256** (`onaz:crypto/keccak256`): Compute Ethereum Keccak-256 digests with a streaming context that wipes its state on final. - YAML: `docs/content/packages/crypto/keccak256.yaml`
+- **webauthn** (`onaz:crypto/webauthn`): Verify one WebAuthn ES256 passkey assertion or one none-attested registration against caller-pinned trust data. - YAML: `docs/content/packages/crypto/webauthn.yaml`
+
+### Blockchain and Wallets (`chain`)
+
+EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients, browser adapters, indexing and wallet calls, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core.
+
+- **types** (`onaz:chain/evm/types`): Stack-allocated EVM primitives for U256, I256, addresses, hashes, Keccak-256, signatures, units and EIP-55 checksums. - YAML: `docs/content/packages/chain/evm/types.yaml`
+- **tx** (`onaz:chain/evm/tx`): Ethereum transaction envelopes for Legacy, EIP-2930, EIP-1559 and EIP-7702 with signing preimages, raw encoding, local signing and sender recovery. - YAML: `docs/content/packages/chain/evm/tx.yaml`
+- **frame_tx** (`onaz:chain/evm/frame_tx`): Draft EIP-8141 experimental frame transactions: build, encode, decode, validate and sign proof frames. This is a draft and not for real money. - YAML: `docs/content/packages/chain/evm/frame_tx.yaml`
+- **abi** (`onaz:chain/evm/abi`): Pure-Odin Solidity ABI codec for type parsing, encoding, strict decoding, selectors, events, reverts and JSON ABI; use tools/abigen to generate typed wrappers for known contracts. - YAML: `docs/content/packages/chain/evm/abi.yaml`
+- **eip712** (`onaz:chain/evm/eip712`): Pure-Odin EIP-191 hashing and EIP-712 typed-data hashing with a MetaMask eth_signTypedData_v4 JSON parser. - YAML: `docs/content/packages/chain/evm/eip712.yaml`
+- **signer** (`onaz:chain/evm/signer`): Signer boundary for EVM hashes, EIP-191 messages, EIP-712 typed data, transactions and EIP-7702 authorizations using local, HD or external signers. - YAML: `docs/content/packages/chain/evm/signer.yaml`
+- **ens** (`onaz:chain/evm/ens`): ENSIP-15 name normalization, EIP-137 namehash and labelhash, DNS wire encoding, resolver calldata and forward or reverse ENS lookups. - YAML: `docs/content/packages/chain/evm/ens.yaml`
+- **evm_rpc** (`onaz:chain/evm/rpc`): Ethereum JSON-RPC 2.0 client over HTTP, WebSocket, mock or custom transports with typed calls, strict validation and WebSocket subscriptions. - YAML: `docs/content/packages/chain/evm/rpc.yaml`
+- **evm_rpc_browser** (`onaz:chain/evm/rpc/browser`): Run the sans-I/O EVM RPC async session over native browser fetch, WebSocket or an injected EIP-1193 provider on js_wasm32. - YAML: `docs/content/packages/chain/evm/rpc/browser.yaml`
+- **indexer** (`onaz:chain/evm/indexer`): Plan bounded eth_getLogs ranges and maintain caller-owned canonical block and log state for an EVM indexer. - YAML: `docs/content/packages/chain/evm/indexer.yaml`
+- **client** (`onaz:chain/evm/client`): High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests. - YAML: `docs/content/packages/chain/evm/client.yaml`
+- **eip5792** (`onaz:chain/evm/eip5792`): Encode and decode EIP-5792 wallet call requests and results, enforce capability and atomicity policy, and run a sans-I/O wallet-side batch handler. - YAML: `docs/content/packages/chain/evm/eip5792.yaml`
+- **wallet_calls** (`onaz:chain/evm/wallet_calls`): Route EIP-5792 wallet requests and forwarded EIP-1193 methods through one origin-bound router, synchronously or as sans-I/O async steps. - YAML: `docs/content/packages/chain/evm/wallet_calls.yaml`
+- **siwe** (`onaz:chain/evm/siwe`): Parse, format, sign and verify EIP-4361 Sign-In with Ethereum messages, including EIP-1271 and ERC-6492 verification. - YAML: `docs/content/packages/chain/evm/siwe.yaml`
+- **solana_core** (`onaz:chain/solana/core`): Pure-Odin Solana primitives for Base58 keys and signatures, Ed25519 keypairs, messages, transactions, PDAs and built-in program instructions. - YAML: `docs/content/packages/chain/solana/core.yaml`
+- **sol_rpc** (`onaz:chain/solana/rpc`): Solana JSON-RPC 2.0 client for balances, accounts, blockhashes, fees, transactions, SPL token queries, sends, confirmation polling and WebSocket subscriptions. - YAML: `docs/content/packages/chain/solana/rpc.yaml`
+- **sui_core** (`onaz:chain/sui/core`): Pure-Odin Sui primitives for Ed25519 keypairs, Sui addresses and Bech32 suiprivkey, intent signing, and BCS TransactionData V1 encoding and digests. - YAML: `docs/content/packages/chain/sui/core.yaml`
+- **sui_rpc** (`onaz:chain/sui/rpc`): Legacy Sui JSON-RPC 2.0 client for balances, coins, objects, transactions, dry run, execution, event queries, gas selection and one-call payment. - YAML: `docs/content/packages/chain/sui/rpc.yaml`
+- **hedera_core** (`onaz:chain/hedera/core`): Hedera key handling, HIP-15 account IDs and protobuf CryptoTransfer transaction construction, signing, hashing and verification with no network access. - YAML: `docs/content/packages/chain/hedera/core.yaml`
+- **mirror** (`onaz:chain/hedera/mirror`): Read-only Hedera Mirror Node REST client for account info and balances, tokens, transactions, exchange rates, network fees and nodes, and contract-call simulation. - YAML: `docs/content/packages/chain/hedera/mirror.yaml`
+- **wallet** (`onaz:chain/wallet`): Multi-chain wallet core for EVM, Solana, Sui, Hedera Ed25519 and Hedera ECDSA state, account derivation, signing and encrypted OWAL storage. - YAML: `docs/content/packages/chain/wallet.yaml`
+- **wallet_browser** (`onaz:chain/wallet/browser`): Persist and load one bounded opaque encrypted wallet blob in browser IndexedDB with strict durability and optimistic revision CAS on js_wasm32. - YAML: `docs/content/packages/chain/wallet/browser.yaml`
+
+### SDKs (`sdks`)
+
+Pure-Odin SDKs for OpenAI-compatible and Anthropic/Gemini AI providers, S3 and GitHub, and Telegram and Discord messengers over onaz:net/http, SSE and WebSocket.
+
+- **openai** (`onaz:sdk/openai`): Call OpenAI-compatible Chat Completions, Responses, embeddings, models and file endpoints with SSE streaming. - YAML: `docs/content/packages/sdk/openai.yaml`
+- **anthropic** (`onaz:sdk/anthropic`): Call the Anthropic Messages API with typed responses, SSE streaming, tool use, prompt caching and token counting. - YAML: `docs/content/packages/sdk/anthropic.yaml`
+- **gemini** (`onaz:sdk/gemini`): Call Google Gemini generateContent, streaming, embeddings and model listing APIs with typed JSON codecs. - YAML: `docs/content/packages/sdk/gemini.yaml`
+- **github** (`onaz:sdk/github`): Call the GitHub REST v3 and GraphQL APIs, verify webhook signatures and build App JWTs or installation tokens. - YAML: `docs/content/packages/sdk/github.yaml`
+- **s3** (`onaz:sdk/s3`): Sign AWS SigV4 requests and perform S3-compatible object, multipart, listing and presigned-URL operations. - YAML: `docs/content/packages/sdk/s3.yaml`
+- **telegram** (`onaz:sdk/telegram`): Call the Telegram Bot API for messages, media, updates, webhooks and inline keyboards with typed decoders. - YAML: `docs/content/packages/sdk/telegram.yaml`
+- **discord** (`onaz:sdk/discord`): Call the Discord v10 REST API, send messages and multipart uploads, execute webhooks, verify interactions and drive the Gateway. - YAML: `docs/content/packages/sdk/discord.yaml`
+
+### CLI, Terminal & Text (`cli_text`)
+
+Zero-allocation CLI parsing, terminal UI screen/renderer/parser and widgets, CommonMark/GFM Markdown, linear-time glob and gitignore matching, and Unicode 17.0 normalization.
+
+- **clio** (`onaz:clio`): Pure-Odin zero-allocation CLI parser with lexopt-class tokenizer, declarative command trees, struct-tag binding, environment fallback, help and shell completions. - YAML: `docs/content/packages/clio.yaml`
+- **term** (`onaz:term`): Pure-Odin terminal core with double-buffered grapheme screen, minimal diff renderer, zero-allocation input parser and Linux TTY driver with restore. - YAML: `docs/content/packages/term.yaml`
+- **widget** (`onaz:term/widget`): Sans-I/O terminal widgets, constraint layout and event-driven prompts over onaz:term. - YAML: `docs/content/packages/term/widget.yaml`
+- **markdown** (`onaz:text/markdown`): Pure-Odin CommonMark plus GFM pull parser, zero-copy event stream, safe HTML renderer and ANSI terminal renderer. - YAML: `docs/content/packages/text/markdown.yaml`
+- **glob** (`onaz:text/glob`): Pure-Odin linear-time glob matching, compiled multi-pattern Glob_Set and .gitignore rule engine. - YAML: `docs/content/packages/text/glob.yaml`
+- **unicode_norm** (`onaz:text/unicode_norm`): Pure-Odin Unicode 17.0 normalization with NFD, NFC, NFKD, NFKC, streaming Normalizer and low-level decomposition/composition helpers. - YAML: `docs/content/packages/text/unicode_norm.yaml`
+
+### Identifiers (`id`)
+
+Pure-Odin WASM-safe NanoID, RFC 9562 UUID and ULID generators, parsers and formatters with CSPRNG-backed OS helpers.
+
+- **nanoid** (`onaz:id/nanoid`): Generate short random NanoID strings from the default alphabet, custom alphabets and caller-supplied or OS entropy. - YAML: `docs/content/packages/id/nanoid.yaml`
+- **nuuid** (`onaz:id/nuuid`): Generate, inspect, parse and format RFC 9562 UUIDs, including monotonic v7 and DNS-style v5 values. - YAML: `docs/content/packages/id/nuuid.yaml`
+- **ulid** (`onaz:id/ulid`): Generate and parse ULIDs: 48-bit timestamp plus 80-bit entropy encoded as 26 Crockford Base32 characters. - YAML: `docs/content/packages/id/ulid.yaml`
+
+### Utilities, Packaging, and Media Tools (`utilities`)
+
+Cross-platform packaging and SquashFS builders, cron scheduling and bounded task pools, BitTorrent metadata and discovery, download detection and muxing, i18n, JavaScript, and logging.
+
+- **pack** (`onaz:pack`): Batteries-included single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact and installer-script runners. - YAML: `docs/content/packages/pack.yaml`
+- **pack_core** (`onaz:pack/core`): Low-level packaging primitives for deterministic hashes and build IDs, tar/ar/cpio writers, compression, glibc scanning, trees, atomic writes and manifests. - YAML: `docs/content/packages/pack/core.yaml`
+- **pack_squashfs** (`onaz:pack/squashfs`): Pure-Odin SquashFS v4.0 image writer using zlib compression with automatic ancestor directories and symlink support. - YAML: `docs/content/packages/pack/squashfs.yaml`
+- **pack_linux** (`onaz:pack/linux`): App-agnostic Linux package and installer builders for .deb, .rpm, Arch .pkg.tar.zst, tarballs, .run, .AppImage and online install.sh. - YAML: `docs/content/packages/pack/linux.yaml`
+- **pack_windows** (`onaz:pack/windows`): Pure-Odin Windows Installer .msi builder with MS-CFB/MS-CAB, MSI tables, dialogs and optional embedded UI, plus PowerShell 7 install script generation. - YAML: `docs/content/packages/pack/windows.yaml`
+- **pack_setup_ui** (`onaz:pack/setup_ui`): Customizable 680x460 two-column graphical installer wizard over onaz:ui, with preset run_window and embeddable wizard_build/wizard_commit host mode. - YAML: `docs/content/packages/pack/setup_ui.yaml`
+- **bencode** (`onaz:bittorrent/bencode`): Decode and encode strict bencode, parse or build .torrent metainfo for v1, v2 and hybrid torrents, and parse magnet links. - YAML: `docs/content/packages/bittorrent/bencode.yaml`
+- **tracker** (`onaz:bittorrent/tracker`): Announce and scrape HTTP(S) and UDP BitTorrent trackers, parse tracker replies and drive tracker tiers with the pure-state BEP 12 tracker manager. - YAML: `docs/content/packages/bittorrent/tracker.yaml`
+- **dht** (`onaz:bittorrent/dht`): Run a BEP-5/BEP-32 Kademlia DHT node with KRPC codec, routing tables, tokens, bootstrap, BEP-44 item storage, persistence and rate limiting. - YAML: `docs/content/packages/bittorrent/dht.yaml`
+- **detect** (`onaz:download/detect`): Parse HLS and DASH manifests and detect stream choices, segment URLs and site video menus for Facebook, Instagram, TikTok and X/Twitter. - YAML: `docs/content/packages/download/detect.yaml`
+- **youtube** (`onaz:download/detect/youtube`): Parse YouTube URLs, extract watch/player data, resolve streams through InnerTube clients and build menus, captions and JS solver tasks. - YAML: `docs/content/packages/download/detect/youtube.yaml`
+- **jsdecipher** (`onaz:download/detect/youtube/jsdecipher`): Provide a ready-made onaz:js QuickJS engine as a Js_Eval_Hook for the YouTube challenge solver. - YAML: `docs/content/packages/download/detect/youtube/jsdecipher.yaml`
+- **mux** (`onaz:download/mux`): Demux, probe and remux MP4, MPEG-TS and Matroska streams with bounds-checked readers and writers, subtitles, progress and resumable checkpoints. - YAML: `docs/content/packages/download/mux.yaml`
+- **thumbnail** (`onaz:download/thumbnail`): Derive YouTube thumbnail URLs, fetch and decode them once to a small tile, cache decoded pixels on disk and load or delete cached thumbnails. - YAML: `docs/content/packages/download/thumbnail.yaml`
+- **batch** (`onaz:download/batch`): Expand IDM-style batch download addresses with numeric or letter wildcard ranges and preview the generated URLs. - YAML: `docs/content/packages/download/batch.yaml`
+- **cron** (`onaz:cron`): Zero-allocation 5/6-field cron expression parser and bitmask scheduler with macros and Vixie DOM/DOW semantics in UTC. - YAML: `docs/content/packages/cron.yaml`
+- **task** (`onaz:task`): Bounded inline or threaded task pool with ordered per-job results, coalesced progress, priorities, cooperative cancellation, wake callbacks and parallel_for. - YAML: `docs/content/packages/task.yaml`
+- **onaz_i18n** (`onaz:i18n`): Build-time internationalization runtime over caller-supplied packed string catalogs with fallback chains, CLDR integer plurals, locale lookup and zero-allocation placeholder formatting. - YAML: `docs/content/packages/i18n.yaml`
+- **js** (`onaz:js`): In-process QuickJS-ng 0.17.0 JavaScript engine for ECMAScript globals only, with heap/stack/wall-clock limits, cancellation, typed values and explicit host callbacks. - YAML: `docs/content/packages/js.yaml`
+- **applog** (`onaz:log`): Central rotating application log file with core:log integration, structured fields, JSON lines, multiple outputs, start/exit lines and URL redaction. - YAML: `docs/content/packages/log.yaml`
+
+
 ## Docs
 
 - [Overview](https://odin-onaz.com/docs/index): What Onaz is, the design pillars, and where to start reading.
@@ -81,185 +277,3 @@ License: zlib
   - [BitTorrent & Downloads](https://odin-onaz.com/docs/guides/pack/bittorrent-download): Bencode, torrent metainfo, HTTP/UDP trackers and Kademlia DHT, plus media detection, HLS/DASH/YouTube menus, muxing, thumbnails and batch URL expansion.
   - [i18n, Logging & QuickJS](https://odin-onaz.com/docs/guides/pack/misc): Build-time i18n catalogs with fallback chains, CLDR plurals and placeholders, rotating structured application logs, and a sandboxed QuickJS-ng engine.
 - [Benchmarks](https://odin-onaz.com/docs/reference/benchmarks): Measured results from the dated tools/bench_* runs, machine caveats and how to rerun.
-- [AI and Agents](https://odin-onaz.com/docs/reference/agents): Use Onaz with AI agents: the onaz CLI, llms.txt, mandatory Odin rules and common pitfalls.
-
-## Packages
-
-### User Interface (`ui`)
-
-Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels.
-
-- **ui** (`onaz:ui`): Portable immediate-style widget core over a retained tree with caller-owned storage and staged frames.
-- **theme** (`onaz:ui/theme`): Portable colour and metric tokens for the headless UI core with built-in light and dark defaults.
-- **overlay** (`onaz:ui/overlay`): Portable in-window menus, selects, popovers, and modal popups for UI hosts.
-- **tooltip** (`onaz:ui/tooltip`): Portable hover and focus tooltips with timer-driven visibility and edge-aware placement.
-- **toast** (`onaz:ui/toast`): Portable transient notification bubbles with action and dismiss buttons.
-- **dialog** (`onaz:ui/dialog`): Portable centred dialog frames with title bar, optional modal backdrop, and footer buttons.
-- **color_picker** (`onaz:ui/color_picker`): Portable HSV color picker with hue wheel, SV triangle, alpha bar, readouts, and presets.
-
-### Application, Graphics, and Platform (`app_gfx_platform`)
-
-Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping, and native window, input, accessibility, file-dialog, and desktop protocol layers.
-
-- **app** (`onaz:ui/app`): Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers.
-- **canvas** (`onaz:gfx/canvas`): Premultiplied-ARGB software canvas with shapes, paths, strokes, gradients, blending, and damage tracking.
-- **gfx_image** (`onaz:gfx/image`): Decodes PNG and JPEG bytes into canvas pixels and builds area-average thumbnails.
-- **webp** (`onaz:nimage/webp`): Pure-Odin, WASM-safe WebP still decoder (VP8L lossless, VP8 lossy, VP8X+ALPH) and lossless RGBA encoder.
-- **ico** (`onaz:nimage/ico`): Pure-Odin, WASM-safe Windows ICO and CUR container codec with DIB and embedded PNG entries.
-- **text** (`onaz:gfx/text`): Text run grouping, bidi resolution, paragraph layout, shaping, hit testing, and rasterization.
-- **platform** (`onaz:platform`): Portable window, event, clipboard, and frame-buffer ownership layer with native Linux, Windows, and macOS backends.
-- **a11y** (`onaz:platform/a11y`): Bridges UI accessibility snapshots to Windows UI Automation, Linux AT-SPI2, and macOS NSAccessibility.
-- **filedialog** (`onaz:platform/filedialog`): Native folder, open-file, and save-as dialogs behind one async handle and result pair.
-- **wayland** (`onaz:platform/linux/wayland`): Pure-Odin Wayland client wire protocol and Linux socket connection without libwayland.
-- **dbus** (`onaz:platform/linux/dbus`): Pure-Odin D-Bus wire codec, session/system bus connection, and client/server layer without libdbus.
-- **xkb** (`onaz:platform/linux/xkb`): Lazy libxkbcommon wrapper for keymap, key translation, modifiers, layouts, and compose sequences.
-
-### Web & Validation (`web_validation`)
-
-Embedded HTTP serving with trie routing and middleware, zero-reflection validation and single-pass parsing, and integer-nanosecond rate limiting.
-
-- **ono** (`onaz:ono`): Embedded HTTP framework with typed App(State)/Ctx(State) handlers, trie router, middleware, extractors, static files, streaming and SSE.
-- **valo** (`onaz:valo`): Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation.
-- **ratelimit** (`onaz:ratelimit`): Integer-nanosecond GCRA, lock-free atomic GCRA, lazy-refill token bucket and bounded keyed limiter.
-
-### Networking (`net`)
-
-Event-loop, DNS, HTTP, WebSocket, SSE, JSON-RPC, MCP, SMTP, SSH, SFTP, and router port-mapping packages with sans-I/O protocol cores and native drivers.
-
-- **loop** (`onaz:net/loop`): Single-owner TCP readiness loop with Linux epoll, Windows IOCP/AFD, and macOS kqueue backends.
-- **dial** (`onaz:net/dial`): Timed non-blocking TCP connect with per-attempt and overall deadlines plus RFC 8305 Happy Eyeballs racing.
-- **dns** (`onaz:net/dns`): Sans-I/O DNS resolver state machine plus a blocking resolver and resolver configuration.
-- **http** (`onaz:net/http`): Reusable HTTP/1.1 client with high-level helpers, streaming bodies, uploads, pools, cookies, proxies, and TLS 1.3/1.2.
-- **parse** (`onaz:net/http/parse`): Pure zero-copy, zero-allocation HTTP/1.x head parser and in-place chunked decoder.
-- **server** (`onaz:net/http/server`): HTTP/1.1 server on the readiness loop with streaming bodies, routing, sendfile, and upgrades.
-- **multipart** (`onaz:net/http/multipart`): Sans-I/O RFC 7578 multipart/form-data streaming parser, one-shot DOM parser and CRLF writer with SIMD boundary scanning.
-- **ws** (`onaz:net/ws`): Pure-Odin RFC 6455 WebSocket client for ws:// and wss:// URLs with blocking send and receive.
-- **ws_codec** (`onaz:net/ws/codec`): Pure RFC 6455 and RFC 7692 WebSocket codec with no I/O for clients and servers.
-- **sse** (`onaz:net/sse`): WHATWG Server-Sent Events sans-I/O parser and encoder plus a blocking streaming HTTP client.
-- **ws_server** (`onaz:net/ws/server`): Async WebSocket server and client on the readiness loop with pub/sub and backpressure.
-- **jsonrpc** (`onaz:net/jsonrpc`): Chain-independent JSON-RPC 2.0 request building, response parsing, transports, and subscriptions.
-- **mcp** (`onaz:net/mcp`): Model Context Protocol 2025-03-26 server registry, stdio framing and blocking Streamable HTTP client.
-- **smtp** (`onaz:net/smtp`): Pure-Odin SMTP mailer client, RFC 5322 MIME builder, sans-I/O protocol core and loop server.
-- **ssh** (`onaz:net/ssh`): Pure-Odin SSH with a sans-I/O transport, keys, auth, channels, agent codec, and blocking/async drivers.
-- **sftp** (`onaz:net/sftp`): Sans-I/O SFTP version 3 client and server engine with SSH and loop drivers and high-tier transfers.
-- **portmap** (`onaz:net/portmap`): Router port mapping with PCP, NAT-PMP, and UPnP IGD clients and lease renewal scheduling.
-
-### Databases (`db`)
-
-Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning, plus a standalone RESP2/RESP3 Redis client.
-
-- **db** (`onaz:db`): Thin shared SQL layer dispatching over PostgreSQL, MySQL, SQLite, and Turso drivers.
-- **sqlite** (`onaz:db/sqlite`): Pure-Odin SQLite port with a sans-I/O storage stack, SQL compiler, VDBE, writable pager, and high-tier API.
-- **turso** (`onaz:db/turso`): Pure-Odin Turso SQLite-compatible engine with completion IO, WAL, pager, B-trees, query execution, and struct scanning.
-- **postgres** (`onaz:db/postgres`): Pure-Odin sans-I/O PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, pooling, and scanning.
-- **mysql** (`onaz:db/mysql`): Pure-Odin MySQL and MariaDB wire client with blocking and loop drivers, TLS, compression, transactions, and scanning.
-- **redis** (`onaz:db/redis`): Sans-I/O SIMD RESP2/RESP3 client with blocking and net/loop drivers, pipelining, pub/sub, transactions and fixed-slot pool.
-
-### Encoding and Compression (`encoding_compress`)
-
-JSON, YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, dotenv, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard.
-
-- **njson** (`onaz:encoding/njson`): Pure-Odin RFC 8259 JSON with a SIMD scanner, zero-allocation Cursor, 16-byte flat DOM, and direct struct marshal/unmarshal.
-- **yaml** (`onaz:encoding/yaml`): Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, editor, and marshal/unmarshal.
-- **toml** (`onaz:encoding/toml`): Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, Builder, format-preserving scalar editor, and marshal/unmarshal.
-- **dotenv** (`onaz:encoding/dotenv`): Sans-I/O .env parser, variable expander, canonical emitter, and native file/environment loader.
-- **codec** (`onaz:encoding/codec`): Shared reflection, struct-tag, nullable, numeric narrowing, map-entry, hook, and error-path helpers for format codecs.
-- **protobuf** (`onaz:encoding/protobuf`): Pure-Odin Protocol Buffers proto3 wire-format codec with low-level and reflection tiers.
-- **rlp** (`onaz:encoding/rlp`): Fast zero-dependency Ethereum RLP encoder and strict canonical decoder.
-- **base58** (`onaz:encoding/base58`): Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants.
-- **bcs** (`onaz:encoding/bcs`): Pure-Odin Binary Canonical Serialization codec for Sui and Aptos.
-- **zstd** (`onaz:compress/zstd`): Pure-Odin Zstandard RFC 8878 decoder and encoder with reusable state, streaming APIs, dictionaries and frame inspection.
-
-### Cryptography & Auth (`crypto`)
-
-Pure-Odin TLS clients, JWT/JWKS, TOTP, OAuth 2.0 + PKCE, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults.
-
-- **onaz_tls** (`onaz:crypto/tls`): Pure-Odin, sans-I/O TLS 1.3 client core over core:crypto.
-- **tls12** (`onaz:crypto/tls12`): Pure-Odin TLS 1.2 client for servers that refuse TLS 1.3, with optional session resumption cache.
-- **jwt** (`onaz:crypto/jwt`): Pure-Odin, WASM-safe JWT/JWS signing and verification over 12 algorithms plus JWKS parsing and key conversion.
-- **totp** (`onaz:crypto/totp`): Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verification, Base32 helpers and otpauth:// URIs.
-- **oauth2** (`onaz:crypto/oauth2`): Pure-Odin OAuth 2.0 authorization code, PKCE S256, device flow and token revocation with a thin net/http client driver.
-- **secp256k1** (`onaz:crypto/secp256k1`): Odin binding over Bitcoin Core libsecp256k1 v0.8.0 for ECDSA, recovery, BIP-32 tweaks, and ECDH.
-- **bip39** (`onaz:crypto/bip39`): Pure-Odin BIP-39 English mnemonics and PBKDF2 seed derivation with Unicode NFKD normalization.
-- **bip32** (`onaz:crypto/bip32`): BIP-32 hierarchical deterministic keys with BIP-44 paths and Base58Check xprv/xpub serialization.
-- **slip10** (`onaz:crypto/slip10`): SLIP-0010 Ed25519 hierarchical deterministic key derivation for Solana and Sui accounts.
-- **ripemd160** (`onaz:crypto/ripemd160`): Pure-Odin RIPEMD-160 and HASH160 hash implementation with streaming context.
-- **blowfish** (`onaz:crypto/blowfish`): Pure-Odin Blowfish and Eksblowfish cipher for bcrypt_pbkdf.
-- **bcrypt_pbkdf** (`onaz:crypto/bcrypt_pbkdf`): Pure-Odin OpenSSH bcrypt_pbkdf key derivation built on Blowfish.
-- **vault** (`onaz:crypto/vault`): Encrypted key storage with Web3 Keystore v3 JSON and Argon2id + XChaCha20-Poly1305 binary vaults.
-
-### Blockchain and Wallets (`chain`)
-
-EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients and SIWE, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core.
-
-- **types** (`onaz:chain/evm/types`): Zero-dependency stack-allocated EVM primitives for U256, I256, addresses, hashes, signatures, Keccak-256, and units.
-- **tx** (`onaz:chain/evm/tx`): Ethereum transaction envelopes, EIP-2718 encoding, signing hashes, secp256k1 signing, and sender recovery.
-- **abi** (`onaz:chain/evm/abi`): Pure-Odin Solidity ABI type parsing, encoding, strict decoding, events, reverts, and JSON ABI.
-- **eip712** (`onaz:chain/evm/eip712`): Pure-Odin EIP-191 and EIP-712 hashing with typed-data JSON parsing.
-- **signer** (`onaz:chain/evm/signer`): Local, HD-derived, and external EVM signers behind one tagged union.
-- **ens** (`onaz:chain/evm/ens`): ENSIP-15 normalization, namehash, DNS encoding, calldata, and forward/reverse resolution.
-- **evm_rpc** (`onaz:chain/evm/rpc`): Ethereum JSON-RPC 2.0 client and transport layer typed with EVM primitives.
-- **client** (`onaz:chain/evm/client`): High-level EVM client composing RPC, ABI, transactions, EIP-712, signer, and standard token helpers.
-- **siwe** (`onaz:chain/evm/siwe`): EIP-4361 Sign-In with Ethereum message parsing, formatting, signing, and verification.
-- **solana_core** (`onaz:chain/solana/core`): Pure-Odin Solana keys, base58 types, messages, transactions, PDAs, and program helpers.
-- **sol_rpc** (`onaz:chain/solana/rpc`): Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions.
-- **sui_core** (`onaz:chain/sui/core`): Pure-Odin Sui keypairs, Bech32 private keys, addresses, intent signing, and BCS TransactionData.
-- **sui_rpc** (`onaz:chain/sui/rpc`): Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow.
-- **hedera_core** (`onaz:chain/hedera/core`): Hedera keys, account IDs with HIP-15 checksums, hand-built CryptoTransfer transactions, and signing.
-- **mirror** (`onaz:chain/hedera/mirror`): Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls.
-- **wallet** (`onaz:chain/wallet`): Multi-chain wallet core with locked state, account derivation, signing, and crash-safe encrypted wallet files.
-
-### SDKs (`sdks`)
-
-Pure-Odin SDKs for OpenAI-compatible and Anthropic/Gemini AI providers, S3 and GitHub, and Telegram and Discord messengers over onaz:net/http, SSE and WebSocket.
-
-- **openai** (`onaz:sdk/openai`): OpenAI-compatible Chat Completions, Responses, embeddings, models, files and SSE streaming SDK.
-- **anthropic** (`onaz:sdk/anthropic`): Anthropic Messages API SDK with typed SSE streaming, tool use, prompt caching and token counting.
-- **gemini** (`onaz:sdk/gemini`): Google Gemini REST SDK with generateContent, SSE streaming, embeddings, tools, structured JSON and model listing.
-- **github** (`onaz:sdk/github`): GitHub REST v3 and GraphQL SDK with Link pagination, rate limits, App JWTs, installation tokens and webhook verification.
-- **s3** (`onaz:sdk/s3`): S3-compatible object storage SDK with zero-allocation AWS SigV4, CRUD, listing, multipart upload and presigning.
-- **telegram** (`onaz:sdk/telegram`): Telegram Bot API SDK with messages, inline keyboards, multipart uploads, polling, webhooks and callback answers.
-- **discord** (`onaz:sdk/discord`): Discord v10 REST SDK with embeds, files, slash commands, webhooks, Ed25519 interactions and Gateway codec/driver.
-
-### CLI, Terminal & Text (`cli_text`)
-
-Zero-allocation CLI parsing, terminal UI screen/renderer/parser and widgets, CommonMark/GFM Markdown, linear-time glob and gitignore matching, and Unicode 17.0 normalization.
-
-- **clio** (`onaz:clio`): Zero-allocation CLI parser with lexer, declarative command tree, struct-tag binding, env fallback, help and completions.
-- **term** (`onaz:term`): Double-buffered grapheme screen, diff renderer, sans-I/O input parser and Linux TTY driver.
-- **widget** (`onaz:term/widget`): Sans-I/O terminal widgets, constraint layout and inline prompt state machines.
-- **markdown** (`onaz:text/markdown`): Pure-Odin CommonMark and GFM pull parser with zero-copy event slices and safe HTML/ANSI renderers.
-- **glob** (`onaz:text/glob`): Linear-time glob matching, compiled multi-pattern Glob_Set and a .gitignore rule engine.
-- **unicode_norm** (`onaz:text/unicode_norm`): Pure-Odin Unicode 17.0 normalization with NFD, NFC, NFKD, NFKC, streaming Normalizer and low-level helpers.
-
-### Utilities, Packaging, and Media Tools (`utilities`)
-
-Cross-platform packaging and SquashFS builders, cron scheduling and bounded task pools, BitTorrent metadata and discovery, download detection and muxing, i18n, JavaScript, and logging.
-
-- **pack** (`onaz:pack`): Single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact runners.
-- **pack_core** (`onaz:pack/core`): Low-level packaging primitives: hashes, build IDs, tar/ar/cpio writers, compression, glibc scanning, and manifests.
-- **pack_squashfs** (`onaz:pack/squashfs`): Pure-Odin SquashFS v4.0 image writer using zlib compression.
-- **pack_linux** (`onaz:pack/linux`): App-agnostic Linux package and installer builders for deb, rpm, pacman, tarballs, run, AppImage, and install scripts.
-- **pack_windows** (`onaz:pack/windows`): Pure-Odin Windows Installer (.msi) builder plus PowerShell 7 install script generation.
-- **pack_setup_ui** (`onaz:pack/setup_ui`): Customizable two-column graphical installer wizard built on the Onaz UI stack.
-- **bencode** (`onaz:bittorrent/bencode`): Strict bencode, .torrent metainfo parsing, hybrid v2 construction, and magnet links.
-- **tracker** (`onaz:bittorrent/tracker`): HTTP(S) and UDP tracker announce/scrape with a tiered pure-state tracker manager.
-- **dht** (`onaz:bittorrent/dht`): BEP-5 and BEP-32 IPv6 Kademlia DHT with KRPC codec, routing tables, tokens, and BEP-44 item storage.
-- **detect** (`onaz:download/detect`): Pure-Odin HLS/DASH manifest parsers and site media detection and menu builders.
-- **youtube** (`onaz:download/detect/youtube`): YouTube URL parsing, Innertube resolution, itag tables, captions, and JS challenge solver scripts.
-- **jsdecipher** (`onaz:download/detect/youtube/jsdecipher`): Ready-made onaz:js-backed Js_Eval_Hook for the YouTube challenge solver.
-- **mux** (`onaz:download/mux`): Streaming MP4, TS, and Matroska demux/remux foundation with concatenated inputs, subtitles, and progress.
-- **thumbnail** (`onaz:download/thumbnail`): Fetches, decodes, shrinks, and caches site thumbnails for downloads.
-- **batch** (`onaz:download/batch`): Pure-Odin batch download URL expansion with numeric or letter wildcards and previews.
-- **cron** (`onaz:cron`): Zero-allocation cron expression parser and bitmask scheduler with 5/6-field syntax and macros.
-- **task** (`onaz:task`): Bounded inline or threaded task pool with ordered results, coalesced progress, cancellation, and wake callbacks.
-- **onaz_i18n** (`onaz:i18n`): Build-time i18n runtime for packed string catalogs with fallback chains, CLDR plurals, and placeholders.
-- **js** (`onaz:js`): Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks.
-- **applog** (`onaz:log`): Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction.
-
-
-## AI Guides
-
-- [onaz:net/http](https://odin-onaz.com/packages/net/http): Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier.
-- [onaz:encoding/njson](https://odin-onaz.com/packages/encoding/njson): Parse and emit RFC 8259 JSON through a zero-allocation cursor, a flat DOM or direct struct marshal/unmarshal.
-- [onaz:chain/evm/client](https://odin-onaz.com/packages/chain/evm/client): High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests.

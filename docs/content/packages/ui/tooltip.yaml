@@ -85,3 +85,32 @@ example: |
   tooltip.draw(&tip, surface, tooltip.Config{
       text = "Download again", anchor = trigger_rect, side = .Top,
   }, text_iface, th)
+ai:
+  purpose: "Show portable hover and focus tooltips with timer-driven visibility, word-wrapped text and edge-aware placement."
+  use_when: "Use when an onaz:ui app needs delayed tooltips anchored to a widget rect, with explicit arm/tick/hide timing and optional one-shot deadline scheduling."
+  not_when: "Not for rich popovers, context menus or modal help; use onaz:ui/overlay or onaz:ui/dialog for those."
+  memory: "State and Config are caller-owned values; State holds borrowed text and anchor until the next arm or draw and allocates nothing. The caller's Text_Iface and theme are borrowed; there is no destroy proc."
+  errors: "No proc returns an error. tick and hide report visible_changed; draw returns false when hidden, text is empty or the text interface/canvas are unusable. next_deadline_ms reports armed=false once visible."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import "onaz:ui/tooltip"
+
+    main :: proc() {
+    	tip: tooltip.State
+    	anchor := canvas.Rect{8, 8, 120, 24}
+    	tooltip.arm(&tip, anchor, "Download again", 1000)
+    	promoted := tooltip.tick(&tip, 1250)
+    	deadline, armed := tooltip.next_deadline_ms(&tip)
+    	was_visible := tooltip.is_visible(&tip)
+    	hidden := tooltip.hide(&tip)
+    	fmt.println(promoted, was_visible, armed, deadline, hidden)
+    }
+  mistakes:
+    - "Ticking the tooltip only when visible -> call tick with the clock each frame after arm; a hidden armed tooltip promotes when its delay elapses."
+    - "Calling arm with a new anchor or text while visible -> that resets the timer and hides immediately; arm the same target each frame to maintain hover."
+    - "Retaining tooltip.Config strings after draw or arm -> text and anchor are borrowed until the next arm or draw."
+    - "Polling to learn when a hidden tooltip becomes due -> use next_deadline_ms to arm a one-shot timer."

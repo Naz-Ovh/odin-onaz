@@ -15,7 +15,8 @@ blocks:
       message reassembly, UTF-8 validation across fragment boundaries,
       automatic Pong replies and the close handshake. Transport setup and
       URL parsing come from onaz:net/http, including Happy Eyeballs TCP and
-      the TLS 1.3/1.2 path. The blocking Conn is the high-level tier; frame
+      the TLS 1.3/1.2 path. core:crypto/tls offers X25519MLKEM768 by default,
+      and there is no switch. The blocking Conn is the high-level tier; frame
       encoders, header decoders, handshake writers/checkers and UTF-8 state
       are exported as low-level helpers.
   - bullets:

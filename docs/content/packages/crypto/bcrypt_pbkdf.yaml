@@ -42,10 +42,38 @@ api:
       derive_into.
     example: |
       key, err := bcrypt_pbkdf.derive(passphrase, salt, rounds, 48)
-      if err == .None { defer delete(key) }
+      defer if err == .None { delete(key) }
 example: |
   import "onaz:crypto/bcrypt_pbkdf"
 
   key: [32]u8
   err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, rounds)
   _ = err
+ai:
+  purpose: "Derive OpenSSH bcrypt_pbkdf keys with a zero-allocation into proc or an allocating helper."
+  use_when: "Use when decrypting or writing OpenSSH private keys that require OpenSSH bcrypt_pbkdf output."
+  not_when: "Not for general password hashing or storage; use a password KDF or hash format with its own salt and cost parameters, and do not treat this as a password verifier."
+  memory: "derive_into writes caller-owned out with no allocation; derive allocates with the allocator and the caller deletes the result. Inputs are borrowed; temporary SHA-512 digests, accumulators and cipher state are wiped before return."
+  errors: "Both procs return Error: None, Empty_Passphrase, Empty_Salt, Invalid_Rounds or Invalid_Output_Length. derive maps allocation failure to Invalid_Output_Length."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:mem"
+    import bcrypt_pbkdf "onaz:crypto/bcrypt_pbkdf"
+
+    main :: proc() {
+    	key: [16]u8
+    	defer mem.zero_explicit(&key, size_of(key))
+    	// Official OpenSSH vector: password/salt, 4 rounds.
+    	if err := bcrypt_pbkdf.derive_into(key[:], transmute([]u8)string("password"), transmute([]u8)string("salt"), 4); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.printf("%x\n", key)
+    }
+  mistakes:
+    - "Using this for password verification -> derive_into is a KDF matching OpenSSH, not a salted password hash format."
+    - "Reusing a derived buffer without wiping it -> zero key material with mem.zero_explicit and check the returned Error."
+    - "Passing an empty salt, zero rounds or output over MAX_KEY_LEN -> supply valid inputs; derive_into returns the matching Error value."

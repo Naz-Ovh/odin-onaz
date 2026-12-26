@@ -29,13 +29,13 @@ api:
       arithmetic on untrusted values is checked or saturating.
     example: |
       playlist, err := detect.parse_hls_playlist(base_url, text)
-      if err == nil { defer detect.playlist_destroy(playlist) }
+      defer if err == nil { detect.playlist_destroy(playlist) }
   - name: "parse_mpd"
     sig: "parse_mpd :: proc(manifest, text: string, allocator := context.allocator) -> (mpd: Mpd, err: Error)"
     brief: "Parses a DASH MPD manifest."
     example: |
       mpd, err := detect.parse_mpd(manifest_url, text)
-      if err == nil { defer detect.mpd_destroy(mpd) }
+      defer if err == nil { detect.mpd_destroy(mpd) }
   - name: "detect_page_menus"
     sig: "detect_page_menus :: proc(page_url: string, scripts: []string, target_id: string, target_code: string, allocator := context.allocator) -> [dynamic]Video_Menu"
     brief: "Detects all video menus for a page from its script payloads."
@@ -53,18 +53,43 @@ api:
     brief: "Detects the first video menu for a page."
     example: |
       menu, ok, err := detect.detect_page_scripts(page_url, scripts)
-      if err == nil && ok { defer detect.video_menu_destroy(menu) }
+      defer if err == nil && ok { detect.video_menu_destroy(menu) }
   - name: "detect_media_body"
     sig: "detect_media_body :: proc(url: string, body: string, config: ^Panel_Config, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)"
     brief: "Turns an HLS or DASH body into a video menu."
     example: |
       menu, ok, err := detect.detect_media_body(url, body, &panel_cfg)
-      if err == nil && ok { defer detect.video_menu_destroy(menu) }
+      defer if err == nil && ok { detect.video_menu_destroy(menu) }
 example: |
   import "onaz:download/detect"
 
   playlist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)
-  if err == nil {
-      defer detect.playlist_destroy(playlist)
-  }
+  defer if err == nil { detect.playlist_destroy(playlist) }
   _ = playlist
+ai:
+  purpose: "Parse HLS and DASH manifests and detect stream choices, segment URLs and site video menus for Facebook, Instagram, TikTok and X/Twitter."
+  use_when: "Use when turning fetched HLS master/media playlists or DASH MPD XML into menus and segment lists, or extracting video data from page scripts without network I/O."
+  not_when: "Not for downloading media or fetching manifests; use onaz:net/http or your downloader for I/O. Not for arbitrary XML/JSON schema validation."
+  memory: "parse_hls_playlist returns an owned Playlist destroyed with playlist_destroy; parse_mpd returns an owned Mpd destroyed with mpd_destroy. Menu builders return Video_Menu values freed with video_menu_destroy; choice slices and strings are owned by their destroy procs. Base URLs and script strings are borrowed."
+  errors: "Error is a union #shared_nil of Detect_Error and runtime.Allocator_Error. Detect_Error covers Bad_Url, Bad_Playlist, Bad_Mpd, Bad_Xml, No_Segments, No_Period, Too_Many_Segments, Bad_Template, Bad_Value and Overflow."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:download/detect"
+
+    main :: proc() {
+    	text := "#EXTM3U\n#EXTINF:4,\nseg0.ts\n"
+    	playlist, err := detect.parse_hls_playlist("https://cdn.example/", text)
+    	if err != nil { return }
+    	defer detect.playlist_destroy(playlist)
+    	if media, ok := playlist.(detect.Media_Playlist); ok {
+    		fmt.println(len(media.segments), media.segments[0].uri)
+    	}
+    }
+  mistakes:
+    - "Retaining slices from a Playlist or Mpd after destroying it -> copy what you need and destroy with the same allocator that built the value."
+    - "Passing an HTML page body to parse_hls_playlist or parse_mpd -> pass only manifest text; use detect_page_scripts or detect_page_menus for page scripts."
+    - "Forgetting to destroy each returned Video_Menu -> video_menu_destroy each menu and delete the returned dynamic array when discarding menus."
+    - "Assuming detect_page_menus returns one menu -> it returns a dynamic array of Video_Menu values; destroy each with video_menu_destroy, then delete the array."

@@ -3,16 +3,15 @@ name: "sol_rpc"
 path: "lib/chain/solana/rpc"
 brief: "Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions."
 details: >-
-  Solana JSON-RPC 2.0 client over onaz:net/jsonrpc and
-  onaz:chain/solana/core, with cluster constants MAINNET_BETA_URL,
-  DEVNET_URL and TESTNET_URL. Transports are the generic tagged union
-  (HTTP, WebSocket, mock, custom callback) with no vtables or global state.
-  High-level calls cover accounts/balances, blockhash, fees, rent, status,
-  transactions, slots, prioritization fees, SPL token accounts, airdrops,
-  simulation, sends and confirmation; WebSocket subscriptions have bounded
-  queues and caller-driven reads. Never handles secrets. Error union payloads
-  with owned RPC error text use error_destroy; returned result structs and
-  update values own slices/strings and pair with matching *_destroy helpers.
+  Solana JSON-RPC 2.0 client for accounts, balances, blockhash, fees, rent,
+  status, transactions, slots, prioritization fees, SPL token accounts,
+  airdrops, simulation, sends and confirmation, with cluster constants
+  MAINNET_BETA_URL, DEVNET_URL and TESTNET_URL. Transports are a tagged union
+  (HTTP, WebSocket, mock table, custom callback) with no vtables or global
+  state. WebSocket subscriptions have bounded queues and caller-driven reads.
+  Never handles secrets. Error union payloads with owned RPC error text use
+  error_destroy; returned result structs and update values own slices/strings
+  and pair with matching *_destroy helpers.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -20,8 +19,8 @@ depends: ["onaz:chain/solana/core", "onaz:encoding/base58", "onaz:net/jsonrpc"]
 guide: "chain-solana"
 highlights:
   - "High-level typed read calls, transaction sends, simulation, prioritization fees, and token account queries."
-  - "Confirmation polling with commitment and timeout and WebSocket subscription support through net/jsonrpc."
-  - "Re-exported HTTP, WebSocket, mock, and custom transports plus strict value parsers and request builders."
+  - "Confirmation polling with commitment and timeout and WebSocket subscription support."
+  - "HTTP, WebSocket, mock, and custom transports with strict value validation and request builders."
 api:
   - name: "client_init"
     sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
@@ -52,3 +51,35 @@ example: |
   }
   // build and sign a core.Transaction with bh.value.blockhash, then send it.
   _ = bh
+ai:
+  purpose: "Solana JSON-RPC 2.0 client for balances, accounts, blockhashes, fees, transactions, SPL token queries, sends, confirmation polling and WebSocket subscriptions."
+  use_when: "Use for typed Solana RPC calls over HTTP or WebSocket, deterministic tests with Mock_Transport, transaction sends with preflight options, confirmation polling or subscription updates."
+  not_when: "Not for signing keys, constructing instructions or wallet storage; use chain/solana/core and chain/wallet for those."
+  memory: "client_init owns the transport; call client_destroy once. Returned result structs, updates and slices own their allocations; release them with matching destroy procs such as account_info_result_destroy, transaction_info_destroy, simulate_transaction_result_destroy and subscription_destroy, or delete raw JSON. error_destroy frees owned Rpc_Error message and data. Request options, filters and mock entries borrow caller memory."
+  errors: "Error is a union of Transport_Error, Rpc_Error, Decode_Error and Confirm_Error. Confirm_Error covers Timeout and Transaction_Failed; Rpc_Error carries owned server message and data; Decode_Error covers invalid JSON, envelopes, Base58, Base64, commitment, filters and transaction fields."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import rpc "onaz:chain/solana/rpc"
+    import core "onaz:chain/solana/core"
+
+    main :: proc() {
+    	// Devnet endpoint: examples only.
+    	c := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))
+    	defer rpc.client_destroy(&c)
+    	pk, perr := core.pubkey_from_base58("11111111111111111111111111111111")
+    	if perr != .None { return }
+    	bal, err := rpc.get_balance(&c, pk)
+    	if err != nil {
+    		rpc.error_destroy(&err)
+    		return
+    	}
+    	fmt.println("lamports:", bal.value)
+    }
+  mistakes:
+    - "Ignoring an error from send_transaction or confirmation -> check Error and call error_destroy on owned RPC text before returning."
+    - "Not destroying decoded result structs or subscriptions -> use matching *_destroy helpers with the same allocator; raw JSON slices use delete."
+    - "Assuming confirm_transaction polls forever -> pass timeout and poll durations; it returns Confirm_Error.Timeout or Transaction_Failed."
+    - "Using commitment defaults inconsistently -> DEFAULT_COMMITMENT is Finalized; pass an explicit Commitment when processed or confirmed data is wanted."

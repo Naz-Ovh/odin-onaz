@@ -37,7 +37,7 @@ api:
       yourself.
     example: |
       encoded, err := vault.keystore_encrypt(secret, password)
-      if err == .None { defer delete(encoded) }
+      defer if err == .None { delete(encoded) }
   - name: "keystore_decrypt"
     sig: "keystore_decrypt :: proc(input, password: string, allocator := context.allocator) -> (result: [32]u8, err: Error)"
     brief: "Authenticates and decrypts a Web3 v3 JSON keystore."
@@ -49,19 +49,19 @@ api:
       Caller wipes returned secret.
     example: |
       secret, err := vault.keystore_decrypt(encoded, password)
-      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      defer if err == .None { mem.zero_explicit(&secret, size_of(secret)) }
   - name: "seal"
     sig: "seal :: proc(secret: []u8, password: string, params: Params, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Seals a secret into the binary Argon2id vault format."
     details: >-
-      Validates Argon2id Params (memory_kib, passes, parallelism within
-      MAX_* limits), generates fresh 16-byte salt and 24-byte nonce,
+      Validates Argon2id Params (memory_kib >= 8*parallelism, passes and
+      parallelism within MAX_* limits), generates fresh 16-byte salt and 24-byte nonce,
       derives a 32-byte key and XChaCha20-Poly1305 seals secret with the
       encoded 58-byte header as AAD. Returns caller-owned blob; wipe
       plaintext and delete blob with allocator.
     example: |
       blob, err := vault.seal(secret, password, vault.Params{memory_kib = 65536, passes = 3, parallelism = 1})
-      if err == .None { defer delete(blob) }
+      defer if err == .None { delete(blob) }
   - name: "open"
     sig: "open :: proc(blob: []u8, password: string, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Authenticates and opens a binary vault blob."
@@ -93,10 +93,10 @@ api:
     details: >-
       Native-only (#+build !js): reads the file into caller-owned bytes with
       allocator, bounding size by MAX_BLOB_FILE_BYTES and mapping I/O
-      failures to Error. Caller deletes buffer and wipes if plaintext.
+      failures to Error. Caller deletes buffer and wipes defer if plaintext.
     example: |
       blob, err := vault.load_file("keys.onzv")
-      if err == .None { defer delete(blob) }
+      if err == .None { delete(blob) }
 example: |
   import "onaz:crypto/vault"
 
@@ -105,3 +105,40 @@ example: |
   if err == nil {
       defer delete(encoded)
   }
+ai:
+  purpose: "Encrypt, authenticate and decrypt stored secrets with Web3 Keystore v3 JSON or the binary ONZV vault format."
+  use_when: "Use to store Ethereum or other key material at rest with a password, using v3 JSON for interoperability or seal/open for the compact Argon2id binary format."
+  not_when: "Not for online key management, hardware-backed keys or untrusted password verification; use a dedicated signer or keystore service, and do not use KEYSTORE_LIGHT for real keys."
+  memory: "Passwords and input secrets are borrowed. keystore_encrypt returns an owned string, seal/open and load_file return owned byte slices; free them with their allocator and wipe secrets and plaintext with mem.zero_explicit. Temporary keys and KDF work are wiped; save_file/load_file are native-only."
+  errors: "Error: None, Invalid_Json, Unsupported_Kdf, Unsupported_Cipher, Invalid_Params, Invalid_Mac, Invalid_Format, Unsupported_Version, Io_Error, Random_Failed or Out_Of_Memory. Wrong passwords and altered ciphertext return Invalid_Mac."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:mem"
+    import vault "onaz:crypto/vault"
+
+    main :: proc() {
+    	secret: [32]u8
+    	secret[31] = 1
+    	defer mem.zero_explicit(&secret, size_of(secret))
+    	// KEYSTORE_LIGHT is only for tests and examples.
+    	encoded, err := vault.keystore_encrypt(secret, "example password", vault.KEYSTORE_LIGHT)
+    	if err != nil {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer delete(encoded)
+    	decoded, derr := vault.keystore_decrypt(encoded, "example password")
+    	if derr != nil {
+    		fmt.eprintln(derr)
+    		return
+    	}
+    	defer mem.zero_explicit(&decoded, size_of(decoded))
+    	fmt.println(len(encoded), decoded == secret)
+    }
+  mistakes:
+    - "Using KEYSTORE_LIGHT for real keys -> it has test-only work factors; use KEYSTORE_DEFAULT or explicit strong params."
+    - "Forgetting to wipe plaintext -> erase input secrets, returned plaintext and passwords with mem.zero_explicit after use."
+    - "Picking arbitrary Params for seal -> keep memory_kib >= 8*parallelism and valid passes/parallelism within limits."

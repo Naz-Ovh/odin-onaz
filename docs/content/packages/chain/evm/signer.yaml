@@ -57,5 +57,34 @@ example: |
       defer signer.signer_destroy(&s)
       signature, sign_err := signer.signer_sign_message(&s, message)
       // Check sign_err before using signature.
-      _ = signature; _ = sign_err
+      _ = signature
+      _ = sign_err
   }
+ai:
+  purpose: "Signer boundary for EVM hashes, EIP-191 messages, EIP-712 typed data, transactions and EIP-7702 authorizations using local, HD or external signers."
+  use_when: "Use to create local or HD-derived signers or wrap an external callback, then sign messages, typed data, transactions and authorizations through one Signer union."
+  not_when: "Not for ABI encoding, RPC transport, nonce management or sending raw transactions; use chain/evm/abi, chain/evm/tx and chain/evm/rpc. Use only known test keys in examples."
+  memory: "Signer variants own secret state and a secp256k1 context; treat them as move-only and call signer_destroy exactly once on every constructed signer. Caller phrases, passwords and payload slices remain caller-owned; external callbacks receive borrowed payloads. signer_sign_tx returns a Signed_Tx that borrows the source transaction slices; encode it before dropping the source."
+  errors: "Error is an enum with Invalid_Secret, Invalid_Hex, Crypto_Failed, Mnemonic_Failed, Derivation_Failed, Keystore_Failed, Transaction_Failed, Typed_Data_Failed, Chain_Id_Mismatch, Missing_Callback and Invalid_Signature, plus prefixed crypto, BIP, vault and transaction variants."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import signer "onaz:chain/evm/signer"
+
+    main :: proc() {
+    	key := "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" // test key
+    	local, err := signer.from_hex(key)
+    	if err != .None { return }
+    	s: signer.Signer = local
+    	defer signer.signer_destroy(&s)
+    	sig, serr := signer.signer_sign_message(&s, transmute([]u8)string("hello"))
+    	if serr != .None { return }
+    	fmt.printf("signature: %v\n", sig)
+    }
+  mistakes:
+    - "Copying a signer value or destroying two aliases -> signers are move-only; keep one owner and call signer_destroy once."
+    - "Using a real private key in examples or tests -> use a known test key only and never log or store secrets."
+    - "Forgetting to encode a signed transaction before releasing its source -> signer_sign_tx borrows the transaction slices; encode while the source lives."
+    - "Setting a signer chain_id that conflicts with a typed transaction -> signing returns Chain_Id_Mismatch; match both or leave chain_id unset."

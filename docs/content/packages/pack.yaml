@@ -28,13 +28,13 @@ api:
       with loaded_config_destroy.
     example: |
       lc, err := pack.load_yaml_file("pack.yml")
-      if err == .None { defer pack.loaded_config_destroy(&lc) }
+      defer if err == .None { pack.loaded_config_destroy(&lc) }
   - name: "load_yaml_bytes"
     sig: "load_yaml_bytes :: proc(data: []u8, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)"
     brief: "Parses pack configuration YAML bytes."
     example: |
       lc, err := pack.load_yaml_bytes(data)
-      if err == .None { defer pack.loaded_config_destroy(&lc) }
+      defer if err == .None { pack.loaded_config_destroy(&lc) }
   - name: "run_linux"
     sig: "run_linux :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
     brief: "Builds configured Linux packages and artifacts."
@@ -45,7 +45,7 @@ api:
       run_report_destroy.
     example: |
       report, err := pack.run_linux(&cfg)
-      if err == .None { defer pack.run_report_destroy(&report) }
+      defer if err == .None { pack.run_report_destroy(&report) }
   - name: "run_windows"
     sig: "run_windows :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
     brief: "Builds configured Windows MSI and installer artifacts."
@@ -54,7 +54,7 @@ api:
       when configured. Release with run_report_destroy.
     example: |
       report, err := pack.run_windows(&cfg)
-      if err == .None { defer pack.run_report_destroy(&report) }
+      defer if err == .None { pack.run_report_destroy(&report) }
   - name: "run_bash"
     sig: "run_bash :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
     brief: "Generates an online Bash install script."
@@ -62,7 +62,7 @@ api:
       The returned path is owned by allocator.
     example: |
       path, err := pack.run_bash(&cfg)
-      if err == .None { defer delete(path, context.allocator) }
+      defer if err == .None { delete(path, context.allocator) }
   - name: "run_pwsh"
     sig: "run_pwsh :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
     brief: "Generates a PowerShell 7 online install script."
@@ -70,7 +70,7 @@ api:
       The returned path is owned by allocator.
     example: |
       path, err := pack.run_pwsh(&cfg)
-      if err == .None { defer delete(path, context.allocator) }
+      defer if err == .None { delete(path, context.allocator) }
   - name: "loaded_config_destroy"
     sig: "loaded_config_destroy :: proc(lc: ^Loaded_Config)"
     brief: "Frees a loaded configuration and owned strings."
@@ -90,3 +90,30 @@ example: |
   defer pack.run_report_destroy(&lrep)
   wrep, _ := pack.run_windows(&lc.config)
   defer pack.run_report_destroy(&wrep)
+ai:
+  purpose: "Batteries-included single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact and installer-script runners."
+  use_when: "Use to describe an app, files/folders, icons, Linux/Windows options and install scripts in one Config or pack.yml, then collect inputs, compute build IDs, build artifacts and update manifests."
+  not_when: "Not a low-level archive/image codec or a GUI installer window; use onaz:pack/core, pack/linux, pack/windows, pack/squashfs or pack/setup_ui directly for those."
+  memory: "load_yaml_file and load_yaml_bytes allocate an arena-backed Loaded_Config freed with loaded_config_destroy. run_linux and run_windows return Run_Report owning artifact results and script_path freed with run_report_destroy; run_bash and run_pwsh return owned path strings to delete. Config source paths, data and option strings are borrowed for the run."
+  errors: "Error is core.Error: None, Bad_Input, Alloc_Failed, Io_Failed, Compress_Failed, Tool_Missing, Format_Overflow and No_Glibc_Symbol. Missing inputs or invalid config return Bad_Input/Io_Failed; missing external tools return Tool_Missing."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:pack"
+
+    main :: proc() {
+    	lc, err := pack.load_yaml_file("pack.yml")
+    	if err != .None { return }
+    	defer pack.loaded_config_destroy(&lc)
+    	report, rerr := pack.run_linux(&lc.config)
+    	if rerr != .None { return }
+    	defer pack.run_report_destroy(&report)
+    	fmt.println("artifacts:", len(report.artifacts))
+    }
+  mistakes:
+    - "Forgetting loaded_config_destroy or run_report_destroy -> loaded YAML owns an arena and reports own artifact results; free with matching destroy."
+    - "Borrowing Config strings from temporary storage -> config source paths and data are borrowed during runners; keep them alive until run returns."
+    - "Expecting missing files or tools to be skipped -> runners return Io_Failed, Bad_Input or Tool_Missing; validate pack.yml and tool availability first."
+    - "Assuming pack runs installers -> it builds artifacts and install scripts only; it does not execute packages or GUI setup."

@@ -117,3 +117,31 @@ example: |
   if ok && res.status == .Picked {
       // res.paths[0] is an owned filesystem path
   }
+ai:
+  purpose: "Open native folder, open-file and save-as dialogs over xdg-desktop-portal, Win32 file dialogs and macOS panels behind one handle and result pair."
+  use_when: "Use when a desktop app needs native pickers with owned result paths, optional multiple selection and filters, driven by the platform event loop or a blocking wait."
+  not_when: "Not for web file inputs or in-window custom file browsers; use a custom file picker UI for in-window browsing."
+  memory: "dialogs_init binds an optional borrowed Platform and allocator; dialogs_destroy frees slots. dialogs_start clones retained request data; dialogs_take/dialogs_wait return a Result owning paths and error_text freed with result_destroy using the Dialogs allocator. Request fields are borrowed for the call."
+  errors: "Error is a union #shared_nil of Dialog_Error, plat.Error and runtime.Allocator_Error. Dialog_Error covers Unsupported, Bad_Input, Os_Failed, Limit_Reached and Bus_Failed; a cancelled pick is Result.status Cancelled, never an error."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import fd "onaz:platform/filedialog"
+
+    main :: proc() {
+    	d: fd.Dialogs
+    	if err := fd.dialogs_init(&d, nil); err != nil { return }
+    	defer fd.dialogs_destroy(&d)
+    	h, serr := fd.dialogs_start(&d, {kind = .Open_Folder, title = "Pick a folder"})
+    	if serr != nil { return }
+    	res, ok := fd.dialogs_wait(&d, h, -1)
+    	defer if ok { fd.result_destroy(&res) }
+    	fmt.println(ok)
+    }
+  mistakes:
+    - "Polling dialogs_poll without waking the event loop -> bind a Platform in dialogs_init or wait on plat.wait_events; Linux uses EXTERNAL_TOKEN and Windows calls plat.wake."
+    - "Treating Cancelled as an error -> check res.status == .Cancelled and release the Result; non-nil Error means start or platform failure."
+    - "Forgetting result_destroy on completed handles -> paths and error_text use the Dialogs allocator and leak otherwise."
+    - "Destroying Dialogs while a dialog is pending -> keep it alive until every handle is taken or cancelled."

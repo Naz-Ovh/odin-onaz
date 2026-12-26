@@ -27,13 +27,13 @@ api:
       pack.build_result_destroy.
     example: |
       res, err := linux.build_deb(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "build_rpm"
     sig: "build_rpm :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
     brief: "Builds an RPM v4 package."
     example: |
       res, err := linux.build_rpm(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "build_pacman"
     sig: "build_pacman :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
     brief: "Builds an Arch/CachyOS .pkg.tar.zst package."
@@ -41,7 +41,7 @@ api:
       Requires the system zstd tool; returns .Tool_Missing when absent.
     example: |
       res, err := linux.build_pacman(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "build_tarball"
     sig: "build_tarball :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, comp: Tarball_Compression, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
     brief: "Builds a .tar.zst or .tar.gz archive."
@@ -50,13 +50,13 @@ api:
       <id>-<version>-<arch>/ directory.
     example: |
       res, err := linux.build_tarball(info, files, opts, .Gzip, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "build_run"
     sig: "build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
     brief: "Builds a self-extracting .run installer."
     example: |
       res, err := linux.build_run(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "build_appimage"
     sig: "build_appimage :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
     brief: "Builds an .AppImage from a caller runtime and SquashFS image."
@@ -65,19 +65,19 @@ api:
       AppDir, pure-Odin SquashFS image, AppRun and desktop/icon entries.
     example: |
       res, err := linux.build_appimage(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "render_install_script"
     sig: "render_install_script :: proc(sopts: Script_Options, allocator := context.allocator) -> (string, pack.Error)"
     brief: "Renders an online install.sh script."
     example: |
       text, err := linux.render_install_script(script_opts, context.allocator)
-      if err == .None { defer delete(text, context.allocator) }
+      defer if err == .None { delete(text, context.allocator) }
   - name: "write_install_script"
     sig: "write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := \"install.sh\", allocator := context.allocator) -> (string, pack.Error)"
     brief: "Writes an install.sh script to disk with 0755 permissions."
     example: |
       path, err := linux.write_install_script(script_opts, "dist")
-      if err == .None { defer delete(path, context.allocator) }
+      defer if err == .None { delete(path, context.allocator) }
 example: |
   import "onaz:pack/linux"
 
@@ -85,3 +85,32 @@ example: |
   if err == .None {
       defer delete(res.path, context.allocator)
   }
+ai:
+  purpose: "App-agnostic Linux package and installer builders for .deb, .rpm, Arch .pkg.tar.zst, tarballs, .run, .AppImage and online install.sh."
+  use_when: "Use to build Linux packages or installers from App_Info and File_Entry inputs, update linux-manifest.json, or render and write configurable install scripts."
+  not_when: "Not for package installation, repository management or Windows MSI/scripts; use onaz:pack/windows, onaz:pack/squashfs or onaz:pack/setup_ui for those pieces."
+  memory: "Builders write archive files and linux-manifest.json into out_dir; returned Build_Result owns path, file_name, version, build_id and sha256 strings and is freed with pack.build_result_destroy. render_install_script returns an owned string to delete; write_install_script returns an owned path to delete. App_Info, File_Entry and Linux_Options slices/strings are borrowed during the call."
+  errors: "Error is pack.Error with None, Bad_Input, Alloc_Failed, Io_Failed, Compress_Failed, Tool_Missing, Format_Overflow and No_Glibc_Symbol; missing zstd for pacman and missing AppImage runtime data fail with Tool_Missing or Bad_Input."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import pack "onaz:pack/core"
+    import linux "onaz:pack/linux"
+
+    main :: proc() {
+    	info := pack.App_Info{name = "Demo", id = "demo", version = "1.0.0"}
+    	files := []pack.File_Entry{
+    		{rel_path = "demo", data = transmute([]u8)string("binary"), part = "App", executable = true},
+    	}
+    	res, err := linux.build_deb(info, files, pack.Linux_Options{}, "dist")
+    	if err != .None { return }
+    	defer pack.build_result_destroy(&res)
+    	fmt.println(res.path)
+    }
+  mistakes:
+    - "Forgetting pack.build_result_destroy on a successful builder result -> returned strings are owned; destroy the result with the same allocator."
+    - "Building pacman or zstd tarballs without the zstd tool -> those builders return Tool_Missing; use gzip tarballs or install zstd."
+    - "Passing incomplete App_Info or empty out_dir -> id, name, version and out_dir are required; validate inputs before building."
+    - "Expecting AppImage without a type-2 runtime -> supply opts.appimage_runtime bytes for build_appimage."

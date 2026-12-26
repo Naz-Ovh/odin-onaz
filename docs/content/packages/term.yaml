@@ -139,7 +139,9 @@ api:
     brief: "Queries terminal rows and columns with TIOCGWINSZ."
     example: |
       w, h, err := term.tty_size(&tty)
-      _ = w; _ = h; _ = err
+      _ = w
+      _ = h
+      _ = err
   - name: "tty_write_all"
     sig: "tty_write_all :: proc(t: ^TTY, data: []u8) -> Error"
     brief: "Writes the whole buffer, retrying short writes and EINTR."
@@ -191,3 +193,31 @@ api:
       if .Resize in term.tty_take_signal_flags() {
         // re-query term.tty_size
       }
+ai:
+  purpose: "Pure-Odin terminal core with double-buffered grapheme screen, minimal diff renderer, zero-allocation input parser and Linux TTY driver with restore."
+  use_when: "Use for a terminal UI or application that needs inline grapheme cells, diff frames with optional synchronized output, incremental key/mouse/paste parsing or raw-mode Linux TTY control."
+  not_when: "Not for widgets, layout, prompts or windows; use onaz:term/widget for higher-level widgets and onaz:ui for GUI windows. TTY raw control is Linux-only and returns Unsupported elsewhere."
+  memory: "screen_init allocates front and back cell buffers with the supplied allocator; screen_resize reallocates only on dimension change and screen_destroy frees both. Parser is fixed inline state with one optional paste buffer; input slices may be borrowed or copied per paste rules. render_diff writes caller buffer and commits only on success; TTY borrows descriptors and restore must run before close or exit."
+  errors: "Error enum: None, Not_A_TTY, Invalid_Size, Output_Too_Small, IO_Error, Invalid_Argument, Unsupported and Out_Of_Memory. render_diff returns Output_Too_Small with written==0 and state untouched when out is short; resize and init reject bad dimensions."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:term"
+
+    main :: proc() {
+    	s: term.Screen
+    	if err := term.screen_init(&s, 40, 8); err != .None { return }
+    	defer term.screen_destroy(&s)
+    	if err := term.screen_print_str(&s, 1, 1, "Hello, terminal"); err != .None { return }
+    	out: [4096]u8
+    	n, err := term.render_diff(&s, out[:], term.Render_Options{sync_output = true, cursor_visible = true})
+    	if err != .None { return }
+    	fmt.println("rendered bytes:", n)
+    }
+  mistakes:
+    - "Forgetting screen_destroy or assuming a zero Screen is live -> screen_init owns front and back buffers; destroy after use, though a zero Screen is safe to destroy."
+    - "Ignoring Output_Too_Small -> render_diff leaves front/back and commit state untouched on a short buffer; provide a sufficiently large output and retry."
+    - "Calling TTY raw mode on non-Linux or without restore -> TTY functions return Unsupported on other targets; guard raw mode with restore/leave and signal handling."
+    - "Retaining parser paste slices past the next feed -> single-chunk paste borrows input and split paste uses the parser buffer overwritten by later input; copy if retained."

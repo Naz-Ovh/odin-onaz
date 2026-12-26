@@ -255,14 +255,16 @@ api:
     example: |
       parsed, report := v.parse_ndjson_batch(&pool, src, out[:], bind_item)
       defer v.batch_report_destroy(&report)
-      _ = parsed; _ = report
+      _ = parsed
+      _ = report
   - name: "parse_json_array_batch"
     sig: "parse_json_array_batch :: proc(pool: ^Pool, src: []u8, out: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> (int, Batch_Report)"
     brief: "Parses one root JSON array into records across single-core or pool shards."
     example: |
       parsed, report := v.parse_json_array_batch(&pool, src, out[:], bind_item)
       defer v.batch_report_destroy(&report)
-      _ = parsed; _ = report
+      _ = parsed
+      _ = report
   - name: "validate_batch_mt"
     sig: "validate_batch_mt :: proc(items: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, workers := 0, opts: Options = {}, allocator := context.allocator) -> Batch_Report"
     brief: "Pool-less convenience that stays single-core below thresholds or creates a temporary pool."
@@ -297,3 +299,39 @@ example: |
           fmt.printfln("failed with %d issues", len(r.issues))
       }
   }
+ai:
+  purpose: "Zero-reflection, Valibot-style validation and single-pass JSON/KV parsing into bound Odin fields, plus optional OS-thread batch validation."
+  use_when: "Use for request, query and form validation, zero-allocation JSON/KV parsing into structs, custom issue messages, or parallel batch validation on native targets."
+  not_when: "Not a general schema compiler, JSON DOM or full Valibot port; use onaz:encoding/njson for raw JSON DOM and marshal, and onaz:ono for HTTP binding."
+  memory: "Layer 0 and Layer 1 *_into calls allocate nothing; targets, issues_buf and optional scratch are caller-owned and borrowed, so consume Report before reusing buffers. Report.overflowed marks a full issue buffer. Allocator-backed parse_json, validate and parse_kv return Report freed with report_destroy; Batch_Report frees with batch_report_destroy. v.Pool owns worker threads until pool_destroy."
+  errors: "Report carries ok, issues and overflowed; Issue has path, Code, message and limit fields. v.Options flags add Fail_Fast, Strict, Coerce and Rune_Len. Batch_Report adds item_index per issue and Out_Of_Range for excess records."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import v "onaz:valo"
+
+    User :: struct {
+    	name:  string,
+    	email: string,
+    	age:   i32,
+    }
+
+    main :: proc() {
+    	u: User
+    	fields := [3]v.Field{
+    		v.field("name", &u.name, .Required, .Trim, v.min(2)),
+    		v.field("email", &u.email, .Required, .Lower, .Email),
+    		v.field("age", &u.age, .Required, v.range(0, 120)),
+    	}
+    	issues: [8]v.Issue
+    	scratch: [256]u8
+    	r := v.parse_json_string_into(`{"name":" Ada ","email":"Ada@Example.com","age":30}`, fields[:], issues[:], scratch[:])
+    	fmt.println(r.ok, len(r.issues), u.name, u.email, u.age)
+    }
+  mistakes:
+    - "Using a Report after reusing scratch or source buffers -> _into issue paths and messages borrow scratch or input; consume or copy before reuse."
+    - "Assuming collect-all when Fail_Fast is set -> Fail_Fast stops at the first issue; the default collects all and overflowed marks truncation."
+    - "Forgetting report_destroy or batch_report_destroy on allocator-backed calls -> free with the same allocator; _into reports own no heap."
+    - "Using v.Pool on js/freestanding or without pool_destroy -> OS-thread pooling is native-only; pool_destroy joins workers."

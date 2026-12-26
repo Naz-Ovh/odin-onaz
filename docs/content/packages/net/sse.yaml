@@ -38,7 +38,10 @@ api:
       for {
         ev: sse.Event
         ok, err := sse.parser_next(&p, &ev)
-        if !ok { _ = err; break }
+        if !ok {
+          _ = err
+          break
+        }
         _ = ev.data
       }
   - name: "parser_next"
@@ -63,7 +66,7 @@ api:
   - name: "write_event"
     sig: "write_event :: proc(buf: ^[dynamic]u8, ev: Event) -> Error"
     brief: "Appends one complete SSE event with trailing blank line."
-    details: "Multi-line data emits one data: line per line; CR/LF in event or id, NUL in id, CR in data and negative retry return Invalid_Argument."
+    details: "Multi-line data emits one data: line per line; CR/LF in event or id, NUL in id, CR in data and a negative retry with has_retry set return Invalid_Argument."
     example: |
       buf: [dynamic]u8
       defer delete(buf)
@@ -94,7 +97,7 @@ api:
   - name: "stream_next"
     sig: "stream_next :: proc(s: ^Stream, out: ^Event) -> (ok: bool, err: Error)"
     brief: "Yields the next complete event, reading body chunks as needed."
-    details: "Returns (false, .Eof) on clean end of stream or the stored http.Error as Http_Error on transport failure."
+    details: "Returns (false, .Eof) on clean end, (false, .Closed) after close, parser/limit errors, or Http_Error on transport failure; Out_Of_Memory maps to allocation failure."
     example: |
       for {
         ev: sse.Event
@@ -136,3 +139,37 @@ example: |
     _ = ev.event
     _ = ev.data
   }
+ai:
+  purpose: "Parse and encode WHATWG Server-Sent Events incrementally, and optionally consume streams with the blocking HTTP client."
+  use_when: "Use the sans-I/O parser or encoder for recorded or chunked event streams with caller limits, or use connect for a blocking text/event-stream consumer."
+  not_when: "Not for auto-reconnecting streams or WebSocket traffic; reconnect yourself with last_event_id/retry_ms, use onaz:net/ws for WebSockets, and use onaz:net/http for plain HTTP."
+  memory: "Parser owns line/event buffers and must pair parser_init with parser_destroy; Event strings borrow parser storage until the next parser call. event_clone allocates owned strings freed with event_destroy. Stream owns its HTTP Result and parser; stream_close destroys both. The encoder appends to the destination dynamic array's allocator."
+  errors: "Error: None, Invalid_Argument, Line_Too_Long, Event_Too_Large, Out_Of_Memory, Invalid_Content_Type, Bad_Status, Http_Error, Closed or Eof. parser_feed errors are fatal after queued events drain."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/sse"
+
+    main :: proc() {
+    	p: sse.Parser
+    	sse.parser_init(&p, sse.Limits{})
+    	defer sse.parser_destroy(&p)
+    	input := transmute([]u8)string("event: update\ndata: first line\ndata: second line\n\n")
+    	if err := sse.parser_feed(&p, input); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	ev: sse.Event
+    	ok, perr := sse.parser_next(&p, &ev)
+    	if !ok {
+    		fmt.eprintln(perr)
+    		return
+    	}
+    	fmt.printfln("%s: %s", ev.event, ev.data)
+    }
+  mistakes:
+    - "Keeping Event strings after the next parser call -> clone them with event_clone or copy before advancing."
+    - "Ignoring parser_feed errors and continuing -> a feed error is fatal; drain queued events then destroy the parser."
+    - "Calling connect expecting automatic reconnect -> reconnect yourself and pass last_event_id and retry_ms from the stream."

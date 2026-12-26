@@ -33,8 +33,8 @@ api:
     brief: "Computes RIPEMD-160(SHA-256(data))."
     details: >-
       SHA-256 hashes data first with core:crypto/sha2 then the 32-byte
-      result is RIPEMD-160 hashed; used for Bitcoin/EVM fingerprints in
-      bip32 and slip10.
+      result is RIPEMD-160 hashed; used for Bitcoin BIP-32 and SLIP-0010
+      key fingerprints in bip32 and slip10.
     example: |
       fp := ripemd160.hash160(pubkey)
   - name: "init"
@@ -59,8 +59,8 @@ api:
     sig: "final :: proc(ctx: ^Context, out: ^Digest)"
     brief: "Writes the final digest."
     details: >-
-      Applies padding and length encoding, writes [20]u8 into out and marks
-      the context finalized; call init before hashing another message.
+      Applies padding and length encoding and writes [20]u8 into out. It
+      does not reset or wipe ctx; call init again before another message.
     example: |
       out: ripemd160.Digest
       ripemd160.final(&ctx, &out)
@@ -69,4 +69,35 @@ example: |
 
   digest := ripemd160.hash(data)
   fp_hash := ripemd160.hash160(pubkey)
-  _ = digest; _ = fp_hash
+  _ = digest
+  _ = fp_hash
+ai:
+  purpose: "Compute RIPEMD-160 and HASH160 digests with one-shot or streaming APIs."
+  use_when: "Use for Bitcoin, BIP-32 and SLIP-0010 key fingerprints or legacy protocols that specify RIPEMD-160 or HASH160."
+  not_when: "Not for keyed MACs or new protocols that can choose a modern hash; use HMAC-SHA-256 or onaz:crypto/blake3 where the protocol allows it."
+  memory: "No proc allocates. Inputs are borrowed and Digest is returned by value. Context is caller-owned: call init before use, and re-init before starting another message because final does not wipe or reset it."
+  errors: "No proc returns an error. Nil ctx is ignored; final also ignores a nil out pointer, and hashing is infallible."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import ripemd160 "onaz:crypto/ripemd160"
+
+    main :: proc() {
+    	msg := transmute([]u8)string("abc")
+    	fmt.printf("%x\n", ripemd160.hash(msg))
+    	fmt.printf("%x\n", ripemd160.hash160(msg))
+
+    	ctx: ripemd160.Context
+    	ripemd160.init(&ctx)
+    	ripemd160.update(&ctx, msg[:1])
+    	ripemd160.update(&ctx, msg[1:])
+    	out: ripemd160.Digest
+    	ripemd160.final(&ctx, &out)
+    	fmt.printf("%x\n", out)
+    }
+  mistakes:
+    - "Using a zero Context without init -> zero value is invalid; call ripemd160.init before update or final."
+    - "Reusing Context after final -> final does not reset or wipe the state; call init again for a new message."
+    - "Passing a nil out to final -> provide a Digest destination; a nil pointer discards the result."

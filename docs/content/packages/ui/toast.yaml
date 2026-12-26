@@ -106,3 +106,29 @@ example: |
   if toast.count(&toasts) > 0 {
       toast.draw(&toasts, surface, text_iface, th)
   }
+ai:
+  purpose: "Show transient notification toasts with optional action and dismiss buttons, inline safe message buffers and host-driven expiry timers."
+  use_when: "Use when an onaz:ui app needs non-blocking success/info/warning/error notifications stacked at a corner, with action clicks and explicit expiry or deadline scheduling."
+  not_when: "Not for modal confirmations or persistent banners; use onaz:ui/dialog or a custom overlay widget for those."
+  memory: "State is caller-owned and contains fixed inline message/action buffers, so push copies strings without allocating. Item snapshots borrow those buffers until the next stack mutation. No proc allocates or needs a destroy proc."
+  errors: "No proc returns an error. Result reports handled, dismissed_id and action_id; push returns 0 only for a nil State, and draw returns false when empty or text/canvas are unusable."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ui/toast"
+
+    main :: proc() {
+    	toasts: toast.State
+    	id := toast.push(&toasts, .Success, "Download complete", 1000, 500, "Open")
+    	changed := toast.tick(&toasts, 1600)
+    	deadline, armed := toast.next_deadline_ms(&toasts)
+    	still := toast.dismiss(&toasts, id)
+    	fmt.println(id != 0, toast.count(&toasts), changed, armed, deadline, still)
+    }
+  mistakes:
+    - "Polling every frame for expiry -> call next_deadline_ms and arm a one-shot timer instead of ticking continuously."
+    - "Retaining an Item snapshot across pushes or dismissals -> Item strings view slot buffers and are invalid after the next stack mutation."
+    - "Passing long stack-formatted text and expecting no truncation -> message and action copy into fixed buffers (128/32 bytes) and truncate on a UTF-8 boundary."
+    - "Assuming clicks outside toast buttons are consumed -> input only consumes presses on visible action/dismiss buttons; forward other events to the base UI."

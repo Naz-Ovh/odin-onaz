@@ -1,0 +1,150 @@
+import: "onaz:id/nuuid"
+name: "nuuid"
+path: "lib/id/nuuid"
+brief: "Pure-Odin, WASM-safe RFC 9562 UUID generation, inspection, parsing and formatting."
+details: >-
+  RFC 9562 / 4122 UUID package. Uuid is [16]u8 and its zero value is NIL;
+  MAX, NS_DNS, NS_URL, NS_OID and NS_X500 are package constants. Version
+  constructors cover v4_from_bytes, SHA-1-based v5, v7_from_bytes and
+  monotonic v7_gen_next (48-bit Unix ms plus a 12-bit sequence), and v8
+  custom bytes. Inspectors expose version, variant, is_nil, is_max,
+  timestamp_ms and compare. Formatting writes lowercase canonical,
+  uppercase, compact, urn:uuid: and braced strings into caller buffers;
+  to_string allocates one canonical string. Parsing accepts canonical,
+  compact, braced and urn:uuid: forms with case-insensitive hex; parse
+  accepts all forms while parse_canonical accepts only 36-char canonical.
+  OS helpers use core:crypto rand_bytes and core:time and are excluded from
+  js and freestanding builds; Rng_Pool buffers 4 KiB for bulk draws.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+highlights:
+  - "RFC 9562 v4, v5, v7 and v8 construction with standard namespaces."
+  - "Strict and tolerant parsers plus canonical, compact, braced and URN formatters."
+  - "Monotonic v7 generator with rollover handling and an explicit overflow error."
+  - "Zero-allocation core with SIMD fast paths and a zero-init Rng_Pool."
+api:
+  - name: "version"
+    sig: "version :: proc(u: Uuid) -> u8"
+    brief: "Returns the UUID version nibble."
+  - name: "variant"
+    sig: "variant :: proc(u: Uuid) -> Variant"
+    brief: "Returns the UUID variant class (NCS, RFC4122, Microsoft or Future)."
+  - name: "is_nil"
+    sig: "is_nil :: proc(u: Uuid) -> bool"
+    brief: "Reports whether u is the all-zero NIL UUID."
+  - name: "is_max"
+    sig: "is_max :: proc(u: Uuid) -> bool"
+    brief: "Reports whether u is the all-ones MAX UUID."
+  - name: "timestamp_ms"
+    sig: "timestamp_ms :: proc(u: Uuid) -> (u64, bool)"
+    brief: "Returns the 48-bit Unix millisecond timestamp for a v7 UUID."
+  - name: "compare"
+    sig: "compare :: proc(a, b: Uuid) -> int"
+    brief: "Orders UUIDs lexicographically by their big-endian bytes."
+  - name: "v4_from_bytes"
+    sig: "v4_from_bytes :: proc(entropy: [16]u8) -> Uuid"
+    brief: "Stamps version 4 and the RFC variant onto 16 entropy bytes."
+  - name: "v5"
+    sig: "v5 :: proc(ns: Uuid, name: []u8) -> Uuid"
+    brief: "Computes SHA-1(ns || name) and stamps version 5 and the RFC variant."
+  - name: "v7_from_bytes"
+    sig: "v7_from_bytes :: proc(unix_ms: u64, rand_bytes: [10]u8) -> (Uuid, Error)"
+    brief: "Builds a v7 UUID from Unix milliseconds and 10 entropy bytes."
+    details: >-
+      Returns Clock_Overflow when unix_ms is at least 2^48. The 12-bit
+      sequence comes from the first two entropy bytes and the remaining
+      bytes fill rand_a and the variant field.
+  - name: "v7_gen_next"
+    sig: "v7_gen_next :: proc(g: ^V7_Generator, unix_ms: u64, rand_bytes: [10]u8) -> (Uuid, Error)"
+    brief: "Returns the next strictly monotonic v7 UUID for unix_ms."
+    details: >-
+      Equal or backwards timestamps increment the 12-bit sequence; rollover
+      increments the timestamp and resets the sequence. Returns
+      Clock_Overflow when the 48-bit timestamp would overflow.
+  - name: "v8"
+    sig: "v8 :: proc(custom: [16]u8) -> Uuid"
+    brief: "Stamps version 8 and the RFC variant onto custom bytes."
+  - name: "format_into"
+    sig: "format_into :: proc(u: Uuid, dst: []u8) -> (string, Error)"
+    brief: "Writes lowercase 36-character canonical text into dst."
+  - name: "format_upper_into"
+    sig: "format_upper_into :: proc(u: Uuid, dst: []u8) -> (string, Error)"
+    brief: "Writes uppercase 36-character canonical text into dst."
+  - name: "format_compact_into"
+    sig: "format_compact_into :: proc(u: Uuid, dst: []u8) -> (string, Error)"
+    brief: "Writes 32 lowercase hex characters with no hyphens into dst."
+  - name: "format_urn_into"
+    sig: "format_urn_into :: proc(u: Uuid, dst: []u8) -> (string, Error)"
+    brief: "Writes a lowercase urn:uuid: string into dst."
+  - name: "format_braced_into"
+    sig: "format_braced_into :: proc(u: Uuid, dst: []u8) -> (string, Error)"
+    brief: "Writes a lowercase canonical UUID wrapped in braces into dst."
+    details: >-
+      All format_*_into procs return Buffer_Too_Small when dst is shorter
+      than the required fixed length (36, 32, 38 or 45 bytes).
+  - name: "to_string"
+    sig: "to_string :: proc(u: Uuid, allocator := context.allocator) -> (string, Error)"
+    brief: "Allocates a lowercase canonical UUID string with allocator."
+  - name: "parse_canonical"
+    sig: "parse_canonical :: proc(s: string) -> (Uuid, Error)"
+    brief: "Parses exactly 36 canonical characters with case-insensitive hex."
+  - name: "parse"
+    sig: "parse :: proc(s: string) -> (Uuid, Error)"
+    brief: "Parses canonical, compact, braced or urn:uuid strings."
+    details: >-
+      Accepts 36-char canonical, 32-char compact, 38-char braced and
+      45-char urn:uuid: forms. Malformed input returns Invalid_Length,
+      Invalid_Syntax or Invalid_Hex.
+  - name: "new_v4"
+    sig: "new_v4 :: proc() -> Uuid"
+    brief: "Returns a random v4 UUID from the OS CSPRNG."
+  - name: "new_v7"
+    sig: "new_v7 :: proc() -> (Uuid, Error)"
+    brief: "Returns a v7 UUID stamped with the current Unix millisecond."
+  - name: "v7_gen_new"
+    sig: "v7_gen_new :: proc(g: ^V7_Generator) -> (Uuid, Error)"
+    brief: "Returns the next monotonic v7 UUID using the current Unix millisecond."
+  - name: "pool_new_v4"
+    sig: "pool_new_v4 :: proc(p: ^Rng_Pool) -> Uuid"
+    brief: "Returns a random v4 UUID drawn from the caller-owned CSPRNG pool."
+  - name: "pool_new_v7"
+    sig: "pool_new_v7 :: proc(p: ^Rng_Pool) -> (Uuid, Error)"
+    brief: "Returns a v7 UUID for the current millisecond from the pool."
+  - name: "pool_v7_gen_new"
+    sig: "pool_v7_gen_new :: proc(p: ^Rng_Pool, g: ^V7_Generator) -> (Uuid, Error)"
+    brief: "Returns the next monotonic v7 UUID for the current millisecond from the pool."
+ai:
+  purpose: "Generate, inspect, parse and format RFC 9562 UUIDs, including monotonic v7 and DNS-style v5 values."
+  use_when: "Use when an application or protocol needs standard UUID text and binary forms, v4/v7 generation, v5 namespaced IDs or deterministic round-trip parsing."
+  not_when: "Not for short human-friendly IDs, sortable ULIDs or arbitrary random tokens; use onaz:id/nanoid, onaz:id/ulid or core:crypto rand_bytes for those."
+  memory: "Core procs allocate nothing and write into caller-owned buffers. to_string allocates one canonical string with allocator; free it with delete(s, allocator). Uuid values are plain 16-byte arrays and Rng_Pool is caller-owned with a valid zero value."
+  errors: "Error is an enum: None, Invalid_Length, Invalid_Syntax, Invalid_Hex, Buffer_Too_Small, Clock_Overflow and Out_Of_Memory. timestamp_ms returns ok=false for non-v7 UUIDs."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:id/nuuid"
+
+    main :: proc() {
+    	u := nuuid.v5(nuuid.NS_DNS, transmute([]u8)string("www.example.com"))
+    	buf: [nuuid.CANONICAL_LEN]u8
+    	text, err := nuuid.format_into(u, buf[:])
+    	if err != .None || text != "2ed6657d-e927-568b-95e1-2665a8aea6a2" {
+    		panic("v5 vector failed")
+    	}
+    	parsed, perr := nuuid.parse(text)
+    	if perr != .None || parsed != u || nuuid.version(u) != 5 || nuuid.variant(u) != .RFC4122 {
+    		panic("parse failed")
+    	}
+    	fmt.println(text)
+
+    	random := nuuid.new_v4()
+    	fmt.printfln("v%d", nuuid.version(random))
+    }
+  mistakes:
+    - "Forgetting to free to_string output -> pair the call with defer delete(text, allocator)."
+    - "Formatting into a short buffer -> allocate at least CANONICAL_LEN, COMPACT_LEN, BRACED_LEN or URN_LEN and check Buffer_Too_Small."
+    - "Treating timestamp_ms as valid for every UUID -> it returns ok=false unless version(u) is 7."

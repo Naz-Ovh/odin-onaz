@@ -90,7 +90,8 @@ api:
     brief: "Reads the current field as uint64; get_int64/sint/bool/fixed/bytes/string are siblings."
     example: |
       v, err := pb.get_uint64(&d)
-      _ = v; _ = err
+      _ = v
+      _ = err
   - name: "sub_decoder"
     sig: "sub_decoder :: proc(d: ^Decoder) -> (Decoder, Error)"
     brief: "Returns a bounded child decoder over the current length-delimited field."
@@ -117,7 +118,7 @@ api:
         nums = []i32{-7, 0, 12345},
         inner = Inner{code = 9, note = "nested"},
       })
-      if err == .None { defer delete(wire) }
+      defer if err == .None { delete(wire) }
   - name: "unmarshal"
     sig: "unmarshal :: proc(data: []u8, target: any, allocator := context.allocator) -> Error"
     brief: "Decodes protobuf bytes into a pointer to a tagged Odin struct."
@@ -159,3 +160,46 @@ example: |
           defer delete(var.inner.note)
       }
   }
+ai:
+  purpose: "Pure-Odin proto3 wire-format codec with low-level Encoder/Decoder and reflection struct marshal/unmarshal using pb tags."
+  use_when: "Use to encode or decode protobuf messages by hand or from tagged Odin structs when no .proto compiler is wanted, including nested and packed fields and unknown-field skipping."
+  not_when: "Not for JSON/YAML/TOML, BCS or RLP wire formats, and groups or schema compilation are unsupported; use the matching codec or generated descriptors."
+  memory: "marshal returns caller-owned []u8 to delete; unmarshal allocates owned strings, bytes, slices and presence wrappers with the allocator for the caller to free and wipe, and on error the target may be partially populated. Encoder owns a dynamic buffer destroyed with encoder_destroy; Decoder borrows bytes."
+  errors: "Error is an enum with Truncated, Overlong_Varint, Invalid_Field_Number, Invalid_Wire_Type, Length_Overflow, Max_Depth_Exceeded, Wrong_Wire_Type, Invalid_Utf8, Int_Overflow, Invalid_Tag, Unsupported_Type and Alloc_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import protobuf "onaz:encoding/protobuf"
+
+    Account_ID :: struct {
+    	shard: i64 `pb:"1"`,
+    	realm: i64 `pb:"2"`,
+    	num:   i64 `pb:"3"`,
+    }
+
+    Account_Amount :: struct {
+    	account_id: Account_ID `pb:"1"`,
+    	amount:     i64        `pb:"2,sint"`,
+    }
+
+    Transfer :: struct {
+    	transfers: []Account_Amount `pb:"1"`,
+    }
+
+    main :: proc() {
+    	body := Transfer{transfers = []Account_Amount{{account_id = Account_ID{num = 2}, amount = -100}}}
+    	wire, err := protobuf.marshal(body)
+    	if err != .None { return }
+    	defer delete(wire)
+    	back: Transfer
+    	if uerr := protobuf.unmarshal(wire, &back); uerr != .None { return }
+    	defer delete(back.transfers)
+    	fmt.println(len(wire), len(back.transfers), back.transfers[0].amount)
+    }
+  mistakes:
+    - "Expecting default scalar fields to be present -> proto3 omits zero/false/empty scalars; wrap explicit presence in Maybe(T) or pointer."
+    - "Treating groups or unknown wire types as valid -> groups and wire types 6/7 are rejected; skip unknown fields with skip while iterating next_field."
+    - "Forgetting to free decoded strings, slices or wrappers -> unmarshal allocates owned fields with the allocator; delete each owned field and slice on success."
+    - "Assuming padded varints are rejected by default -> decoder accepts padded varints up to 10 bytes unless strict_varint; encoder writes canonical minimal varints."

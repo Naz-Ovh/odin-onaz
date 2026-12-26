@@ -30,7 +30,7 @@ api:
     example: |
       ep := net.Endpoint{address = net.IP4_Loopback, port = 443}
       sock, err := dial.dial_tcp_timed(ep, 2 * time.Second)
-      if err == .None { defer net.close(sock) }
+      defer if err == .None { net.close(sock) }
   - name: "dial_host"
     sig: "dial_host :: proc(host: string, port: int, options: Dial_Options, allocator := context.allocator) -> (socket: net.TCP_Socket, err: Dial_Error)"
     brief: "Resolves a host and tries its addresses under the supplied dial options."
@@ -70,3 +70,34 @@ example: |
       stagger = 250 * time.Millisecond,
     })
   }
+ai:
+  purpose: "Connect TCP sockets with overall and per-attempt deadlines, Happy Eyeballs endpoint racing and a cancel token."
+  use_when: "Use for timed non-blocking TCP connects with DNS resolution and IPv4/IPv6 racing, or when a connect phase needs prompt cancellation."
+  not_when: "Not for UDP, TLS handshakes or accept loops; use core:net for plain blocking TCP, onaz:net/http for HTTP/TLS clients and a loop package for accepting connections."
+  memory: "dial_host and dial_endpoints return only a net.TCP_Socket; the resolved endpoint slice used internally is freed before return. Cancel_Token is caller-owned and must stay alive while a dial uses it."
+  errors: "Dial_Error: None, Timed_Out, Refused, Unreachable, Invalid, Io, Cancelled or Resolve_Failed."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:net"
+    import "core:time"
+    import "onaz:net/dial"
+
+    main :: proc() {
+    	sock, err := dial.dial_host("example.com", 443, dial.Dial_Options{
+    		overall_timeout = 5 * time.Second,
+    		stagger = 250 * time.Millisecond,
+    	})
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer net.close(sock)
+    	fmt.println("connected")
+    }
+  mistakes:
+    - "Leaking a successful socket -> call net.close on every successful dial result when finished."
+    - "Using zero timeouts and expecting a default -> set overall_timeout/attempt_timeout explicitly for bounded connects."
+    - "Cancelling after the dial returns -> Cancel_Token is borrowed only for the call; keep it alive until the call completes."

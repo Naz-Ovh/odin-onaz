@@ -40,7 +40,8 @@ api:
       for {
         tok, ok := clio.lexer_next(&l)
         if !ok { break }
-        _ = tok.kind; _ = tok.text
+        _ = tok.kind
+        _ = tok.text
       }
   - name: "lexer_take_value"
     sig: "lexer_take_value :: proc(l: ^Lexer) -> (string, bool)"
@@ -50,7 +51,8 @@ api:
       consumes the next argument for -o file / --port 8080.
     example: |
       value, ok := clio.lexer_take_value(&l)
-      _ = value; _ = ok
+      _ = value
+      _ = ok
   - name: "parse_command"
     sig: "parse_command :: proc(cmd: ^Command, args: []string, env_fn: Env_Lookup_Proc = nil, env_data: rawptr = nil, allocator := context.allocator) -> (Match_Result, Parse_Error)"
     brief: "Parses args against a declarative command tree with owned result storage."
@@ -74,7 +76,8 @@ api:
       slots: [32]clio.Match_Value
       pos_buf: [32]string
       res, err := clio.parse_command_into(&cmd, args, slots[:], pos_buf[:])
-      _ = res; _ = err
+      _ = res
+      _ = err
   - name: "match_destroy"
     sig: "match_destroy :: proc(m: ^Match_Result)"
     brief: "Frees storage owned by a parse_command result."
@@ -183,4 +186,35 @@ api:
     brief: "Adapts os.lookup_env to Env_Lookup_Proc."
     example: |
       res, err := clio.parse_command(&cmd, args, clio.os_env_lookup, rawptr(&env_ctx))
-      _ = res; _ = err
+      _ = res
+      _ = err
+ai:
+  purpose: "Pure-Odin zero-allocation CLI parser with lexopt-class tokenizer, declarative command trees, struct-tag binding, environment fallback, help and shell completions."
+  use_when: "Use to parse argv with short clusters, long flags, subcommands and positionals, bind directly into tagged structs, read environment fallbacks, or generate help and Bash/Zsh/Fish/PowerShell completions."
+  not_when: "Not a config-file parser, interactive prompt or full CLI framework with logging; use encoding/dotenv, encoding/yaml, term/widget prompts or your own dispatch."
+  memory: "lexer, parse_command_into and bind_args perform zero heap allocations into caller storage and borrow args or env strings; parse_command allocates slots, positionals and owned repeated strings freed with match_destroy. Match_Result slices borrow slots or args; help and completion write a caller strings.Builder; Os_Env_Context owns env strings released with os_env_context_destroy."
+  errors: "Parse_Error carries kind (Error_Kind), name, value, optional suggestion and message. Kinds include Help_Requested, Version_Requested, Unknown_Flag, Unknown_Subcommand, Missing_Value, Missing_Required, Invalid_Value, Invalid_Choice, Unexpected_Positional, Too_Many_Values and Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import clio "onaz:clio"
+
+    Cfg :: struct {
+    	port:    int  `clio:"short=p,long=port,default=8080,help=Listen port"`,
+    	verbose: bool `clio:"short=v,long=verbose,help=Verbose output"`,
+    }
+
+    main :: proc() {
+    	cfg: Cfg
+    	args := []string{"-p", "9000", "-v"}
+    	err := clio.bind_args(args, &cfg)
+    	if err.kind != .None { return }
+    	fmt.println("port:", cfg.port, "verbose:", cfg.verbose)
+    }
+  mistakes:
+    - "Passing os.args including the program name -> lexer and parse expect args without argv[0]; use os.args[1:]."
+    - "Forgetting match_destroy after parse_command -> parse_command allocates storage; parse_command_into does not and writes caller slots and pos_buf."
+    - "Assuming help or version is an error to print yourself -> Help_Requested and Version_Requested set res.command; call write_help or write_completions."
+    - "Relying on environment fallback without a callback -> pass Env_Lookup_Proc and env_data (or os_env_lookup with Os_Env_Context); nil skips environment lookup."

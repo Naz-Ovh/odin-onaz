@@ -120,3 +120,37 @@ example: |
   if ok {
       // draw inner widgets inside content
   }
+ai:
+  purpose: "Provide portable centered dialog frames with optional modal backdrop, title bar close button, footer actions and a caller-filled content rect."
+  use_when: "Use when an onaz:ui host needs a modal or modeless settings/about/confirm frame around arbitrary widgets, with Escape, backdrop and button dismissal."
+  not_when: "Not for native OS dialogs or in-window menus; use onaz:platform/filedialog for native pickers and onaz:ui/overlay for menus and popovers."
+  memory: "State is caller-owned with a valid closed zero state; Config strings are borrowed until the next open/layout/draw_frame and never copied. The package allocates nothing. Optional bind_context borrows the ui.Context and root handle."
+  errors: "No proc returns an error. layout returns ok=false when closed or the canvas is empty; draw_frame also returns false when the text interface or canvas is unusable. Result reports handled, closed, action and button fields."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import ui "onaz:ui"
+    import "onaz:ui/dialog"
+    import theme "onaz:ui/theme"
+
+    main :: proc() {
+    	dlg: dialog.State
+    	th: theme.Theme
+    	theme.init(&th)
+    	cfg := dialog.Config{
+    		title = "Settings", width = 420, height = 260, modal = true,
+    		dismiss_on_backdrop = true, show_close = true,
+    		primary_label = "OK", secondary_label = "Cancel",
+    	}
+    	dialog.open(&dlg, cfg)
+    	content, ok := dialog.layout(&dlg, 800, 600, cfg, ui.Text_Iface{}, th)
+    	res := dialog.input(&dlg, ui.Event(ui.Key{code = .Escape, down = true}))
+    	fmt.println(ok, content.w, res.closed, res.action == .Escape)
+    }
+  mistakes:
+    - "Forwarding input to inner widgets before the dialog -> call dialog.input first; modal dialogs consume outside events while content events return handled=false for the widget."
+    - "Freeing or reusing Config strings after open -> strings are borrowed until the next open/layout/draw_frame; keep them valid."
+    - "Centering content manually -> use the returned content rect from layout/draw_frame; the dialog fills around it so caller-painted content stays visible."
+    - "Binding a context root that is destroyed or recreated -> bind a live committed subtree; stale roots simply skip modal focus trapping."

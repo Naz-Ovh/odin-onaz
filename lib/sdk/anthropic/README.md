@@ -12,11 +12,14 @@ Import it as `import "onaz:sdk/anthropic"` with `-collection:onaz=<repo>/lib`.
 ## Quick start
 
 ```odin
+import "core:os"
 import "onaz:sdk/anthropic"
 
+api_key := os.get_env("ANTHROPIC_API_KEY", context.allocator)
+defer delete(api_key, context.allocator)
 client: anthropic.Client
 err := anthropic.client_init(&client, anthropic.Config{
-	api_key = "sk-ant-...",
+	api_key = api_key,
 })
 if err != .None {
 	return

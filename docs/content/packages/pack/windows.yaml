@@ -28,19 +28,19 @@ api:
       Release the standalone result with pack.build_result_destroy.
     example: |
       res, err := windows.build_msi(info, files, opts, "dist")
-      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+      defer if err == .None { pack.build_result_destroy(&res, context.allocator) }
   - name: "render_pwsh_script"
     sig: "render_pwsh_script :: proc(opts: Pwsh_Script_Options, allocator := context.allocator) -> (string, pack.Error)"
     brief: "Renders a PowerShell 7 online installer script."
     example: |
       text, err := windows.render_pwsh_script(pwsh_opts, context.allocator)
-      if err == .None { defer delete(text, context.allocator) }
+      defer if err == .None { delete(text, context.allocator) }
   - name: "write_pwsh_script"
     sig: "write_pwsh_script :: proc(opts: Pwsh_Script_Options, out_dir: string, file_name := \"install.ps1\", allocator := context.allocator) -> (string, pack.Error)"
     brief: "Writes a PowerShell 7 installer script to disk."
     example: |
       path, err := windows.write_pwsh_script(pwsh_opts, "dist")
-      if err == .None { defer delete(path, context.allocator) }
+      defer if err == .None { delete(path, context.allocator) }
 example: |
   import "onaz:pack/windows"
 
@@ -48,3 +48,33 @@ example: |
   if err == .None {
       defer delete(res.path, context.allocator)
   }
+ai:
+  purpose: "Pure-Odin Windows Installer .msi builder with MS-CFB/MS-CAB, MSI tables, dialogs and optional embedded UI, plus PowerShell 7 install script generation."
+  use_when: "Use to build deterministic Windows MSI packages from App_Info/File_Entry/Windows_Options, update windows-manifest.json, or render and write a configurable install.ps1 online installer."
+  not_when: "Not for running msiexec, installing MSI on a host, signing binaries or Linux/AppImage packaging; use onaz:pack/linux, onaz:pack/squashfs or the host installer for those."
+  memory: "build_msi writes the MSI and windows-manifest.json into out_dir; returned Build_Result owns strings and is freed with pack.build_result_destroy. render_pwsh_script returns an owned string to delete; write_pwsh_script writes install.ps1 and returns an owned path to delete. File_Entry buffers and option strings are borrowed."
+  errors: "Error is pack.Error with None, Bad_Input, Alloc_Failed, Io_Failed, Compress_Failed, Tool_Missing, Format_Overflow and No_Glibc_Symbol; missing braced upgrade_code, empty files or empty out_dir return Bad_Input."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import pack "onaz:pack/core"
+    import windows "onaz:pack/windows"
+
+    main :: proc() {
+    	info := pack.App_Info{name = "Demo", id = "demo", version = "1.0.0"}
+    	files := []pack.File_Entry{
+    		{rel_path = "demo.exe", data = transmute([]u8)string("MZ"), part = "App", executable = true},
+    	}
+    	opts := windows.Windows_Options{upgrade_code = "{11111111-2222-3333-4444-555555555555}"}
+    	res, err := windows.build_msi(info, files, opts, "dist")
+    	if err != .None { return }
+    	defer pack.build_result_destroy(&res)
+    	fmt.println(res.path)
+    }
+  mistakes:
+    - "Omitting a braced upgrade_code or files -> build_msi returns Bad_Input; pass a valid {GUID} and at least one file."
+    - "Forgetting pack.build_result_destroy or delete on script results -> MSI results own strings and scripts own output; free with the matching allocator."
+    - "Expecting repeated builds to overwrite when keep_existing is set -> keep_existing returns written=false with the existing manifest match."
+    - "Passing app_exe_rel or feature ids that do not match files -> validate payload paths and feature specs before building the MSI."

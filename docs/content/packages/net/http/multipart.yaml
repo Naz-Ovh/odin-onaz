@@ -62,7 +62,10 @@ api:
       defer multipart.form_destroy(&form)
       name, ok := multipart.form_value(&form, "name")
       file, has_file := multipart.form_file(&form, "upload")
-      _ = name; _ = ok; _ = file; _ = has_file
+      _ = name
+      _ = ok
+      _ = file
+      _ = has_file
   - name: "form_value"
     sig: "form_value :: proc(f: ^Form, name: string) -> (string, bool)"
     brief: "Returns the first non-file field body named name."
@@ -106,10 +109,6 @@ api:
   - name: "writer_close"
     sig: "writer_close :: proc(w: ^Writer) -> Error"
     brief: "Appends the closing --boundary-- CRLF delimiter; idempotent."
-  - name: "find_body_delimiter"
-    sig: "find_body_delimiter :: proc \"contextless\" (buf: []u8, boundary: []u8) -> (int, int, Match_Status)"
-    brief: "Scans for a CRLF/LF plus --boundary delimiter with SIMD anchors."
-    details: "Returns start offset, delimiter length and Match_Status Full, Partial or No. Used by the DOM parser and tests."
 example: |
   import "onaz:net/http/multipart"
 
@@ -124,3 +123,31 @@ example: |
     defer multipart.form_destroy(&form)
     _, _ = multipart.form_value(&form, "name")
   }
+ai:
+  purpose: "Parse and write multipart/form-data bodies without I/O through a streaming pull parser, a one-shot Form DOM or a CRLF writer."
+  use_when: "Use for HTTP multipart request bodies, file uploads, RFC 5987 filenames and canonical multipart encoding, including WASM and zero-copy payload streaming."
+  not_when: "Not for URL-encoded forms, JSON bodies or socket/TLS transport; use the appropriate body codec and onaz:net/http for HTTP transport."
+  memory: "Part_Data payloads and parse_all part bodies borrow caller input; decoded metadata and Form-owned strings are freed by form_destroy. Parser owns bounded scratch storage and is freed by parser_destroy; Writer appends to a caller dynamic array and writer_content_type returns an allocator-owned string."
+  errors: "Error: None, Invalid_Boundary, Invalid_Header, Malformed, Limit_Exceeded, Buffer_Too_Small, Out_Of_Memory or Eof. Exceeding parser limits returns Limit_Exceeded."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/http/multipart"
+
+    main :: proc() {
+    	body := transmute([]u8)string("--edge\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nada\r\n--edge--\r\n")
+    	form, err := multipart.parse_all(body, "edge", multipart.Limits{}, context.allocator)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer multipart.form_destroy(&form)
+    	name, ok := multipart.form_value(&form, "name")
+    	fmt.println(ok, name)
+    }
+  mistakes:
+    - "Retaining Part_Data or parse_all bodies after caller input is reused or freed -> copy them or keep the input alive."
+    - "Putting CR/LF in part names, filenames or content types -> the writer rejects them with Invalid_Header."
+    - "Forgetting parser_destroy/form_destroy -> free parser scratch and decoded Form strings on every path."

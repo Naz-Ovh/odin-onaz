@@ -1,0 +1,144 @@
+import: "onaz:chain/evm/wallet_calls"
+name: "wallet_calls"
+path: "lib/chain/evm/wallet_calls"
+brief: "Origin-bound EIP-5792 request router joining the EVM client with the EIP-5792 wallet handler."
+details: >-
+  Origin-bound EIP-5792 request router joining onaz:chain/evm/client and
+  onaz:chain/evm/eip5792. Router borrows a client and a Wallet_Calls_Handler
+  and carries optional approve, submit and show-status hooks with user
+  pointers. handle_request_from serves wallet_getCapabilities,
+  wallet_sendCalls, wallet_getCallsStatus and wallet_showCallsStatus and
+  forwards other methods to client.wallet_handle_request_from. Async_Router_State
+  exposes the same methods as sans-I/O Send, Approve, Submit, Done, Cancelled,
+  Unknown and recovery Prepare steps; Async_Router_Request_Table stores many
+  pending requests in one bounded allocation with non-recycled ids. The caller
+  permission store and the handler's authorizations must both authorize the
+  same origin and account. No sockets, files, clocks or OS APIs are used.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/client", "onaz:chain/evm/eip5792", "onaz:chain/evm/rpc", "onaz:chain/evm/signer", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "EIP-5792 methods integrated with an EIP-1193 client and handler authorizations."
+  - "Explicit approve and submit hooks; nil hooks reject with 4001 or 4200."
+  - "Async router state machine with bounded multi-origin request table."
+  - "Submit and recovery outcomes report Unknown once without resubmission."
+api:
+  - name: "router_init"
+    sig: "router_init :: proc(c: ^client.Client, handler: ^eip5792.Wallet_Calls_Handler) -> Router"
+    brief: "Builds a router borrowing one client and one EIP-5792 handler."
+  - name: "handle_request_from"
+    sig: "handle_request_from :: proc(router: ^Router, caller: client.Wallet_Caller, method: string, params_json: string, allocator := context.allocator) -> (string, client.Error)"
+    brief: "Handles one EIP-1193 request with origin-bound EIP-5792 routing."
+  - name: "async_router_start"
+    sig: "async_router_start :: proc(router: ^Router, s: ^Async_Router_State, caller: client.Wallet_Caller, method: string, params_json: string, allocator := context.allocator) -> (Async_Router_Action, client.Error)"
+    brief: "Starts one asynchronous request and returns its next host action."
+  - name: "async_router_approve"
+    sig: "async_router_approve :: proc(router: ^Router, s: ^Async_Router_State, approval_token: u64, approved: bool) -> (Async_Router_Action, client.Error)"
+    brief: "Consumes an approval token and returns the next action or rejection."
+  - name: "async_router_on_submit"
+    sig: "async_router_on_submit :: proc(router: ^Router, s: ^Async_Router_State, action: Async_Router_Action, submit_result: Submit_Result) -> (Async_Router_Action, client.Error)"
+    brief: "Reports the host submit outcome and finishes or rejects the request."
+  - name: "async_router_cancel"
+    sig: "async_router_cancel :: proc(s: ^Async_Router_State) -> (Async_Router_Action, client.Error)"
+    brief: "Cancels the active request or reports Unknown when progress is ambiguous."
+  - name: "async_router_destroy"
+    sig: "async_router_destroy :: proc(s: ^Async_Router_State)"
+    brief: "Releases state and owned strings for one asynchronous request."
+  - name: "async_router_approval_view"
+    sig: "async_router_approval_view :: proc(s: ^Async_Router_State, approval_token: u64) -> (Async_Router_Approval_View, bool)"
+    brief: "Returns the borrowed approval view for a pending approval token."
+  - name: "async_router_begin"
+    sig: "async_router_begin :: proc(router: ^Router, s: ^Async_Router_State, action: Async_Router_Action, session: ^rpc.Async_Session, allocator := context.allocator) -> (u64, []u8, client.Error)"
+    brief: "Builds a native RPC request body for a forwarded Send action."
+  - name: "async_router_begin_host"
+    sig: "async_router_begin_host :: proc(router: ^Router, s: ^Async_Router_State, action: Async_Router_Action, begin: client.Async_Wallet_Host_Begin_Proc, begin_user: rawptr) -> (u64, client.Error)"
+    brief: "Builds a browser-host request for a forwarded Send action."
+  - name: "async_router_on_sent"
+    sig: "async_router_on_sent :: proc(s: ^Async_Router_State, action: Async_Router_Action, request_id: u64) -> client.Error"
+    brief: "Binds a begun Send action to its host request id."
+  - name: "async_router_on_send_failed"
+    sig: "async_router_on_send_failed :: proc(router: ^Router, s: ^Async_Router_State, action: Async_Router_Action, err: rpc.Error) -> (Async_Router_Action, client.Error)"
+    brief: "Reports a failed Send and returns the resulting next action."
+  - name: "async_router_on_reply"
+    sig: "async_router_on_reply :: proc(router: ^Router, s: ^Async_Router_State, reply: Async_Router_Reply) -> (Async_Router_Action, client.Error)"
+    brief: "Feeds one reply for a forwarded request."
+  - name: "async_router_recovery_register_save"
+    sig: "async_router_recovery_register_save :: proc(router: ^Router, s: ^Async_Router_State, save: client.Async_Tx_Recovery_Save) -> client.Error"
+    brief: "Registers a durable save for a recovery Prepare action."
+  - name: "async_router_recovery_arm"
+    sig: "async_router_recovery_arm :: proc(router: ^Router, s: ^Async_Router_State, commit: client.Async_Tx_Recovery_Commit) -> (Async_Router_Action, client.Error)"
+    brief: "Consumes a commit proof and returns the raw Send action."
+  - name: "async_router_start_recovery"
+    sig: "async_router_start_recovery :: proc(router: ^Router, s: ^Async_Router_State, caller: client.Wallet_Caller, method: string, params_json: string, recovery: ^client.Async_Tx_Recovery_State, scratch: client.Async_Tx_Recovery_Scratch, allocator := context.allocator) -> (Async_Router_Action, client.Error)"
+    brief: "Starts an asynchronous request with the crash-recovery gate bound."
+  - name: "async_router_destroy_outcome"
+    sig: "async_router_destroy_outcome :: proc(s: ^Async_Router_State, outcome: ^Async_Router_Outcome) -> bool"
+    brief: "Releases request state and optionally reports Unknown outcome data."
+  - name: "async_router_table_init"
+    sig: "async_router_table_init :: proc(t: ^Async_Router_Request_Table, capacity: int, allocator := context.allocator) -> client.Error"
+    brief: "Allocates one bounded request table holding capacity pending requests."
+  - name: "async_router_table_destroy"
+    sig: "async_router_table_destroy :: proc(t: ^Async_Router_Request_Table, outcomes: []Async_Router_Outcome) -> int"
+    brief: "Aborts active table requests and frees the table when empty."
+  - name: "async_router_table_begin"
+    sig: "async_router_table_begin :: proc(router: ^Router, t: ^Async_Router_Request_Table, caller: client.Wallet_Caller, method: string, params_json: string, allocator := context.allocator) -> (Async_Router_Request_Id, Async_Router_Action, client.Error)"
+    brief: "Starts one request in a free table slot and returns its generation id."
+  - name: "async_router_table_begin_rpc"
+    sig: "async_router_table_begin_rpc :: proc(router: ^Router, t: ^Async_Router_Request_Table, id: Async_Router_Request_Id, action: Async_Router_Action, session: ^rpc.Async_Session, allocator := context.allocator) -> (u64, []u8, client.Error)"
+    brief: "Builds a native RPC request body for one table entry."
+  - name: "async_router_table_begin_host"
+    sig: "async_router_table_begin_host :: proc(router: ^Router, t: ^Async_Router_Request_Table, id: Async_Router_Request_Id, action: Async_Router_Action, begin: client.Async_Wallet_Host_Begin_Proc, begin_user: rawptr) -> (u64, client.Error)"
+    brief: "Builds a browser-host request for one table entry."
+  - name: "async_router_table_on_reply"
+    sig: "async_router_table_on_reply :: proc(router: ^Router, t: ^Async_Router_Request_Table, id: Async_Router_Request_Id, reply: Async_Router_Reply) -> (Async_Router_Action, client.Error)"
+    brief: "Feeds one reply to the table entry identified by id."
+  - name: "async_router_table_approve"
+    sig: "async_router_table_approve :: proc(router: ^Router, t: ^Async_Router_Request_Table, id: Async_Router_Request_Id, approval_token: u64, approved: bool) -> (Async_Router_Action, client.Error)"
+    brief: "Reports approval for the table entry identified by id."
+  - name: "async_router_table_fail_origin"
+    sig: "async_router_table_fail_origin :: proc(t: ^Async_Router_Request_Table, origin: string, outcomes: []Async_Router_Outcome) -> int"
+    brief: "Aborts matching origin requests in one call and reports outcomes."
+ai:
+  purpose: "Route EIP-5792 wallet requests and forwarded EIP-1193 methods through one origin-bound router, synchronously or as sans-I/O async steps."
+  use_when: "Use when a wallet host has an Evm client and EIP-5792 handler and needs approval and submit hooks, origin checks, per-request async state or a bounded multi-origin request table."
+  not_when: "Not for transport setup, transaction signing, JSON encoding of status results or the EIP-5792 codecs themselves; use onaz:chain/evm/rpc, onaz:chain/evm/client and onaz:chain/evm/eip5792 for those."
+  memory: "Router borrows the client and handler. Async_Router_State is caller-owned and pins its allocator on start; call async_router_destroy. Table init allocates one handle array; table destroy or fail calls copy owned outcomes and free slots; release each returned result with delete and errors with client.error_destroy."
+  errors: "client.Error carries EIP-1193 codes: unauthorized 4100, user rejection 4001, unsupported method 4200, invalid params -32602 and internal -32603, plus mapped EIP-5792 errors 5700..5760."
+  example_runs: true
+  example: |
+    package main
+    import "core:fmt"
+    import client "onaz:chain/evm/client"
+    import eip5792 "onaz:chain/evm/eip5792"
+    import rpc "onaz:chain/evm/rpc"
+    import types "onaz:chain/evm/types"
+    import wc "onaz:chain/evm/wallet_calls"
+    main :: proc() { // Mock RPC transport: example only.
+    	account, aerr := types.address_from_hex("0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266")
+    	if aerr != .None { panic("bad address") }
+    	origin := "https://app.example"
+    	chains := []eip5792.Wallet_Chain_Config{{chain_id = 1, atomic = .Supported}}
+    	auths := []eip5792.Wallet_Authorization{{origin = origin, account = account}}
+    	h: eip5792.Wallet_Calls_Handler
+    	if err := eip5792.wallet_handler_init(&h, chains, auths, 4); err != .None { panic("handler") }
+    	defer eip5792.wallet_handler_destroy(&h)
+    	c := client.client_init(rpc.client_init(rpc.Mock_Transport{}))
+    	defer client.client_destroy(&c)
+    	perms := client.origin_permissions_init()
+    	defer client.origin_permissions_destroy(&perms)
+    	if gerr := client.origin_permissions_grant(&perms, origin, account); gerr != nil { panic("grant") }
+    	router := wc.router_init(&c, &h)
+    	caller := client.Wallet_Caller{origin = origin, permissions = &perms}
+    	st: wc.Async_Router_State
+    	defer wc.async_router_destroy(&st)
+    	act, err := wc.async_router_start(&router, &st, caller, client.WALLET_GET_CAPABILITIES_METHOD, `["0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"]`)
+    	if err != nil || act.kind != .Done { panic("capabilities failed") }
+    	defer delete(act.result)
+    	fmt.println(act.result)
+    }
+  mistakes:
+    - "Forgetting permission or handler authorization -> both the caller permission store and Wallet_Calls_Handler must authorize the same origin and account."
+    - "Submitting before approval or without a hook -> approve returns 4001 when nil and submit returns 4200 when nil; handle the returned action order."
+    - "Forgetting to free results or outcomes -> delete returned JSON strings and release Async_Router_Outcome.batch_id with the table allocator."

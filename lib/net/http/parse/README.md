@@ -61,10 +61,9 @@ Import it as `import "onaz:net/http/parse"` with `-collection:onaz=.`.
   `Too_Large`. A buffer may contain body bytes after a complete head;
   only the head counts toward the limit.
 
-The SIMD scanner uses 16-byte lanes (SSE2/NEON) with a 32-byte AVX2
-path when the compile target has AVX2, plus an overlapping 16-byte tail
-load for short remaining ranges and a scalar fallback (token table)
-when no hardware SIMD is available; it builds for every target,
+The SIMD scanner uses 16-byte lanes (SSE2/NEON), plus an overlapping
+16-byte tail load for short remaining ranges and a scalar fallback
+(token table) when no hardware SIMD is available; it builds for every target,
 including `js_wasm32`. The chunked decoder uses a tight single-loop fast
 path for ordinary chunks and falls back to the incremental state machine
 for extensions, trailers and split boundaries. Zero-allocation is verified by tests under

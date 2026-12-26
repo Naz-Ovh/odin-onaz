@@ -82,7 +82,7 @@ api:
       valid). Returns owned string and ok.
     example: |
       out, ok := yaml.emit(&tree, yaml.Emit_Opts{indent = 2, style = .Preserve})
-      if ok { defer delete(out) }
+      defer if ok { delete(out) }
   - name: "events"
     sig: "events :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
     brief: "Formats the tree as the YAML test-suite event stream."
@@ -93,13 +93,13 @@ api:
       array; to_json_doc selects one document.
     example: |
       ev, ok := yaml.events(&tree)
-      if ok { defer delete(ev) }
+      defer if ok { delete(ev) }
   - name: "to_json"
     sig: "to_json :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
     brief: "Converts a YAML tree to compact JSON."
     example: |
       js, ok := yaml.to_json(&tree)
-      if ok { defer delete(js) }
+      defer if ok { delete(js) }
   - name: "edit_scalar"
     sig: "edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Error)"
     brief: "Replaces one scalar at keypath while preserving comments, layout and CRLF."
@@ -110,7 +110,7 @@ api:
       allocator.
     example: |
       edited, err := yaml.edit_scalar(src, "server.port", "443", allocator)
-      if err.code == .None { defer delete(edited, allocator) }
+      defer if err.code == .None { delete(edited, allocator) }
   - name: "marshal"
     sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
     brief: "Serializes an Odin value to YAML bytes with yaml struct tags."
@@ -124,7 +124,7 @@ api:
       opts := yaml.MARSHAL_DEFAULT
       opts.sort_maps_by_key = true
       out, err := yaml.marshal_string(cfg, opts)
-      if err == .None { defer delete(out) }
+      defer if err == .None { delete(out) }
   - name: "unmarshal"
     sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
     brief: "Decodes YAML bytes into a typed Odin value."
@@ -161,12 +161,43 @@ example: |
   if err.code == .None {
       defer yaml.tree_destroy(&tree)
       text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT)
-      if ok { defer delete(text) }
+      defer if ok { delete(text) }
   }
 
   var: Server
   if yaml.unmarshal(src, &var).kind == .None {
       defer delete(var.note)
       raw, merr := yaml.marshal(var)
-      if merr == .None { defer delete(raw) }
+      defer if merr == .None { delete(raw) }
   }
+ai:
+  purpose: "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter/event/JSON converters, format-preserving scalar editor and tagged marshal/unmarshal."
+  use_when: "Use to parse YAML 1.2 config, query scalar types/tags/anchors, emit canonical or style-preserving YAML, convert to JSON or event streams, edit one scalar, or reflect structs with yaml tags."
+  not_when: "Not YAML 1.1 implicit bool semantics or JSON/TOML; use encoding/njson or encoding/toml for those formats."
+  memory: "parse returns a Tree owning node arrays, document metadata and filtered chunks; destroy with tree_destroy and keep src alive while reading scalar views. emit, events, to_json and edit_scalar return owned strings to delete. marshal returns owned bytes; unmarshal allocates strings/slices/maps into ptr (arena recommended)."
+  errors: "Error carries code, 1-based line/column, byte offset and msg; Error_Code covers No_Mem, Syntax, Eof, Indent, Escape, Anchor, Alias, Tag, Dup_Key, Io and Limit. Marshal_Error covers Unsupported_Type, Invalid_Key and Out_Of_Memory; Unmarshal_Error carries codec kind and path."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import yaml "onaz:encoding/yaml"
+
+    Server :: struct {
+    	port:  u16  `yaml:"port"`,
+    	debug: bool `yaml:"debug,omitempty"`,
+    }
+
+    main :: proc() {
+    	cfg: Server
+    	if uerr := yaml.unmarshal_string("port: 8080\ndebug: true\n", &cfg); uerr.kind != .None { return }
+    	raw, merr := yaml.marshal(cfg)
+    	if merr != .None { return }
+    	defer delete(raw)
+    	fmt.println(string(raw))
+    }
+  mistakes:
+    - "Assuming YAML 1.1 booleans -> only true/True/TRUE and false/False/FALSE resolve as bools; yes/no/on/off stay strings."
+    - "Expecting duplicate keys to overwrite on parse -> duplicates fail with Dup_Key unless allow_dup_keys is set."
+    - "Using scalar views after freeing src or Tree -> strings borrow src or tree-owned filtered chunks; keep both alive and destroy with tree_destroy."
+    - "Ignoring alias and depth limits on untrusted YAML -> Parse_Opts bounds depth, alias nodes and size; errors carry positions."

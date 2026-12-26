@@ -50,10 +50,10 @@ api:
     brief: "Starts a new key exchange on an idle established transport."
   - name: "parse_openssh_public_key"
     sig: "parse_openssh_public_key :: proc(line: string, allocator := context.allocator) -> (Public_Key, Error)"
-    brief: "Parses an authorized_keys or known_hosts public key line."
+    brief: "Parses an authorized_keys or known_hosts public key line (the key owns no heap; allocator is currently unused)."
     example: |
       pub, err := ssh.parse_openssh_public_key(line)
-      if err == .None { defer ssh.public_key_destroy(&pub) }
+      defer if err == .None { ssh.public_key_destroy(&pub) }
   - name: "parse_openssh_private_key"
     sig: "parse_openssh_private_key :: proc(pem_data: []u8, passphrase: []u8 = nil, allocator := context.allocator) -> (Private_Key, Error)"
     brief: "Parses an OpenSSH private key with optional passphrase decryption."
@@ -107,7 +107,7 @@ api:
     brief: "Connects a blocking SSH client over TCP and completes key exchange."
     example: |
       conn, err := ssh.dial_tcp(ep, ssh.Transport_Config{role = .Client})
-      if err == .None { defer ssh.conn_close(conn) }
+      defer if err == .None { ssh.conn_close(conn) }
   - name: "accept_tcp"
     sig: "accept_tcp :: proc(listen_sock: net.TCP_Socket, cfg: Transport_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
     brief: "Accepts a TCP socket and completes server-side key exchange."
@@ -170,4 +170,52 @@ example: |
 
   // Blocking driver: authenticate and run a command on an endpoint.
   res, err := ssh.run(ep, "user", auth, verify_host_key, "uname -a")
-  _ = res; _ = err
+  _ = res
+  _ = err
+ai:
+  purpose: "Implement SSH transport, keys, authentication, channels, agent codec and blocking or loop-driven client/server sessions."
+  use_when: "Use for SSH client or server protocol work, OpenSSH key and known_hosts handling, port forwarding requests, or high-level blocking command execution with explicit host-key verification."
+  not_when: "Not for host-based auth, OpenSSH certificates, PEM/PKCS#8 non-OpenSSH keys, agent forwarding, X11 or tun forwarding; use another SSH library when those features are required, and never disable host-key verification in production."
+  memory: "Transport is fixed inline state; Event.payload borrows recv_buf until the next feed. Key structs own no heap and public_key_destroy/private_key_destroy zero them. Channel_Manager and async sessions need their destroy procs; dial_tcp/accept_tcp return heap Conn freed by conn_close; run owns stdout/stderr. Known-host and key equality checks use constant-time comparison where implemented; packet parsing is not constant time."
+  errors: "Error: Need_More_Data, Output_Too_Small, Invalid_State, Protocol_Error, Strict_KEX_Violation, KEX_Failed, Unsupported_Algorithm, Bad_Packet_Length, Bad_MAC, Bad_Signature, Invalid_Key, Wrong_Passphrase, Invalid_Argument, Out_Of_Memory, Auth_Failed, Auth_Partial, Channel_Open_Failed, Channel_Closed, Channel_Full, Window_Exceeded, Agent_Error, IO_Error, Host_Key_Rejected or Channel_Request_Failed."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:net"
+    import "core:os"
+    import ssh "onaz:net/ssh"
+
+    verify_host :: proc(key_blob: []u8, user_data: rawptr) -> bool {
+    	expected := (^[]u8)(user_data)^
+    	return string(key_blob) == string(expected)
+    }
+
+    main :: proc() {
+    	password, found := os.lookup_env("SSH_PASSWORD", context.allocator)
+    	if !found {
+    		fmt.eprintln("set SSH_PASSWORD")
+    		return
+    	}
+    	defer delete(password, context.allocator)
+    	matched, expected, kerr := ssh.parse_known_hosts_line(`example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGNhfTXHhnmfLhSTMP/Njg0fo/LrWRDnqtKmhGiwnnr7`, "example.com")
+    	if kerr != .None || !matched {
+    		fmt.eprintln("bad known_hosts")
+    		return
+    	}
+    	res, err := ssh.run(net.Endpoint{address = net.IP4_Loopback, port = 22}, "user",
+    		ssh.Client_Auth{kind = .Password, password = password}, verify_host, "uname -a",
+    		verify_user_data = &expected)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer delete(res.stdout)
+    	defer delete(res.stderr)
+    	fmt.print(string(res.stdout))
+    }
+  mistakes:
+    - "Skipping host-key verification -> always pass verify_host_key or a pinned known_hosts key; a nil verifier is rejected unless explicitly bypassed."
+    - "Expecting transport_feed to allocate packets that outlive the next call -> copy Event.payload or packets before feeding more bytes."
+    - "Leaking blocking or async sessions -> call conn_close, channel_manager_destroy and the matching async destroy procs on every path."

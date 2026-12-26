@@ -5,7 +5,8 @@ pure Odin. The permutation is Keccak-f[1600] with XKCP's `bebigokimisa`
 lane complementing, 8-NOT chi formulas, in-place theta/rho/pi/chi rounds
 through one temporary lane, and four-round unrolling; absorption uses
 whole 64-bit lanes through `core:encoding/endian`, so big-endian targets
-stay correct through `u64le` loads/stores. No C, no allocation, no table.
+stay correct through `u64le` loads/stores. No C, no allocation and no
+external dependency.
 
 ## API
 

@@ -52,18 +52,19 @@ api:
     details: >-
       Draws random bytes with core:crypto.rand_bytes up to
       GENERATE_ATTEMPTS (128) times until secret_key_verify succeeds; returns
-      Random_Failed on exhaustion and wipes rejected key bytes. Caller should
-      wipe with secret_key_zero.
+      Random_Failed on exhaustion and zeroes the buffer before returning.
+      Caller should wipe the result with secret_key_zero.
     example: |
       seckey, err := secp.secret_key_generate(&ctx)
-      if err == .None { defer secp.secret_key_zero(&seckey) }
+      defer if err == .None { secp.secret_key_zero(&seckey) }
   - name: "sign"
     sig: "sign :: proc(ctx: ^Context, msg_hash: [32]u8, seckey: Secret_Key) -> (Signature, Error)"
     brief: "Produces a deterministic low-S ECDSA signature."
     details: >-
-      RFC 6979 deterministic ECDSA over the 32-byte message hash using the
-      shim's opaque nonce function; normalizes to low-S and returns invalid
-      errors for zero/invalid secret keys. Signature is compact r||s [64]u8.
+      RFC 6979 deterministic ECDSA over the 32-byte message hash using
+      libsecp256k1's default nonce function; normalizes to low-S and returns
+      invalid errors for zero/invalid secret keys. Signature is compact
+      r||s [64]u8.
     example: |
       sig, err := secp.sign(&ctx, msg_hash, seckey)
       if err == .None { _ = secp.verify(&ctx, msg_hash, sig, pub[:]) }
@@ -86,7 +87,7 @@ api:
       writing partial output. Caller wipes result.
     example: |
       child, err := secp.secret_key_tweak_add(&ctx, parent, tweak)
-      if err == .None { defer secp.secret_key_zero(&child) }
+      defer if err == .None { secp.secret_key_zero(&child) }
   - name: "public_key_tweak_add"
     sig: "public_key_tweak_add :: proc(ctx: ^Context, pub: Public_Key_Compressed, tweak: [32]u8) -> (Public_Key_Compressed, Error)"
     brief: "Adds a BIP-32 tweak to a compressed public key."
@@ -95,7 +96,8 @@ api:
       or Invalid_Public_Key on failure without partial writes.
     example: |
       child_pub, err := secp.public_key_tweak_add(&ctx, pub, tweak)
-      _ = child_pub; _ = err
+      _ = child_pub
+      _ = err
   - name: "ecdh"
     sig: "ecdh :: proc(ctx: ^Context, pub: []u8, seckey: Secret_Key) -> ([32]u8, Error)"
     brief: "Computes the ECDH shared secret hash."
@@ -105,7 +107,7 @@ api:
       Ecdh_Failed/Invalid_Public_Key on failure; wipe the shared secret.
     example: |
       shared, err := secp.ecdh(&ctx, peer_pub, seckey)
-      if err == .None { defer mem.zero_explicit(&shared, size_of(shared)) }
+      defer if err == .None { mem.zero_explicit(&shared, size_of(shared)) }
 example: |
   import secp "onaz:crypto/secp256k1"
 
@@ -117,3 +119,44 @@ example: |
       // derive public key, sign or verify hashes
       _ = seckey
   }
+ai:
+  purpose: "Provide a low-level secp256k1 binding for key handling, ECDSA, recovery, BIP-32 tweaks and ECDH."
+  use_when: "Use as the curve engine under secp256k1 wallet, signature or BIP-32 code after building the native libsecp256k1 archive or WASM object."
+  not_when: "Not for Ed25519, Schnorr/MuSig or generic hash signing, and not for storing secrets; use core:crypto/ed25519, onaz:crypto/bip32 or a key vault, and do not use unsupported platforms."
+  memory: "Context owns a native handle and must be released with context_destroy; its zero value is invalid but destroy is idempotent. Secret_Key and tweak inputs are copied by value; wipe secrets with secret_key_zero and wipe ECDH output with mem.zero_explicit. Public keys, signatures and messages are plain values."
+  errors: "Error: None, Unsupported_Platform, Context_Create_Failed, Context_Invalid, Random_Failed, Invalid_Secret_Key, Invalid_Public_Key, Invalid_Tweak, Invalid_Signature, High_S, Invalid_Recovery_Id, Sign_Failed, Recover_Failed or Ecdh_Failed. Verify helpers return bool false."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import secp "onaz:crypto/secp256k1"
+
+    main :: proc() {
+    	ctx, cerr := secp.context_create(false)
+    	if cerr != .None {
+    		fmt.eprintln(cerr)
+    		return
+    	}
+    	defer secp.context_destroy(&ctx)
+    	seckey: secp.Secret_Key
+    	seckey[31] = 1 // Test key: scalar 1, not a production secret.
+    	defer secp.secret_key_zero(&seckey)
+    	pub, perr := secp.public_key_create_compressed(&ctx, seckey)
+    	if perr != .None {
+    		fmt.eprintln(perr)
+    		return
+    	}
+    	msg_hash := [32]u8{}
+    	sig, serr := secp.sign(&ctx, msg_hash, seckey)
+    	if serr != .None {
+    		fmt.eprintln(serr)
+    		return
+    	}
+    	ok := secp.verify(&ctx, msg_hash, sig, pub[:])
+    	fmt.printf("%x %v\n", pub, ok)
+    }
+  mistakes:
+    - "Using a zero Context or forgetting context_destroy -> create it with context_create and pair every success with defer context_destroy."
+    - "Signing with a weak or unverified scalar -> use secret_key_generate or verify bytes with secret_key_verify, and normalise to low-S."
+    - "Expecting verification to panic on malformed input -> validate or check bool false and Error values; wipe secret material afterward."

@@ -54,4 +54,49 @@ example: |
   verr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{
       domain = "example.com", nonce = "32891756",
   }, context.allocator)
-  _ = formatted; _ = err; _ = ferr; _ = serr; _ = verr
+  _ = formatted
+  _ = err
+  _ = ferr
+  _ = serr
+  _ = verr
+ai:
+  purpose: "Parse, format, sign and verify EIP-4361 Sign-In with Ethereum messages, including EIP-1271 and ERC-6492 verification."
+  use_when: "Use for login message parsing or byte-exact formatting, EOA signature verification, contract-wallet EIP-1271 checks and ERC-6492 counterfactual signatures through an EVM client."
+  not_when: "Not for generic EIP-712 typed data, arbitrary personal_sign hashing or wallet key management; use chain/evm/eip712, chain/evm/signer and chain/wallet for those."
+  memory: "parse returns a Message with owned strings; release it with message_destroy. format returns an owned string; delete it with the same allocator. verify and verify_with_client allocate temporary parse state internally and clean it. verify_with_client borrows the client and signature bytes; generate_nonce returns a caller-owned string."
+  errors: "Error is an enum covering parse failures such as Empty_Message, Invalid_Header, Invalid_Scheme, Invalid_Domain, Invalid_Address, Invalid_Statement, Invalid_Uri, Invalid_Version, Invalid_Chain_Id, Invalid_Nonce, Invalid_Time_Format, Invalid_Request_Id and Invalid_Resource, plus claim and time failures Domain_Mismatch, Nonce_Mismatch, Chain_Id_Mismatch, Address_Mismatch, Expired, Not_Yet_Valid, Invalid_Signature, Signature_Mismatch, Crypto_Error, Signer_Error, Rpc_Error and Malformed_Response."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:time"
+    import signer "onaz:chain/evm/signer"
+    import siwe "onaz:chain/evm/siwe"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	addr, aerr := types.address_from_hex("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+    	if aerr != .None { return }
+    	msg := siwe.Message{
+    		domain = "example.com", address = addr, uri = "https://example.com/login",
+    		version = "1", chain_id = 1, nonce = "32891756", issued_at = "2021-09-30T16:25:24Z",
+    	}
+    	text, ferr := siwe.format(msg, context.allocator)
+    	if ferr != .None { return }
+    	defer delete(text, context.allocator)
+    	local, lerr := signer.from_hex("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80") // test key
+    	if lerr != .None { return }
+    	s: signer.Signer = local
+    	defer signer.signer_destroy(&s)
+    	sig, serr := siwe.sign(&s, msg, context.allocator)
+    	if serr != .None { return }
+    	opts := siwe.Verify_Options{domain = "example.com", nonce = "32891756"}
+    	err := siwe.verify(text, sig, time.unix(1633019124, 0), opts, context.allocator)
+    	fmt.println("verified:", err == .None)
+    }
+  mistakes:
+    - "Forgetting message_destroy after parse or delete after format -> both allocate owned strings; free them with the same allocator."
+    - "Choosing a verification time with subsecond confusion -> verification compares whole seconds; pick a fixed time inside the message validity window."
+    - "Treating verify as contract-wallet aware -> verify is EOA-only; use verify_with_client for EIP-1271 and ERC-6492 resolution."
+    - "Reusing a nonce or accepting short random strings -> generate_nonce returns 32 hex characters from 16 random bytes satisfying EIP-4361."

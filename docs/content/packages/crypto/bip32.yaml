@@ -32,7 +32,7 @@ api:
       with key_wipe after use.
     example: |
       master, err := bip32.master_from_seed(&ctx, seed)
-      if err == .None { defer bip32.key_wipe(&master) }
+      defer if err == .None { bip32.key_wipe(&master) }
   - name: "derive_child"
     sig: "derive_child :: proc(ctx: ^secp.Context, key: Extended_Key, index: u32) -> (Extended_Key, Error)"
     brief: "Performs one CKD step on an extended key."
@@ -43,18 +43,18 @@ api:
       returns Invalid_Key; intermediate secrets are wiped.
     example: |
       child, err := bip32.derive_child(&ctx, master, 0x8000002c)
-      if err == .None { defer bip32.key_wipe(&child) }
+      defer if err == .None { bip32.key_wipe(&child) }
   - name: "derive_path"
     sig: "derive_path :: proc(ctx: ^secp.Context, key: Extended_Key, path: string) -> (Extended_Key, Error)"
     brief: "Derives a key along a path such as m/44'/60'/0'/0/0."
     details: >-
       Parses m/... segments with ' / h / H hardened suffixes, checking
       overflow and hardened-from-public rules, and applies derive_child
-      sequentially. parse_path can be used separately for index arrays; each
-      intermediate key is wiped as it is replaced.
+      sequentially. parse_path can be used separately for index arrays;
+      private intermediate keys are wiped as they are replaced.
     example: |
       account, err := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
-      if err == .None { defer bip32.key_wipe(&account) }
+      defer if err == .None { bip32.key_wipe(&account) }
   - name: "evm_account_key"
     sig: "evm_account_key :: proc(ctx: ^secp.Context, seed: []u8, index: u32) -> ([32]u8, Error)"
     brief: "Derives the Ethereum account secret key at a standard BIP-44 index."
@@ -64,7 +64,7 @@ api:
       mem.zero_explicit; intermediate keys are wiped.
     example: |
       secret, err := bip32.evm_account_key(&ctx, seed, 0)
-      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      defer if err == .None { mem.zero_explicit(&secret, size_of(secret)) }
   - name: "to_string"
     sig: "to_string :: proc(key: Extended_Key, allocator := context.allocator) -> string"
     brief: "Serializes an extended key to an xprv or xpub Base58Check string."
@@ -75,7 +75,7 @@ api:
       non-allocating formatting and from_string to parse.
     example: |
       xpub := bip32.to_string(account)
-      if len(xpub) > 0 { defer delete(xpub) }
+      defer if len(xpub) > 0 { delete(xpub) }
   - name: "serialize"
     sig: "serialize :: proc(key: Extended_Key) -> [78]u8"
     brief: "Serializes an extended key to its 78-byte payload."
@@ -86,7 +86,8 @@ api:
     example: |
       payload := bip32.serialize(account)
       parsed, err := bip32.deserialize(&ctx, payload)
-      _ = parsed; _ = err
+      _ = parsed
+      _ = err
   - name: "deserialize"
     sig: "deserialize :: proc(ctx: ^secp.Context, data: [78]u8) -> (Extended_Key, Error)"
     brief: "Parses a 78-byte extended key payload."
@@ -97,7 +98,8 @@ api:
       and validates curve data via ctx.
     example: |
       key, err := bip32.deserialize(&ctx, raw78)
-      _ = key; _ = err
+      _ = key
+      _ = err
 example: |
   import secp "onaz:crypto/secp256k1"
   import bip32 "onaz:crypto/bip32"
@@ -107,4 +109,41 @@ example: |
   master, err := bip32.master_from_seed(&ctx, seed)
   account, aerr := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
   xpub := bip32.to_string(account)
-  _ = err; _ = aerr; _ = xpub
+  _ = err
+  _ = aerr
+  _ = xpub
+ai:
+  purpose: "Derive BIP-32/BIP-44 secp256k1 hierarchical keys and serialize xprv/xpub extended keys."
+  use_when: "Use for secp256k1 HD wallets and Ethereum account derivation from a BIP-39 seed, including hardened and non-hardened paths."
+  not_when: "Not for Ed25519 derivation, mnemonic generation or encrypted key storage; use onaz:crypto/slip10, onaz:crypto/bip39 and onaz:crypto/vault for those jobs."
+  memory: "Extended_Key is returned by value and wiped with bip32.key_wipe; wipe evm_account_key results with mem.zero_explicit. to_string allocates a caller-owned string; parse_path and to_string_buf use caller buffers. Extended_Key zero value is invalid."
+  errors: "Error: None, Invalid_Seed_Length, Invalid_Key, Invalid_Path, Hardened_From_Public, Depth_Overflow, Invalid_Serialization, Invalid_Checksum, Buffer_Too_Small or Crypto_Failed. A nil secp256k1 context yields Crypto_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import bip32 "onaz:crypto/bip32"
+    import secp "onaz:crypto/secp256k1"
+
+    main :: proc() {
+    	ctx, cerr := secp.context_create(false)
+    	if cerr != .None { return }
+    	defer secp.context_destroy(&ctx)
+    	seed := [16]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+    	master, merr := bip32.master_from_seed(&ctx, seed[:])
+    	if merr != .None { return }
+    	defer bip32.key_wipe(&master)
+    	account, aerr := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
+    	if aerr != .None { return }
+    	defer bip32.key_wipe(&account)
+    	xpub := bip32.to_string(account)
+    	if len(xpub) > 0 {
+    		defer delete(xpub)
+    		fmt.println(xpub)
+    	}
+    }
+  mistakes:
+    - "Using a zero Extended_Key or skipping key_wipe -> derive from a real seed and wipe every returned key with bip32.key_wipe."
+    - "Trying non-hardened derivation from a public key -> hardened indexes need the private key; keep the key private or use hardened derivation."
+    - "Confusing BIP-39 mnemonics with BIP-32 keys -> run bip39.to_seed first, then master_from_seed and derive_path."

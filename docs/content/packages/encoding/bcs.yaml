@@ -37,7 +37,7 @@ api:
       pointers, maps, floats, runes and cstrings with Unsupported_Type.
     example: |
       data, err := bcs.marshal(Value{urgent = true, amount = 0x1234, memo = "sui"})
-      if err == .None { defer delete(data) }
+      defer if err == .None { delete(data) }
   - name: "unmarshal"
     sig: "unmarshal :: proc(data: []u8, ptr: ^$T, allocator := context.allocator) -> Error"
     brief: "Decodes canonical BCS bytes into a typed Odin value."
@@ -49,7 +49,7 @@ api:
     example: |
       var: Value
       err := bcs.unmarshal(data, &var)
-      if err == .None { defer delete(var.memo) }
+      defer if err == .None { delete(var.memo) }
   - name: "encoder_init"
     sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
     brief: "Initializes a low-level BCS encoder."
@@ -84,7 +84,8 @@ api:
       d := bcs.decoder_init(bcs.encoder_bytes(&e))
       id, _ := bcs.get_u64(&d)
       label, _ := bcs.get_string(&d)
-      _ = id; _ = label
+      _ = id
+      _ = label
   - name: "get_u64"
     sig: "get_u64 :: proc(d: ^Decoder) -> (u64, Error)"
     brief: "Reads a little-endian u64; get_u8..u256 and get_i8..i128 are siblings."
@@ -96,7 +97,8 @@ api:
     brief: "Reads a canonical ULEB128 u32; non-canonical or overflowing forms error."
     example: |
       v, err := bcs.get_uleb128(&d)
-      _ = v; _ = err
+      _ = v
+      _ = err
   - name: "finish"
     sig: "finish :: proc(d: ^Decoder) -> Error"
     brief: "Requires the decoder to be fully consumed (Trailing_Bytes otherwise)."
@@ -119,3 +121,38 @@ example: |
           defer delete(var.memo)
       }
   }
+ai:
+  purpose: "Pure-Odin Binary Canonical Serialization codec for Sui/Aptos structs, enums, options, sequences and fixed arrays with strict decoding."
+  use_when: "Use to encode or decode BCS values, build low-level canonical byte streams, or reject non-canonical ULEB128, invalid bool/option/UTF-8 and trailing bytes."
+  not_when: "Not for self-describing JSON/YAML/TOML, RLP or Ethereum ABI; use those format packages."
+  memory: "marshal returns caller-owned []u8 to delete; unmarshal allocates strings and slices into the provided allocator which the caller owns and must free, while errors free partial allocations and zero the target. Low-level Encoder owns a dynamic buffer destroyed with encoder_destroy; Decoder borrows input."
+  errors: "Error is an enum with Input_Too_Short, Trailing_Bytes, Invalid_Boolean, Invalid_Option_Tag, Invalid_UTF8, Invalid_Variant, Non_Canonical_ULEB128, ULEB128_Overflow, Sequence_Too_Long, Length_Overflow, Max_Depth_Exceeded, Buffer_Too_Small, Unsupported_Type, Missing_Value and Invalid_Target."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:encoding/bcs"
+
+    Record :: struct {
+    	urgent: bool,
+    	amount: u64,
+    	memo:   string,
+    	parent: Maybe(u64),
+    }
+
+    main :: proc() {
+    	value := Record{urgent = true, amount = 0x1234, memo = "sui", parent = u64(7)}
+    	encoded, err := bcs.marshal(value)
+    	if err != .None { return }
+    	defer delete(encoded)
+    	decoded: Record
+    	if uerr := bcs.unmarshal(encoded, &decoded); uerr != .None { return }
+    	defer delete(decoded.memo)
+    	fmt.printf("%d %s %d\n", decoded.amount, decoded.memo, len(encoded))
+    }
+  mistakes:
+    - "Forgetting to free decoded strings or slices -> unmarshal allocates owned data; delete fields before return or use an arena."
+    - "Using maps or floats in BCS structs -> unsupported types return Unsupported_Type; use integers, bools, strings/bytes, sequences, fixed arrays, Maybe or unions."
+    - "Reordering union variants on the wire -> variant indices follow Odin union declaration order; keep declaration order stable for compatibility."
+    - "Ignoring trailing bytes on decode -> unmarshal requires exact input consumption and returns Trailing_Bytes."

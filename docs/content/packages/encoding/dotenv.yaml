@@ -72,7 +72,8 @@ api:
       is None, Io_Error, Syntax_Error, Env_Error or Alloc_Error.
     example: |
       applied, err := dotenv.load_file(".env", dotenv.DEFAULT_OPTIONS, override = false)
-      _ = applied; _ = err
+      _ = applied
+      _ = err
   - name: "apply_to_env"
     sig: "apply_to_env :: proc(doc: ^Document, override := false) -> (int, os.Error)"
     brief: "Writes document entries into the process environment with os.set_env."
@@ -86,7 +87,7 @@ api:
       string. Output owned by allocator.
     example: |
       out, aerr := dotenv.encode(&doc, allocator)
-      if aerr == nil { defer delete(out, allocator) }
+      defer if aerr == nil { delete(out, allocator) }
   - name: "get"
     sig: "get :: proc(doc: ^Document, key: string) -> (string, bool)"
     brief: "Returns the expanded value for key; get_or/has/entries are siblings."
@@ -97,7 +98,10 @@ api:
     example: |
       port, perr := dotenv.get_int(&doc, "PORT")
       debug, berr := dotenv.get_bool(&doc, "DEBUG")
-      _ = port; _ = perr; _ = debug; _ = berr
+      _ = port
+      _ = perr
+      _ = debug
+      _ = berr
   - name: "document_destroy"
     sig: "document_destroy :: proc(doc: ^Document)"
     brief: "Frees every string, entry slice, index map and error key owned by doc."
@@ -110,5 +114,37 @@ example: |
       host, _ := dotenv.get(&doc, "HOST")
       port, _ := dotenv.get_int(&doc, "PORT")
       url, _ := dotenv.get(&doc, "URL")
-      _ = host; _ = port; _ = url
+      _ = host
+      _ = port
+      _ = url
   }
+ai:
+  purpose: "Sans-I/O .env parser, variable expander, canonical encoder, typed getters and native file/process-environment helpers."
+  use_when: "Use to parse .env text or files with quoting and POSIX-style expansion, read typed values, render canonical .env output or apply variables to the process environment."
+  not_when: "Not general config for nested JSON/YAML/TOML or shell execution; use encoding/njson, encoding/yaml, encoding/toml or a shell runner for those."
+  memory: "parse_string, parse_bytes and parse_into allocate a Document owning entry keys, values and index; release with document_destroy. encode returns an owned string to delete with allocator. Getters return borrowed strings or values; fallback callbacks and fallback_data are borrowed. Native file helpers read into Document and apply_to_env mutates process environment."
+  errors: "Parse_Error carries kind, line, column, key and message; Error_Kind covers Io_Error, Too_Large, Too_Many_Entries, Duplicate_Key, Invalid_Key, Missing_Equals, Invalid_Value, Unterminated_Quote, Invalid_Escape, Invalid_Expansion, Missing_Variable, Expansion_Depth, Expansion_Cycle and Export_Not_Allowed. Value_Error covers Missing, Invalid and Overflow; Load_Error covers file, syntax, environment and allocation failures."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import dotenv "onaz:encoding/dotenv"
+
+    main :: proc() {
+    	src := "HOST=localhost\nPORT=8080\nURL=http://$HOST:$PORT\n"
+    	doc, err := dotenv.parse_string(src)
+    	if err.kind != .None { return }
+    	defer dotenv.document_destroy(&doc)
+    	host, _ := dotenv.get(&doc, "HOST")
+    	port, _ := dotenv.get_int(&doc, "PORT")
+    	text, eerr := dotenv.encode(&doc)
+    	if eerr != nil { return }
+    	defer delete(text)
+    	fmt.println(host, port, len(text))
+    }
+  mistakes:
+    - "Executing shell substitutions from .env values -> expansion supports ${VAR...} only; $(...) stays literal and is never executed."
+    - "Forgetting document_destroy after parse -> documents own cloned entries and index; destroy with the same allocator on every path."
+    - "Relying on duplicate overwrite when policy forbids it -> set Options.reject_duplicates and allow_export per policy; defaults overwrite in place and allow export."
+    - "Assuming parse_into partially mutates on error -> parse_into leaves the existing document unchanged when the new source fails."

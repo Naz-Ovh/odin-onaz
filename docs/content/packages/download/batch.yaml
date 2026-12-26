@@ -23,19 +23,19 @@ api:
     brief: "Trims an address and prepends http:// when needed."
     example: |
       addr, err := batch.normalize("www.site.com/a*.jpg")
-      if err == .None { defer delete(addr, context.allocator) }
+      defer if err == .None { delete(addr, context.allocator) }
   - name: "name_pattern"
     sig: "name_pattern :: proc(name: string, allocator := context.allocator) -> (string, Batch_Error)"
     brief: "Derives the file-name pattern from a batch address."
     example: |
       pat, err := batch.name_pattern("archive.tar.gz")
-      if err == .None { defer delete(pat, context.allocator) }
+      defer if err == .None { delete(pat, context.allocator) }
   - name: "batch_url"
     sig: "batch_url :: proc(b: Batch, allocator := context.allocator) -> (string, Batch_Error)"
     brief: "Returns the normalized address used for downloading."
     example: |
       url, err := batch.batch_url(b)
-      if err == .None { defer delete(url, context.allocator) }
+      defer if err == .None { delete(url, context.allocator) }
   - name: "check"
     sig: "check :: proc(b: Batch) -> Batch_Error"
     brief: "Validates address, wildcard, and range count without allocation."
@@ -48,7 +48,7 @@ api:
       Each Item owns token and url strings; free with destroy_items.
     example: |
       list, err := batch.items(b, context.allocator)
-      if err == .None { defer batch.destroy_items(list, context.allocator) }
+      defer if err == .None { batch.destroy_items(list, context.allocator) }
   - name: "destroy_items"
     sig: "destroy_items :: proc(list: []Item, allocator := context.allocator)"
     brief: "Frees items and their strings."
@@ -59,7 +59,7 @@ api:
     brief: "Builds first, second, and last preview addresses."
     example: |
       prev, err := batch.preview(b, context.allocator)
-      if err == .None { defer batch.destroy_preview(prev, context.allocator) }
+      defer if err == .None { batch.destroy_preview(prev, context.allocator) }
   - name: "destroy_preview"
     sig: "destroy_preview :: proc(p: Preview, allocator := context.allocator)"
     brief: "Frees preview strings."
@@ -70,4 +70,32 @@ example: |
 
   b := batch.Batch{address = "http://site/img*.jpg", range = batch.Numbers{from = 1, to = 10, width = 3}}
   list, err := batch.items(b, context.allocator)
-  if err == .None { defer batch.destroy_items(list, context.allocator) }
+  defer if err == .None { batch.destroy_items(list, context.allocator) }
+ai:
+  purpose: "Expand IDM-style batch download addresses with numeric or letter wildcard ranges and preview the generated URLs."
+  use_when: "Use when validating a batch-download address, expanding its wildcard into item URLs, deriving file-name patterns, or showing preview URLs before downloading."
+  not_when: "Not for fetching URLs, parsing web pages or choosing media qualities; use onaz:net/http, onaz:download/detect or your downloader for those."
+  memory: "normalize, name_pattern and batch_url return owned strings freed with delete(s, allocator). items returns an owned []Item slice whose token and url strings are owned together; free with destroy_items using the same allocator. preview returns owned strings freed with destroy_preview. Batch.address and Range values are borrowed."
+  errors: "Batch_Error is an enum: None, Invalid_Url, No_Asterisk, Too_Many, Invalid_Range, Out_Of_Memory. check runs without allocating; normalize, items and preview return the same error kinds."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:download/batch"
+
+    main :: proc() {
+    	b := batch.Batch{
+    		address = "http://site/img*.jpg",
+    		range = batch.Numbers{from = 1, to = 3, width = 3},
+    	}
+    	if err := batch.check(b); err != .None { return }
+    	list, lerr := batch.items(b)
+    	if lerr != .None { return }
+    	defer batch.destroy_items(list)
+    	fmt.println(list[0].url, list[2].url)
+    }
+  mistakes:
+    - "Calling items on an unchecked huge range -> call check first; spans over MAX_SPAN return Too_Many. preview only allocates the first, second and last URL."
+    - "Leaving the Range union unset -> a zero Range behaves as Numbers{0, 0, 0} and produces one URL; set Numbers or Letters explicitly."
+    - "Deleting only the item slice and leaking each token/url -> call destroy_items(list, allocator) to release the strings and the slice."

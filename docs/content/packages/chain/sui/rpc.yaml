@@ -3,16 +3,14 @@ name: "sui_rpc"
 path: "lib/chain/sui/rpc"
 brief: "Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow."
 details: >-
-  Legacy Sui JSON-RPC 2.0 client over onaz:net/jsonrpc and
-  onaz:chain/sui/core, following Sui JSON-RPC OpenRPC and @mysten/sui.
-  Provides typed balances/coins/objects/chain-info reads, dry run and
-  execute of BCS transactions, paged event queries, gas coin selection,
-  pay_sui_and_execute composition (reference gas price, coin selection,
-  pay_sui, BCS encode, dry run, sign, execute) and transaction waiting with
-  polling. Transports are tagged unions (HTTP, mock, custom) with no
-  vtables or global state. Secrets are never logged; pay_sui_and_execute
-  wipes its local keypair copy on every path. Error unions and owned results
-  have matching destroy procs.
+  Legacy Sui JSON-RPC 2.0 client for balances, coins, objects, chain info,
+  dry run and execution of BCS transactions, paged event queries, gas coin
+  selection, transaction waiting with polling, and the pay_sui_and_execute
+  composition (reference gas price, coin selection, pay_sui, BCS encode,
+  dry run, sign, execute). Transports are HTTP, offline mock table and custom
+  callback with no vtables or global state. Secrets are never logged;
+  pay_sui_and_execute wipes its local keypair copy on every path. Error
+  unions and owned results have matching destroy procs.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -21,7 +19,7 @@ guide: "chain-sui"
 highlights:
   - "Typed balance, coin, object, transaction, event, and dry-run/execute calls with owned result types."
   - "One-call pay_sui_and_execute performs gas price lookup, coin selection, pay_sui, dry run, sign, and execute."
-  - "HTTP, mock, and custom transports, strict parsers, request builders, and result decoders."
+  - "HTTP, mock, and custom callback transports, strict response validation, request builders, and result decoders."
 api:
   - name: "client_init"
     sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
@@ -60,3 +58,36 @@ example: |
       return
   }
   defer rpc.balance_destroy(&bal)
+ai:
+  purpose: "Legacy Sui JSON-RPC 2.0 client for balances, coins, objects, transactions, dry run, execution, event queries, gas selection and one-call payment."
+  use_when: "Use for typed Sui JSON-RPC reads and writes over HTTP, offline tests with Mock_Transport or Custom_Transport, the composed pay_sui_and_execute flow and transaction waiting."
+  not_when: "Not for BCS transaction encoding or key derivation outside the composed flow; use chain/sui/core directly for custom transactions and chain/wallet for storage."
+  memory: "client_init owns the transport and must be paired with client_destroy. Returned result structs and slices own strings and data; release them with matching destroy procs such as balance_destroy, object_response_destroy, event_page_destroy and transaction_block_result_destroy. error_destroy frees owned Rpc_Error message and data. Request options and filters are borrowed; pay_sui_and_execute wipes its local keypair copy."
+  errors: "Error is a union of Transport_Error, Rpc_Error, Decode_Error, sui.Error and Operation_Error. Operation_Error covers Insufficient_Balance, Dry_Run_Failed, Wait_Timeout and Overflow; Rpc_Error carries owned message and data; Decode_Error covers malformed responses, numbers, addresses, digests, Base64 and missing fields."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import rpc "onaz:chain/sui/rpc"
+    import sui "onaz:chain/sui/core"
+
+    main :: proc() {
+    	// Testnet endpoint: examples only.
+    	c := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))
+    	defer rpc.client_destroy(&c)
+    	owner, aerr := sui.address_from_hex("0xa2d14fad60c56049ecf75246a481934691214ce413e6a8ae2fe6834c173a6133")
+    	if aerr != .None { return }
+    	bal, err := rpc.get_balance(&c, owner)
+    	if err != nil {
+    		rpc.error_destroy(&err)
+    		return
+    	}
+    	defer rpc.balance_destroy(&bal)
+    	fmt.println("total:", bal.total_balance)
+    }
+  mistakes:
+    - "Ignoring Object_Response.error -> get_object reports a missing object in the result error field instead of returning an RPC Error."
+    - "Forgetting to destroy results or error data -> pair every result with its destroy proc and call error_destroy on Error values that may carry Rpc_Error."
+    - "Reusing a client after client_destroy -> client_destroy closes and frees transport state; create a new Client for further calls."
+    - "Expecting wait_for_transaction to retry every RPC failure -> it retries only not-found RPC errors and returns other errors immediately or Wait_Timeout."

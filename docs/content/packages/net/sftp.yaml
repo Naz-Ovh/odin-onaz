@@ -8,7 +8,7 @@ details: >-
   threads, clocks or files. The Client has a preallocated slot pipeline
   (default depth 64) using (generation << 16) | slot_index IDs for O(1)
   matching with zero per-request or per-feed allocation. All v3 request
-  writers and 11 @openssh.com extensions are supported. Drivers cover a
+  writers and 11 extensions are supported. Drivers cover a
   blocking SSH subsystem session and an async onaz:net/loop client and
   server bridge; an optional portable core:os file server supports a
   sandbox root and generational handles. High-tier upload/download and
@@ -43,7 +43,9 @@ api:
     brief: "Writes an SSH_FXP_OPEN request into the caller send buffer."
     example: |
       n, id, err := sftp.write_open(&c, send_buf, "/tmp/a", {.Read}, {})
-      _ = n; _ = id; _ = err
+      _ = n
+      _ = id
+      _ = err
   - name: "write_read"
     sig: "write_read :: proc(c: ^Client, send_buf: []byte, handle: []byte, offset: u64, length: u32, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
     brief: "Writes an SSH_FXP_READ request for a handle range."
@@ -90,7 +92,7 @@ api:
   - name: "ssh_session_open"
     sig: "ssh_session_open :: proc(s: ^SSH_Session, conn: ^ssh.Conn, cfg := Client_Config{}, allocator := context.allocator) -> Error"
     brief: "Opens an SSH session channel, requests subsystem sftp and runs FXP handshake and limits discovery."
-    details: "Pair with ssh_session_close; session_* wrappers cover open/close/read/write/stat/readdir/mkdir/remove/rename/realpath."
+    details: "Pair with ssh_session_close; session_* wrappers cover open_file/opendir/close_handle/stat/lstat/mkdir/rmdir/remove/rename/readdir/realpath."
     example: |
       sess: sftp.SSH_Session
       sftp.ssh_session_open(&sess, conn) or_return
@@ -110,7 +112,8 @@ api:
     details: "Transfer_Options sets block_size, max_in_flight (clamped to negotiated limits and packet capacity) and resume."
     example: |
       stats, err := sftp.upload_file(&sess, "local.bin", "/remote.bin")
-      _ = stats; _ = err
+      _ = stats
+      _ = err
   - name: "download_file"
     sig: "download_file :: proc(s: ^SSH_Session, remote_path, local_path: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
     brief: "Pipelined download of a remote file over an SSH SFTP session."
@@ -140,4 +143,37 @@ example: |
 
   // Client state machine packets, or high-tier transfers over an SSH SFTP session:
   stats, err := sftp.upload_file(&session, "local.bin", "/remote.bin")
-  _ = stats; _ = err
+  _ = stats
+  _ = err
+ai:
+  purpose: "Run SFTP v3 packet engines, optional portable filesystem servers, SSH/loop drivers and pipelined file transfers with explicit flow control."
+  use_when: "Use the sans-I/O client/server packet API over an existing byte stream or SSH channel for deterministic protocol control, or the blocking/loop drivers for file upload, download and directory transfer."
+  not_when: "Not for SSH transport/authentication setup in this package and not for non-SFTP file protocols; supply an onaz:net/ssh session or your own byte stream, and use the OS filesystem API directly when no protocol is involved."
+  memory: "Client allocates slots at client_init and frees them with client_destroy; Reply_Event and Server_Request slices borrow caller recv_buf until the next feed. FS_Server owns slots and root_dir and uses fs_server_destroy; SSH_Session owns its buffers and uses ssh_session_close; async clients/bridges have destroy procs. High-tier transfers allocate work buffers with the supplied allocator."
+  errors: "Error: None, Need_More_Data, Output_Too_Small, Invalid_State, Protocol_Error, Packet_Too_Large, Unsupported_Version, Pipeline_Full, Unknown_Request_Id, Server_Status, Unsupported_Extension, IO_Error, Invalid_Argument or Out_Of_Memory; Status_Code carries SFTP status replies."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:net/sftp"
+
+    main :: proc() {
+    	c: sftp.Client
+    	if err := sftp.client_init(&c, {}, context.allocator); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer sftp.client_destroy(&c)
+    	send_buf: [256]u8
+    	n, id, err := sftp.write_stat(&c, send_buf[:], "/hello.txt")
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.println(n, id)
+    }
+  mistakes:
+    - "Retaining Reply_Event or Server_Request slices after the next feed -> copy them first; they borrow the receive buffer."
+    - "Using client_write_* without respecting pipeline depth -> check Pipeline_Full and drain replies before submitting more requests."
+    - "Leaking driver resources -> call client_destroy, fs_server_destroy, ssh_session_close or the async destroy proc on every path."

@@ -52,4 +52,35 @@ example: |
       // use resolved EVM address
   }
   node, nerr := ens.namehash("vitalik.eth")
-  _ = node; _ = nerr; _ = addr
+  _ = node
+  _ = nerr
+  _ = addr
+ai:
+  purpose: "ENSIP-15 name normalization, EIP-137 namehash and labelhash, DNS wire encoding, resolver calldata and forward or reverse ENS lookups."
+  use_when: "Use to normalize ENS names, compute namehash or labelhash, encode DNS names, build resolver calldata or resolve forward and reverse ENS names through an EVM client."
+  not_when: "Not for generic RPC setup, non-ENS ABI encoding or signing; use chain/evm/rpc, chain/evm/abi and chain/evm/signer for those."
+  memory: "namehash and labelhash return fixed Hash values with no allocation. normalize, beautify and dns_encode return owned strings or byte slices to delete with the same allocator. High-level lookups return owned strings or address values; calldata builders return owned byte slices. The client is borrowed and must outlive the call."
+  errors: "Error is an enum with normalization failures such as Empty_Label, Label_Too_Long, Invalid_Label_Character, Disallowed_Character, Fenced_Leading, Mixed_Script and Whole_Script_Confusable, plus lookups such as Null_Client, Invalid_Response, Rpc_Transport_Error, Rpc_Server_Error, Resolver_Not_Found, Name_Not_Found, Forward_Mismatch and Stale_Response."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import ens "onaz:chain/evm/ens"
+
+    main :: proc() {
+    	name, err := ens.normalize("Vitalik.ETH", context.allocator)
+    	if err != .None { return }
+    	defer delete(name, context.allocator)
+    	node, herr := ens.namehash(name)
+    	if herr != .None { return }
+    	dns, derr := ens.dns_encode(name, context.allocator)
+    	if derr != .None { return }
+    	defer delete(dns, context.allocator)
+    	fmt.printf("%s %x %d\n", name, node, len(dns))
+    }
+  mistakes:
+    - "Hashing an unnormalized display name -> normalize first; namehash, labelhash and dns_encode enforce ENSIP-15 and label length limits."
+    - "Forgetting to delete owned strings and DNS bytes -> delete normalize, beautify and dns_encode results with their allocator."
+    - "Trusting a reverse record without verifying its forward address -> lookup_address forward-verifies and returns Forward_Mismatch on disagreement."
+    - "Calling a high-level lookup with a nil client -> return Null_Client; keep the client value stable while the call runs."

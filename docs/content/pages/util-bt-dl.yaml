@@ -115,7 +115,7 @@ blocks:
         ack, aok := dht.node_announce(&node, info_hash, 6881, seeds, 30 * time.Second)
         peers: []dht.Address
         pok := dht.node_get_peers(&node, info_hash, seeds, 30 * time.Second, &peers)
-        if pok { defer delete(peers, node.allocator) }
+        defer if pok { delete(peers, node.allocator) }
         _ = ack; _ = aok
 
         // Dual-stack options:
@@ -285,4 +285,4 @@ blocks:
           // items[i].token, items[i].url
         }
         prev, perr := batch.preview(b, context.allocator)
-        if perr == .None { defer batch.destroy_preview(prev, context.allocator) }
+        defer if perr == .None { batch.destroy_preview(prev, context.allocator) }

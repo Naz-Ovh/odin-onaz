@@ -48,7 +48,7 @@ api:
       Free the result with delete(html, allocator).
     example: |
       html, err := md.to_html("# Title\n\nBody")
-      if err == .None { defer delete(html, context.allocator) }
+      defer if err == .None { delete(html, context.allocator) }
   - name: "to_html_into"
     sig: "to_html_into :: proc(dst: ^[dynamic]u8, src: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> Error"
     brief: "Appends rendered HTML to a caller-owned byte buffer."
@@ -66,10 +66,41 @@ api:
       box-drawn tables. Free the result with delete(ansi, allocator).
     example: |
       ansi, err := md.to_ansi("**bold** and `code`", 80)
-      if err == .None { defer delete(ansi, context.allocator) }
+      defer if err == .None { delete(ansi, context.allocator) }
   - name: "to_ansi_into"
     sig: "to_ansi_into :: proc(dst: ^[dynamic]u8, src: string, width := 80, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> Error"
     brief: "Appends styled ANSI output to a caller-owned byte buffer."
     example: |
       err := md.to_ansi_into(&buf, src, 100)
       _ = err
+ai:
+  purpose: "Pure-Odin CommonMark plus GFM pull parser, zero-copy event stream, safe HTML renderer and ANSI terminal renderer."
+  use_when: "Use to parse Markdown into events, render safe HTML with raw HTML stripped and unsafe URLs filtered, or render ANSI terminal output with tables, task lists and styling."
+  not_when: "Not a replacement for a browser HTML sanitizer on arbitrary HTML; keep raw HTML disabled for untrusted input and use a dedicated sanitizer if raw HTML must pass."
+  memory: "parse_events returns an event slice owning only the event block and decoded strings; release with events_destroy. Text, code, links and titles borrow src when zero-copy. to_html and to_ansi return owned strings deleted with allocator; *_into append to caller-owned dynamic byte buffers."
+  errors: "Error is an enum with Limit_Exceeded when Options.max_nesting is exceeded and Out_Of_Memory; success is Error.None."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import md "onaz:text/markdown"
+
+    main :: proc() {
+    	src := "# Title\n\nHello **world**.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"
+    	events, err := md.parse_events(src)
+    	if err != .None { return }
+    	defer md.events_destroy(events)
+    	html, herr := md.to_html(src)
+    	if herr != .None { return }
+    	defer delete(html)
+    	ansi, aerr := md.to_ansi(src, 80)
+    	if aerr != .None { return }
+    	defer delete(ansi)
+    	fmt.printf("%d events, %d html bytes, %d ansi bytes\n", len(events), len(html), len(ansi))
+    }
+  mistakes:
+    - "Skipping events_destroy after parse_events -> decoded strings and the event allocation live in the event block; destroy with the same allocator."
+    - "Enabling allow_raw_html for untrusted Markdown -> safe mode strips raw HTML and empties unsafe URL schemes; keep it off in production renderers."
+    - "Using very deep nested lists without max_nesting -> max_nesting bounds recursion and returns Limit_Exceeded."
+    - "Calling to_ansi with zero or tiny width -> pass an explicit terminal width for wrapping; the default is 80 columns."

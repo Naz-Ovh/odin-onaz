@@ -119,3 +119,32 @@ example: |
           canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
       }
   }
+ai:
+  purpose: "Rasterize premultiplied-ARGB shapes, paths, strokes, gradients, text masks and scaled blits onto caller-owned pixels with damage tracking and tiles."
+  use_when: "Use when building a software UI or image pipeline over a caller pixel buffer: clipped rects, rounded rects, lines, path fills, strokes, gradients, blend modes, layers, tiles or damage rectangles."
+  not_when: "Not for GPU rendering, image file decoding or window creation; use onaz:gfx/image for codecs and onaz:platform for windows."
+  memory: "canvas_make borrows the caller pixel buffer; the Canvas allocates nothing in steady-state drawing. Paints and gradients borrow stop slices, mask/layer buffers and raster scratch are caller-owned, and Rect damage storage is caller-owned. Caller keeps the pixel buffer and any pushed masks/layers alive while used."
+  errors: "Most drawing procs are infallible and clip to the canvas bounds. damage_init/damage_add/damage_reset return Damage_Error: None, Bad_Input, Not_Initialized; damage_init rejects re-initializing live storage or empty storage."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+
+    main :: proc() {
+    	pixels: [32 * 32]u32
+    	c := canvas.canvas_make(pixels[:], 32, 32, 32)
+    	canvas.fill_rect(&c, {4, 4, 12, 8}, canvas.rgba(47, 129, 247, 255))
+    	canvas.stroke_line(&c, 2, 2, 30, 30, 1.5, canvas.rgba(255, 255, 255, 255))
+    	dirty: [8]canvas.Rect
+    	d: canvas.Damage
+    	if canvas.damage_init(&d, dirty[:], 32, 32) != .None { return }
+    	_ = canvas.damage_add(&d, {4, 4, 12, 8})
+    	fmt.println(len(canvas.damage_rects(&d)), pixels[4 * 32 + 4] != 0)
+    }
+  mistakes:
+    - "Drawing into a zero Canvas or a buffer smaller than stride*height -> wrap the full buffer with canvas_make first; zero Canvas is not usable."
+    - "Freeing or resizing the pixel buffer while a Canvas, Tile or pushed mask views it -> keep buffers alive until the Canvas and pushed levels are no longer used."
+    - "Using a clip rect for damage without resetting clips -> set/reset per damage rect and repaint only damage_rects; reset the tracker with damage_reset between frames."
+    - "Expecting width 0 in legacy stroke_path to draw a hairline -> width 0 draws nothing there; use stroke_path_paint for hairline strokes."

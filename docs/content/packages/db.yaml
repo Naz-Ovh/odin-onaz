@@ -204,7 +204,8 @@ api:
     example: |
       buf: [128]u8
       n, err := db.quote_ident_into(.Postgres, buf[:], "select")
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "quote_ident"
     sig: "quote_ident :: proc(driver: Driver, ident: string, allocator := context.allocator) -> (out: string, err: Error)"
     brief: "Allocating wrapper around quote_ident_into."
@@ -240,3 +241,37 @@ example: |
       defer db.rows_destroy(rows)
     }
   }
+ai:
+  purpose: "Thin shared SQL layer over PostgreSQL, MySQL, SQLite and Turso drivers with one Conn/Stmt/Row API, bound parameters, placeholder translation, transactions and strict struct scanning."
+  use_when: "Use when one SQL code path must run over PostgreSQL, MySQL, SQLite or Turso with bound parameters, transactions and savepoints, portable ? placeholders and typed scanning, or when switching engines at runtime."
+  not_when: "Not for engine-specific features such as PostgreSQL COPY/NOTIFY/pooling or direct low-tier native cursors; switch on Conn or use the driver package. Not for Redis."
+  memory: "Conn is a borrowed tagged union of native driver handles; open through a driver and close through db.close or the native handle exactly once. Rows owns native result memory and is freed with rows_destroy; Stmt owns native statement state freed with finalize; Struct_Plan frees with struct_plan_destroy; query struct results own fields freed with free_owned_struct or free_owned_structs. Params and SQL are borrowed."
+  errors: "Error is a unified enum mapped from each driver: protocol/auth/IO/pool errors, corrupt/unsupported/cache/page errors, syntax/query/transaction errors, strict scan errors Null_Into_Non_Null, Integer_Overflow, Type_Mismatch, Invalid_UTF8, Unknown_Column, Missing_Column, and No_Rows/Too_Many_Rows."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:db"
+    import sqlite "onaz:db/sqlite"
+
+    Row :: struct {
+    	id: i64 `db:"id"`,
+    }
+
+    main :: proc() {
+    	sqldb: sqlite.DB
+    	if sqlite.db_open_memory_rw(&sqldb) != .None { return }
+    	c := db.Conn(&sqldb)
+    	defer _ = db.close(c)
+    	if err := db.exec(c, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+    	if _, err := db.exec_params(c, "INSERT INTO t (name) VALUES (?)", db.Param("ada")); err != .None { return }
+    	row, qerr := db.query_one_struct(Row, c, "SELECT id FROM t WHERE name = ?", []db.Param{db.Param("ada")})
+    	if qerr != .None { return }
+    	fmt.println("rowid:", row.id)
+    }
+  mistakes:
+    - "Concatenating user values into SQL -> use Param values; PostgreSQL ? placeholders are translated to $N once while quoted and comment text is preserved."
+    - "Closing the native handle separately and also calling db.close -> Conn borrows the handle; keep one owner and close once."
+    - "Freeing results with delete instead of helpers -> use rows_destroy, finalize, struct_plan_destroy and free_owned_struct(s) with the same allocator."
+    - "Assuming engine-specific capabilities exist everywhere -> COPY/NOTIFY/pooling and per-row native features vary; switch on Conn or call the driver package directly."

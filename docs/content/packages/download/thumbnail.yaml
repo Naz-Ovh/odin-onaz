@@ -27,7 +27,7 @@ api:
       unsupported sites return "" with .None.
     example: |
       url, err := thumbnail.derive_thumbnail_url(page_url)
-      if err == .None && len(url) > 0 { defer delete(url, context.allocator) }
+      defer if err == .None && len(url) > 0 { delete(url, context.allocator) }
   - name: "fetch_and_store"
     sig: "fetch_and_store :: proc(cache_dir: string, download_id: u64, url: string, allocator: mem.Allocator = context.allocator) -> Error"
     brief: "Fetches a thumbnail once and stores it atomically in the cache."
@@ -44,7 +44,7 @@ api:
       .Corrupt_Cache. Free found images with gfx_image.image_free.
     example: |
       img, found, err := thumbnail.load_thumbnail(cache_dir, id)
-      if found { defer gfx_image.image_free(&img, context.allocator) }
+      defer if found { gfx_image.image_free(&img, context.allocator) }
       _ = err
   - name: "delete_thumbnail"
     sig: "delete_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> Error"
@@ -56,13 +56,13 @@ api:
     brief: "Encodes a canvas image into the compact cache format."
     example: |
       data, err := thumbnail.encode_image(img)
-      if err == .None { defer delete(data, context.allocator) }
+      defer if err == .None { delete(data, context.allocator) }
   - name: "decode_cached"
     sig: "decode_cached :: proc(data: []u8, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, Error)"
     brief: "Decodes cached image bytes."
     example: |
       img, err := thumbnail.decode_cached(data)
-      if err == .None { defer gfx_image.image_free(&img, context.allocator) }
+      defer if err == .None { gfx_image.image_free(&img, context.allocator) }
 example: |
   import gfx_image "onaz:gfx/image"
   import "onaz:download/thumbnail"
@@ -74,5 +74,34 @@ example: |
       _ = err2
   }
   img, found, lerr := thumbnail.load_thumbnail(cache_dir, download_id)
-  if found { defer gfx_image.image_free(&img, context.allocator) }
+  defer if found { gfx_image.image_free(&img, context.allocator) }
   _ = lerr
+ai:
+  purpose: "Derive YouTube thumbnail URLs, fetch and decode them once to a small tile, cache decoded pixels on disk and load or delete cached thumbnails."
+  use_when: "Use in a downloader UI to show a YouTube poster tile, store decoded premultiplied ARGB cache files and reload them without decoding images at paint time."
+  not_when: "Not for full-size image decoding, format conversion or video metadata; use onaz:gfx/image directly for general images."
+  memory: "derive_thumbnail_url returns an owned string freed with delete(url, allocator). fetch_and_store returns only an Error and writes a cache file. load_thumbnail returns an owned gfx_image.Canvas_Image freed with gfx_image.image_free. encode_image returns owned bytes to delete; decode_cached owns its returned image."
+  errors: "Error is an enum: None, Bad_Url, Http, Http_Status, Too_Large, Decode_Failed, Unsupported_Format, Dimensions_Too_Large, Invalid_Dimensions, Corrupt_Cache, Not_Found, Io, Out_Of_Memory. Missing cache returns found=false with .None from load_thumbnail; corrupt files return Corrupt_Cache."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import gfx_image "onaz:gfx/image"
+    import "onaz:download/thumbnail"
+
+    main :: proc() {
+    	url, derr := thumbnail.derive_thumbnail_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    	if derr != .None || len(url) == 0 { return }
+    	defer delete(url)
+    	if ferr := thumbnail.fetch_and_store("/tmp/cache", 1, url); ferr != .None { return }
+    	img, found, lerr := thumbnail.load_thumbnail("/tmp/cache", 1)
+    	if lerr != .None || !found { return }
+    	defer gfx_image.image_free(&img)
+    	fmt.println(img.width, img.height)
+    }
+  mistakes:
+    - "Calling fetch_and_store on the UI thread -> it blocks on network and disk; run it on a worker thread."
+    - "Decoding a cached thumbnail again at paint time -> load_thumbnail returns decoded pixels; draw them directly."
+    - "Treating a missing thumbnail as Corrupt_Cache -> load_thumbnail returns found=false with .None; use a placeholder tile."
+    - "Forgetting to delete the derived URL string -> free it with the allocator passed to derive_thumbnail_url."

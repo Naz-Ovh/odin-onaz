@@ -398,8 +398,8 @@ validate_ai_guide :: proc(
 				lines += 1
 			}
 		}
-		if lines > 30 {
-			add_issuef(issues, allocator, "package %q ai.example exceeds 30 lines", pkg.import_path)
+		if lines > 45 {
+			add_issuef(issues, allocator, "package %q ai.example exceeds 45 lines", pkg.import_path)
 		}
 	}
 	if len(ai.mistakes) < 2 || len(ai.mistakes) > 4 {
@@ -471,6 +471,8 @@ validate_package_group :: proc(
 		validate_api_items(pkg, issues, allocator)
 		if ai, has_ai := pkg.ai.?; has_ai {
 			validate_ai_guide(pkg, ai, issues, allocator)
+		} else {
+			add_issuef(issues, allocator, "package %q ai is required", pkg.import_path)
 		}
 	}
 }

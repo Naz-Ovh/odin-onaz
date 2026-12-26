@@ -23,11 +23,12 @@ highlights:
 api:
   - name: "connect"
     sig: "connect :: proc(c: ^Connection, allocator := context.allocator) -> Error"
-    brief: "Connects to the session bus and performs AUTH and Hello."
+    brief: "Connects to the session bus socket."
     details: >-
-      Reads the session bus address from the environment, opens the Unix
-      socket, performs AUTH EXTERNAL and Hello, and allocates connection
-      pools with allocator. Use connect_to/connect_system for explicit bus
+      Reads DBUS_SESSION_BUS_ADDRESS (falling back to XDG_RUNTIME_DIR/bus),
+      opens the non-blocking Unix socket, and allocates connection state
+      with allocator. Authentication and Hello happen separately in
+      auth_and_hello; use connect_to/connect_system for explicit bus
       addresses.
     example: |
       conn: dbus.Connection
@@ -58,7 +59,8 @@ api:
       is_error/error_name/error_text and the decoded Message view.
     example: |
       reply, err := dbus.wait_reply(&conn, serial, 1000)
-      _ = reply; _ = err
+      _ = reply
+      _ = err
   - name: "add_match"
     sig: "add_match :: proc(c: ^Connection, rule: string, timeout_ms: i32) -> Error"
     brief: "Adds a bus match rule."
@@ -71,9 +73,10 @@ api:
     sig: "register_object :: proc(c: ^Connection, path, iface: string, handler: Object_Handler, user: rawptr, methods: []Method_Sig = nil) -> Error"
     brief: "Registers a server object and method handler on a bus path."
     details: >-
-      Stores the path/interface and borrowed method signatures for
-      Introspectable/Properties handling; dispatch_pending routes matching
-      calls and signals to handler. Unregister with unregister_object.
+      Clones the path/interface and method signatures into Connection-owned
+      storage for Introspectable/Properties handling; dispatch_pending
+      routes matching calls and signals to handler. Unregister with
+      unregister_object to free the registration.
     example: |
       // Object_Handler is proc(user, conn, msg) -> bool.
       _ = dbus.register_object(&conn, "/org/example", "org.example.Iface", my_handler, &state)
@@ -94,3 +97,28 @@ example: |
   if err := dbus.connect(&conn); err != nil { return }
   defer dbus.close(&conn)
   _ = dbus.dispatch_pending(&conn)
+ai:
+  purpose: "Implement D-Bus wire encoding and decoding, session or system bus connections, and a client/server layer without libdbus."
+  use_when: "Use on Linux when speaking D-Bus directly: opening a bus connection, sending method calls or signals, registering objects, or encoding and decoding D-Bus values."
+  not_when: "Not for Wayland protocol messages or X11; use onaz:platform/linux/wayland for Wayland and higher-level packages for portals."
+  memory: "Connection owns socket state and pooled message copies; connect/connect_to/connect_system allocate connection state and close frees sockets and pools. Message and Reply views borrow connection queues until the next poll/read or close. Owned Value trees from read_value/value_clone are freed with value_free using the same allocator."
+  errors: "Error is a union #shared_nil of Dbus_Error, linux.Errno and runtime.Allocator_Error. Dbus_Error covers No_Address, Bad_Address, Unsupported, Auth_Failed, Hello_Failed, Invalid_Message, Connection_Lost, Timed_Out, Remote_Error and Invalid_Argument."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:platform/linux/dbus"
+
+    main :: proc() {
+    	conn: dbus.Connection
+    	if err := dbus.connect(&conn); err != nil { return }
+    	defer dbus.close(&conn)
+    	_ = dbus.dispatch_pending(&conn)
+    	fmt.println("connected")
+    }
+  mistakes:
+    - "Draining the queue only sometimes -> poll_read/dispatch_pending after each poll because pooled message copies are overwritten when the pool wraps."
+    - "Retaining Message or Reply slices after the next read or close -> copy strings or allocate owned Values before the pool wraps."
+    - "Forgetting to free owned Value trees -> call value_free with the same allocator; borrowed reply messages must not be freed."
+    - "Treating Timed_Out as a closed connection -> retry wait_reply or poll; close only on Connection_Lost or fatal errors."

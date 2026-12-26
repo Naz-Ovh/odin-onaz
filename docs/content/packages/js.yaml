@@ -36,13 +36,13 @@ api:
       runtime/context. A negative timeout_ms disables the wall-clock limit.
     example: |
       eng, err := js.engine_create(js.config_default())
-      if err == .None { defer js.engine_destroy(eng) }
+      defer if err == .None { js.engine_destroy(eng) }
   - name: "engine_destroy"
     sig: "engine_destroy :: proc(eng: ^Engine)"
     brief: "Destroys an engine and frees its runtime and tables."
     details: >-
       Frees host callback registrations and the Value table; QuickJS asserts
-      if any refcount leaked.
+      defer if any refcount leaked.
     example: |
       js.engine_destroy(eng)
   - name: "engine_eval_string"
@@ -54,13 +54,14 @@ api:
       strings with allocator.
     example: |
       out, err := js.engine_eval_string(eng, "1 + 2", context.allocator)
-      if err == .None { defer delete(out, context.allocator) }
+      if err == .None { delete(out, context.allocator) }
   - name: "engine_eval"
     sig: "engine_eval :: proc(eng: ^Engine, source: []u8, allocator := context.allocator) -> (string, Js_Error)"
     brief: "Byte-slice evaluation variant of engine_eval_string."
     example: |
       out, err := js.engine_eval(eng, source_bytes)
-      _ = out; _ = err
+      _ = out
+      _ = err
   - name: "engine_call"
     sig: "engine_call :: proc(eng: ^Engine, name: string, args: []string, allocator := context.allocator) -> (string, Js_Error)"
     brief: "Calls a global JavaScript function with string arguments."
@@ -113,13 +114,14 @@ api:
     brief: "Compiles source to bytecode owned by allocator."
     example: |
       bc, err := js.engine_compile(eng, source, true)
-      if err == .None { defer delete(bc, context.allocator) }
+      defer if err == .None { delete(bc, context.allocator) }
   - name: "engine_eval_bytecode"
     sig: "engine_eval_bytecode :: proc(eng: ^Engine, bytecode: []u8, allocator := context.allocator) -> (string, Js_Error)"
     brief: "Evaluates previously compiled bytecode."
     example: |
       out, err := js.engine_eval_bytecode(eng, bc)
-      _ = out; _ = err
+      _ = out
+      _ = err
   - name: "engine_last_error_message"
     sig: "engine_last_error_message :: proc(eng: ^Engine) -> string"
     brief: "Returns the last exception message owned by the engine."
@@ -132,19 +134,19 @@ api:
     brief: "Evaluates source and returns its completion value as a typed Value."
     example: |
       v, err := js.engine_eval_value(eng, "({name: 'demo'})")
-      if err == .None { defer js.value_free(v) }
+      defer if err == .None { js.value_free(v) }
   - name: "value_get_prop"
     sig: "value_get_prop :: proc(v: Value, prop: string) -> (Value, Js_Error)"
     brief: "Reads a property into a new owned Value handle."
     example: |
       name_v, err := js.value_get_prop(v, "name")
-      if err == .None { defer js.value_free(name_v) }
+      defer if err == .None { js.value_free(name_v) }
   - name: "value_as_string"
     sig: "value_as_string :: proc(v: Value, allocator := context.allocator) -> (string, Js_Error)"
     brief: "Strictly reads a string Value without coercion."
     example: |
       s, err := js.value_as_string(name_v, context.allocator)
-      if err == .None { defer delete(s, context.allocator) }
+      defer if err == .None { delete(s, context.allocator) }
   - name: "value_free"
     sig: "value_free :: proc(v: Value)"
     brief: "Releases one Value handle reference."
@@ -157,4 +159,31 @@ example: |
   if err != .None { return }
   defer js.engine_destroy(eng)
   out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
-  if eerr == .None { defer delete(out, context.allocator) }
+  defer if eerr == .None { delete(out, context.allocator) }
+ai:
+  purpose: "In-process QuickJS-ng 0.17.0 JavaScript engine for ECMAScript globals only, with heap/stack/wall-clock limits, cancellation, typed values and explicit host callbacks."
+  use_when: "Use to evaluate bounded JavaScript expressions or scripts in-process, call JS functions, compile bytecode, inspect typed Value properties or expose explicit host callbacks with strict argument validation."
+  not_when: "Not an OS or process security boundary and not a multi-threaded engine: scripts run in the host process, callbacks are host code, and one engine must be driven by one thread at a time. Not for WebAssembly, files, network or timers unless explicitly exposed through callbacks."
+  memory: "Engine owns one QuickJS runtime/context, callback registrations and error strings; call engine_destroy once on the driving thread after all Values are freed. eval, call and compile returned strings/bytes are caller-owned and deleted with allocator; last_error message and stack borrow Engine until the next run or destroy. Value handles own per-context JS values; free with value_free. Host callbacks run synchronously on the driving thread; args are dispatch-owned and return_string borrows until copied."
+  errors: "Js_Error enum includes Init, Exception, Timeout, Cancelled, Out_Of_Memory, Not_A_Function, Invalid_Name, Invalid_Argument, Allocation_Failed and Unsupported. Inspect engine_last_error_message and engine_last_error_stack after exceptions; limits stop runs with Timeout, Cancelled or Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import js "onaz:js"
+
+    main :: proc() {
+    	eng, err := js.engine_create(js.config_default())
+    	if err != .None { return }
+    	defer js.engine_destroy(eng)
+    	out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
+    	if eerr != .None { return }
+    	defer delete(out, context.allocator)
+    	fmt.println(out)
+    }
+  mistakes:
+    - "Treating the engine as an OS sandbox -> scripts get ECMAScript globals only, but registered host callbacks run with host authority; expose minimal validated callbacks and never rely on it to isolate native code, files or network."
+    - "Running one Engine concurrently or re-entering it from a callback -> one thread drives an engine at a time; callbacks run inside that run and must not call engine entry points."
+    - "Leaking returned strings or Values or retaining last-error strings -> delete owned results, value_free handles, and copy error text before the next run or destroy."
+    - "Evaluating bytecode from an untrusted producer -> engine_eval_bytecode trusts compiler output; only execute bytecode produced by this package."

@@ -64,7 +64,7 @@ api:
     brief: "One-shot allocator-owned encoding of a byte string; encode_u64_alloc/encode_list_items_alloc are siblings."
     example: |
       wire, err := rlp.encode_bytes_alloc(data)
-      if err == .None { defer delete(wire) }
+      defer if err == .None { delete(wire) }
   - name: "decoder_init"
     sig: "decoder_init :: proc(data: []u8) -> Decoder"
     brief: "Initializes a borrowed-cursor decoder over RLP bytes."
@@ -110,3 +110,36 @@ example: |
       cat, _ := rlp.decode_string(&child)
       _ = cat
   }
+ai:
+  purpose: "Pure-Odin Ethereum Recursive Length Prefix encoder and strict canonical decoder for bytes, strings, integers, bools and lists."
+  use_when: "Use to build or parse canonical RLP payloads, envelopes or lists with reusable buffers, one-shot helpers or strict validation."
+  not_when: "Not for Ethereum transaction or ABI semantics or other serialization formats; use chain/evm/tx for typed envelopes and chain/evm/abi for ABI."
+  memory: "One-shot alloc helpers return caller-owned []u8 to delete; Encoder owns a dynamic buffer destroyed with encoder_destroy and encoder_bytes is borrowed and invalidated by later writes. Decoder is a zero-copy cursor over borrowed bytes; nested decode results are views into the same input."
+  errors: "Error is an enum with Input_Too_Short, Trailing_Bytes, Non_Canonical_Single_Byte, Non_Canonical_Size, Non_Canonical_Int, Unexpected_List, Unexpected_String, Length_Overflow, Int_Overflow, Max_Depth_Exceeded, Buffer_Too_Small and Alloc_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import rlp "onaz:encoding/rlp"
+
+    main :: proc() {
+    	e: rlp.Encoder
+    	if err := rlp.encoder_init(&e, 64); err != .None { return }
+    	defer rlp.encoder_destroy(&e)
+    	mark := rlp.list_begin(&e)
+    	if err := rlp.encode_string(&e, "cat"); err != .None { return }
+    	if err := rlp.encode_string(&e, "dog"); err != .None { return }
+    	if err := rlp.list_end(&e, mark); err != .None { return }
+    	d := rlp.decoder_init(rlp.encoder_bytes(&e))
+    	child, derr := rlp.decode_list(&d)
+    	if derr != .None { return }
+    	cat, cerr := rlp.decode_string(&child)
+    	if cerr != .None { return }
+    	fmt.println(cat, len(rlp.encoder_bytes(&e)))
+    }
+  mistakes:
+    - "Encoding integer zero as 0x00 -> RLP zero is the empty string 0x80; use integer encoders rather than raw bytes."
+    - "Consuming decoded payloads after input or encoder buffer changes -> payloads borrow input or encoder storage; copy or use before mutation or destroy."
+    - "Allowing deep or non-canonical lists -> decoder enforces canonical size/single-byte rules and MAX_DEPTH 64; call validate for payload checks."
+    - "Using encode_raw when canonical typed encoding is required -> encode_raw writes verbatim; use typed encoders for canonical values."

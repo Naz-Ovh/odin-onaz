@@ -32,7 +32,7 @@ api:
       returned string; Random_Failed on runtimes without crypto rand bytes.
     example: |
       mnemonic, err := bip39.generate(.W12, context.allocator)
-      if err == .None { defer delete(mnemonic) }
+      defer if err == .None { delete(mnemonic) }
   - name: "validate"
     sig: "validate :: proc(mnemonic: string) -> Error"
     brief: "Validates word count, list membership, spacing, and checksum."
@@ -50,10 +50,11 @@ api:
       NFKD-normalizes mnemonic and passphrase, validates the mnemonic then
       runs 2048 PBKDF2-HMAC-SHA512 rounds with salt "mnemonic"+passphrase.
       Seed is [64]u8 returned by value; caller wipes with mem.zero_explicit.
-      Allocation is only used for non-ASCII normalization copies.
+      to_seed allocates its salt buffer (and any non-ASCII normalization
+      copies) with allocator.
     example: |
       seed, err := bip39.to_seed(mnemonic, "TREZOR")
-      if err == .None { defer mem.zero_explicit(&seed, size_of(seed)) }
+      defer if err == .None { mem.zero_explicit(&seed, size_of(seed)) }
   - name: "entropy_to_mnemonic"
     sig: "entropy_to_mnemonic :: proc(entropy: []u8, allocator := context.allocator) -> (string, Error)"
     brief: "Encodes entropy bytes as a BIP-39 mnemonic."
@@ -63,7 +64,7 @@ api:
       single-space-separated English mnemonic (caller owns).
     example: |
       phrase, err := bip39.entropy_to_mnemonic(entropy)
-      if err == .None { defer delete(phrase) }
+      defer if err == .None { delete(phrase) }
   - name: "mnemonic_to_entropy"
     sig: "mnemonic_to_entropy :: proc(mnemonic: string, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Decodes and validates a mnemonic back to entropy bytes."
@@ -73,14 +74,53 @@ api:
       Invalid_Checksum/Unknown_Word/etc. on malformed mnemonics.
     example: |
       entropy, err := bip39.mnemonic_to_entropy(phrase)
-      if err == .None { defer delete(entropy) }
+      defer if err == .None { delete(entropy) }
 example: |
   import "core:mem"
   import "onaz:crypto/bip39"
 
   mnemonic, err := bip39.generate(.W12, context.allocator)
-  if err != nil { return }
+  if err != .None { return }
   seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
   if seed_err == .None {
       defer mem.zero_explicit(&seed, size_of(seed))
   }
+ai:
+  purpose: "Generate, validate and convert BIP-39 English mnemonics and derive the 64-byte PBKDF2 seed."
+  use_when: "Use when creating or restoring English 12/15/18/21/24-word wallets, validating mnemonic checksums, or turning a mnemonic into a seed for bip32 or slip10."
+  not_when: "Not for non-English wordlists, HD key derivation or encrypted storage; use onaz:crypto/bip32 or slip10 for keys and onaz:crypto/vault for storage."
+  memory: "Inputs are borrowed and Seed is a [64]u8 value. Returned mnemonic strings and entropy slices belong to the caller and should be deleted and wiped when secret; wipe Seed with mem.zero_explicit. Internal entropy and digest buffers are wiped."
+  errors: "Error: None, Invalid_Word_Count, Invalid_Entropy_Length, Unknown_Word, Invalid_Checksum, Random_Failed, Out_Of_Memory, Invalid_UTF8, Invalid_Whitespace, Invalid_Index or Input_Too_Long."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:mem"
+    import "onaz:crypto/bip39"
+
+    main :: proc() {
+    	entropy := [16]u8{}
+    	phrase, err := bip39.entropy_to_mnemonic(entropy[:], context.allocator)
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer delete(phrase, context.allocator)
+    	if verr := bip39.validate(phrase); verr != .None {
+    		fmt.eprintln(verr)
+    		return
+    	}
+    	seed, serr := bip39.to_seed(phrase, "TREZOR")
+    	if serr != .None {
+    		fmt.eprintln(serr)
+    		return
+    	}
+    	defer mem.zero_explicit(&seed, size_of(seed))
+    	fmt.println(phrase)
+    	fmt.printf("%x\n", seed[:4])
+    }
+  mistakes:
+    - "Keeping the seed without wiping it -> Seed is secret; wipe it with mem.zero_explicit after deriving keys."
+    - "Accepting a mnemonic without validate or a checksum check -> call validate or to_seed and check the returned Error."
+    - "Passing entropy of an arbitrary length -> use 16, 20, 24, 28 or 32 bytes or entropy_to_mnemonic returns Invalid_Entropy_Length."

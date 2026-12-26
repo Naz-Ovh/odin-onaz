@@ -1,0 +1,74 @@
+import: "onaz:crypto/keccak256"
+name: "keccak256"
+path: "lib/crypto/keccak256"
+brief: "Pure-Odin Ethereum Keccak-256 with streaming state that wipes on final."
+details: >-
+  Pure-Odin Keccak-256 using original Keccak padding (0x01), not NIST SHA-3.
+  The permutation is in-place Keccak-f[1600] with lane complementing, and
+  absorption uses whole 64-bit lanes through little-endian loads and stores.
+  Digest is [32]u8 with DIGEST_SIZE 32 and BLOCK_SIZE 136. A zero Context is
+  a valid empty message; init clears an existing Context, update absorbs
+  arbitrary chunks, and final pads, writes the digest, and wipes the whole
+  Context with core:crypto.zero_explicit so it is left as a usable zero
+  value. hash and hash_multi use stack state and wipe it before returning.
+  No C, no allocation and no external dependency.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "crypto"
+highlights:
+  - "Ethereum Keccak-256 padding with the original Keccak-f[1600] permutation."
+  - "Zero-value Context and automatic state wiping in final."
+  - "One-shot hash and variadic hash_multi share the same streaming core."
+  - "Pure Odin with no allocation, no C bindings and no tables beyond round constants."
+api:
+  - name: "hash"
+    sig: "hash :: proc(data: []u8) -> Digest"
+    brief: "Returns the Keccak-256 digest of data using stack state."
+  - name: "hash_multi"
+    sig: "hash_multi :: proc(parts: ..[]u8) -> Digest"
+    brief: "Returns the Keccak-256 digest of the concatenation of parts."
+  - name: "init"
+    sig: "init :: proc(ctx: ^Context)"
+    brief: "Clears ctx to an empty message; a zero Context is already valid."
+  - name: "update"
+    sig: "update :: proc(ctx: ^Context, data: []u8)"
+    brief: "Absorbs data into the streaming context; chunks may split anywhere."
+  - name: "final"
+    sig: "final :: proc(ctx: ^Context, out: ^Digest)"
+    brief: "Pads the message, writes the digest to out, and wipes ctx."
+    details: >-
+      Writes [32]u8 to out and wipes the entire Context with
+      core:crypto.zero_explicit. A nil out discards the digest while still
+      wiping ctx; a nil ctx is ignored. The Context is left reusable as a
+      zero value for a new message.
+ai:
+  purpose: "Compute Ethereum Keccak-256 digests with a streaming context that wipes its state on final."
+  use_when: "Use for Ethereum hashing where original Keccak padding (0x01) is required, including selectors, transaction hashes and address derivation."
+  not_when: "Not for NIST SHA-3 or general keyed hashing; use core:crypto/sha3 for SHA3-256 and a keyed MAC or KDF for keyed use."
+  memory: "No proc allocates. Context is caller-owned and zero-init valid; final wipes it with core:crypto.zero_explicit and leaves it reusable. Caller owns data and out slices."
+  errors: "No proc returns an error; nil ctx is ignored and nil out discards the digest while still wiping the context."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:crypto/keccak256"
+
+    main :: proc() {
+    	// Ethereum Keccak-256 test vector for "abc".
+    	d := keccak256.hash(transmute([]u8)string("abc"))
+    	fmt.printf("%x\n", d)
+
+    	ctx: keccak256.Context
+    	keccak256.update(&ctx, transmute([]u8)string("transfer(address,"))
+    	keccak256.update(&ctx, transmute([]u8)string("uint256)"))
+    	sel: keccak256.Digest
+    	keccak256.final(&ctx, &sel)
+    	fmt.printf("%x\n", sel)
+    }
+  mistakes:
+    - "Using SHA-3 padding for Ethereum hashes -> use keccak256, which applies the original Keccak 0x01 padding."
+    - "Expecting final to keep the state -> final wipes the Context; start the next message from the resulting zero value or call init."
+    - "Passing nil out and assuming the digest is retained -> nil out discards the digest while still wiping the state."

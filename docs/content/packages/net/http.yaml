@@ -12,7 +12,9 @@ details: >-
   retries once with onaz:crypto/tls12 only on a version refusal. The
   low-level Conn tier exposes dial, send, read_head, read_body and
   keep-alive reuse. Streaming uploads use a fixed 64 KiB buffer;
-  pool, cookie jar, proxy tunnels and Basic auth are opt-in.
+  pool, cookie jar, proxy tunnels and Basic auth are opt-in. Idle pooled
+  connections can be closed at once with pool_close_idle. core:crypto/tls
+  offers X25519MLKEM768 by default, and there is no switch.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -29,8 +31,8 @@ api:
     details: >-
       Non-2xx returns Http_Error.Bad_Status. Zero Options uses defaults:
       30 s timeout, 10 redirects, 64 MiB body cap, gzip/deflate decoding
-      and User-Agent onaz-http/1. A 206 is success when range was asked
-      for. Free the body with delete(body, allocator).
+      and User-Agent onaz-http/1. Any 2xx, including 206, is success.
+      Free the body with delete(body, allocator).
     example: |
       body, err := http.get("https://example.com/", {timeout = 5 * time.Second})
       if err != nil { return err }
@@ -41,7 +43,7 @@ api:
     details: "An empty json sends no body and no Content-Type. Content-Type already in options.headers wins."
     example: |
       body, err := http.post_json("https://example.test/api", "{\"ping\":true}")
-      if err == nil { defer delete(body, context.allocator) }
+      defer if err == nil { delete(body, context.allocator) }
   - name: "post"
     sig: "post :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Performs a POST with a caller-chosen Content-Type and body."
@@ -52,15 +54,16 @@ api:
       body, err := http.post_form("https://example.test/login", []http.Form_Field{
         {name = "user", value = "ada"}, {name = "pass", value = secret},
       })
-      _ = body; _ = err
+      _ = body
+      _ = err
   - name: "request"
     sig: "request :: proc(method: Method, url: string, body: []u8 = nil, options: Options = {}, allocator := context.allocator) -> (res: Result, err: Error)"
     brief: "Performs an HTTP request and returns status, headers, and a streaming body."
     details: >-
       Returns any status as soon as response headers arrive; the unread
-      Body owns the connection until EOF or result_destroy. Headers,
-      reason and content_encoding borrow one owned storage block;
-      final_url is separately owned. follow redirects per options.
+      Body owns the connection until EOF or result_destroy. Headers and
+      reason borrow one owned storage block, content_encoding is an enum
+      value, and final_url is separately owned. Follow redirects per options.
     example: |
       res, err := http.request(.GET, "https://example.com/big")
       if err != nil { return err }
@@ -146,7 +149,7 @@ api:
   - name: "send"
     sig: "send :: proc(conn: ^Conn, req: Request) -> Error"
     brief: "Writes one HTTP request head and body to a dialed connection."
-    details: "Host, Content-Length, Range and Connection are generated from Request fields and must not be supplied as headers."
+    details: "Host, Content-Length and Range are generated and must not be supplied as headers; a Connection: Keep-Alive header is emitted and a caller-supplied Connection header is not rejected."
   - name: "read_head"
     sig: "read_head :: proc(conn: ^Conn, allocator := context.allocator) -> (resp: Response, err: Error)"
     brief: "Reads and parses one response head into an owned Response."
@@ -176,6 +179,22 @@ api:
   - name: "pool_request"
     sig: "pool_request :: proc(pool: ^Pool, req: Request, options: Pool_Request_Options, allocator := context.allocator) -> (resp: Response, body: []u8, err: Error)"
     brief: "Checkout, send, read a bounded whole body and check in through the pool."
+  - name: "pool_close_idle"
+    sig: "pool_close_idle :: proc(pool: ^Pool) -> int"
+    brief: "Closes every idle connection in the pool and returns how many were closed."
+    details: >-
+      The pool stays open and usable and checked-out connections are left
+      alone; a nil pool returns 0. Use when going idle in the background to
+      release pooled sockets before they expire by timeout.
+    example: |
+      closed := http.pool_close_idle(&pool)
+      _ = closed
+  - name: "pool_idle_count"
+    sig: "pool_idle_count :: proc(pool: ^Pool) -> int"
+    brief: "Returns the number of idle connections currently held by the pool."
+  - name: "pool_close"
+    sig: "pool_close :: proc(pool: ^Pool)"
+    brief: "Closes all idle connections, releases pool storage and the TLS 1.2 session cache, and marks the pool closed."
   - name: "init_cookie_jar"
     sig: "init_cookie_jar :: proc(jar: ^Cookie_Jar, options: Cookie_Jar_Options, allocator := context.allocator)"
     brief: "Initializes an RFC 6265 cookie jar with total and per-domain caps."
@@ -205,8 +224,8 @@ example: |
 ai:
   purpose: "Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier."
   use_when: "Use for blocking HTTP requests where the caller owns allocators and buffers, including streaming bodies, ranges, redirects, proxies, cookies and connection pooling."
-  not_when: "Not for non-blocking or event-loop work; calls block up to socket timeouts. Use an async HTTP client or a server package for concurrent serving."
-  memory: "Caller owns all allocations. Free returned bodies with delete(body, allocator), destroy Results with result_destroy and release Response headers with free_response. Streaming chunks borrow buffers until the next body call."
+  not_when: "Not for non-blocking or event-loop work; calls block up to socket timeouts. Use onaz:net/loop-based clients or onaz:net/http/server for event-driven serving."
+  memory: "Caller owns request, body and Result allocations: delete returned bodies with the allocator, destroy Results with result_destroy and free Response headers with free_response. Streaming chunks borrow buffers until the next body call. A Pool owns its idle connections and TLS 1.2 session cache; release them with pool_close or close only idle ones with pool_close_idle. An idle encrypted connection holds about 50 KB until it is closed."
   errors: "Error is a union carrying Http_Error values such as Bad_Status, Body_Too_Large, Timed_Out and Eof, plus network, TLS and allocator errors."
   example_runs: false
   example: |

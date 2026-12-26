@@ -36,7 +36,8 @@ api:
     brief: "Matches one path against a glob pattern in linear time without allocating."
     example: |
       matched, err := glob.match("src/**/*.odin", "src/pkg/main.odin")
-      _ = matched; _ = err
+      _ = matched
+      _ = err
   - name: "compile"
     sig: "compile :: proc(pattern: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> (p: Pattern, err: Error)"
     brief: "Compiles and classifies a reusable pattern with owned bytes."
@@ -46,7 +47,7 @@ api:
       Release with pattern_destroy.
     example: |
       p, err := glob.compile("**/*.odin")
-      if err == .None { defer glob.pattern_destroy(&p) }
+      defer if err == .None { glob.pattern_destroy(&p) }
   - name: "pattern_destroy"
     sig: "pattern_destroy :: proc(p: ^Pattern)"
     brief: "Releases a compiled pattern's owned bytes."
@@ -77,7 +78,8 @@ api:
     brief: "Compiles and appends one pattern, returning its rule index."
     example: |
       idx, err := glob.set_add(&s, "*.odin")
-      _ = idx; _ = err
+      _ = idx
+      _ = err
   - name: "set_match_any"
     sig: "set_match_any :: proc(s: ^Glob_Set, path: string) -> bool"
     brief: "Reports whether any rule in the set matches path without allocating."
@@ -99,7 +101,7 @@ api:
       patterns with allow_braces = false and separator normalization.
     example: |
       gi, err := glob.gitignore_parse("build/\n*.log\n!keep.log\n")
-      if err == .None { defer glob.gitignore_destroy(&gi) }
+      defer if err == .None { glob.gitignore_destroy(&gi) }
   - name: "gitignore_destroy"
     sig: "gitignore_destroy :: proc(gi: ^Gitignore)"
     brief: "Frees rules and compiled patterns owned by a Gitignore."
@@ -114,3 +116,35 @@ api:
       unless a later negated rule matches. Zero allocations.
     example: |
       ignored := glob.gitignore_is_ignored(&gi, "build/out.txt", false)
+ai:
+  purpose: "Pure-Odin linear-time glob matching, compiled multi-pattern Glob_Set and .gitignore rule engine."
+  use_when: "Use for path matching with *, **, ?, character classes, escapes and bounded brace alternatives, matching many patterns with Glob_Set, or Git-style ignore checks."
+  not_when: "Not for regular expressions, shell expansion or filesystem traversal; use a regexp package or a directory walker for those and call glob on path strings."
+  memory: "match, pattern_match, set_match_any, set_match_indices and gitignore_is_ignored never allocate on the heap. compile, set_init and gitignore_parse allocate state with the supplied allocator; release with pattern_destroy, set_destroy and gitignore_destroy. Input patterns and paths are borrowed; set_match_indices writes caller output slice."
+  errors: "Error is an enum u8 with None, Invalid_Pattern, Unclosed_Bracket, Unclosed_Brace, Too_Many_Braces and Out_Of_Memory."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:text/glob"
+
+    main :: proc() {
+    	matched, err := glob.match("src/**/*.odin", "src/pkg/main.odin")
+    	if err != .None { return }
+    	pattern, cerr := glob.compile("**/*.odin")
+    	if cerr != .None { return }
+    	defer glob.pattern_destroy(&pattern)
+    	s: glob.Glob_Set
+    	glob.set_init(&s)
+    	defer glob.set_destroy(&s)
+    	_, _ = glob.set_add(&s, "*.odin")
+    	gi, gerr := glob.gitignore_parse("build/\n!important.txt\n")
+    	if gerr != .None { return }
+    	defer glob.gitignore_destroy(&gi)
+    	fmt.println(matched, glob.pattern_match(&pattern, "lib/main.odin"), glob.set_match_any(&s, "a.odin"), glob.gitignore_is_ignored(&gi, "build/out"))
+    }
+  mistakes:
+    - "Matching user-supplied patterns without validation -> brackets, braces and brace depth return errors; check them before matching or compiling."
+    - "Forgetting pattern_destroy, set_destroy or gitignore_destroy -> compiled state owns allocated pattern data; free it with the same allocator."
+    - "Passing absolute or non-relative paths to gitignore_is_ignored -> pass repo-relative paths and set is_dir when testing directories."

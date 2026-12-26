@@ -28,14 +28,23 @@ api:
     details: >-
       Empty base_url/upload_url/api_version/user_agent use defaults;
       http_options passes through to onaz:net/http and extra headers merge
-      after standard headers. Config strings stay caller-borrowed.
+      after standard headers. An owned http.Pool reuses keep-alive connections
+      by default; Config.no_connection_reuse = true dials fresh per request,
+      while a non-nil http_options.pool is borrowed instead of owning one.
+      Config strings stay caller-borrowed.
     example: |
       client: github.Client
       err := github.client_init(&client, github.Config{token = token})
-      if err == .None { defer github.client_destroy(&client) }
+      defer if err == .None { github.client_destroy(&client) }
   - name: "client_destroy"
     sig: "client_destroy :: proc(c: ^Client)"
-    brief: "Frees cached rate-limit state and resets the client."
+    brief: "Closes the owned pool, frees cloned config strings and cached rate-limit state."
+  - name: "client_close_idle"
+    sig: "client_close_idle :: proc(c: ^Client) -> int"
+    brief: "Closes every idle pooled connection and returns how many were closed."
+    details: >-
+      Active connections are left alone; safe on nil, with no_connection_reuse
+      or a borrowed caller pool. Use when the app goes idle in the background.
     example: |
       defer github.client_destroy(&client)
   - name: "get_repo"
@@ -43,13 +52,13 @@ api:
     brief: "Fetches GET /repos/{owner}/{repo}."
     example: |
       repo, err := github.get_repo(&client, "octo", "demo")
-      if err == .None { defer github.repo_destroy(&repo) }
+      defer if err == .None { github.repo_destroy(&repo) }
   - name: "get_authenticated_user"
     sig: "get_authenticated_user :: proc(c: ^Client, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: User, err: Error)"
     brief: "Fetches GET /user for the configured token."
     example: |
       user, err := github.get_authenticated_user(&client)
-      if err == .None { defer github.user_destroy(&user) }
+      defer if err == .None { github.user_destroy(&user) }
   - name: "list_repo_issues"
     sig: "list_repo_issues :: proc(c: ^Client, owner, repo: string, params := List_Issues_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Issue, err: Error)"
     brief: "Lists repo issues with state/sort/direction/per_page/page params."
@@ -57,7 +66,7 @@ api:
       Release the returned slice with issues_destroy(issues, allocator).
     example: |
       issues, err := github.list_repo_issues(&client, "octo", "demo", github.List_Issues_Params{state = "open"})
-      if err == .None { defer github.issues_destroy(issues) }
+      defer if err == .None { github.issues_destroy(issues) }
   - name: "create_issue"
     sig: "create_issue :: proc(c: ^Client, owner, repo: string, params: Create_Issue_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Issue, err: Error)"
     brief: "Posts a new issue to /repos/{owner}/{repo}/issues."
@@ -68,19 +77,19 @@ api:
       issue, err := github.create_issue(&client, "octo", "demo", github.Create_Issue_Params{
         title = "Bug", body = "Details",
       })
-      if err == .None { defer github.issue_destroy(&issue) }
+      defer if err == .None { github.issue_destroy(&issue) }
   - name: "list_pull_requests"
     sig: "list_pull_requests :: proc(c: ^Client, owner, repo: string, params := List_Pull_Requests_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Pull_Request, err: Error)"
     brief: "Lists pull requests with state/head/base/sort/direction and paging."
     example: |
       prs, err := github.list_pull_requests(&client, "octo", "demo", github.List_Pull_Requests_Params{state = "open"})
-      if err == .None { defer github.pull_requests_destroy(prs) }
+      defer if err == .None { github.pull_requests_destroy(prs) }
   - name: "get_latest_release"
     sig: "get_latest_release :: proc(c: ^Client, owner, repo: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
     brief: "Fetches the latest published release."
     example: |
       rel, err := github.get_latest_release(&client, "octo", "demo")
-      if err == .None { defer github.release_destroy(&rel) }
+      defer if err == .None { github.release_destroy(&rel) }
   - name: "create_release"
     sig: "create_release :: proc(c: ^Client, owner, repo: string, params: Create_Release_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
     brief: "Creates a release from tag_name and optional metadata."
@@ -88,7 +97,7 @@ api:
       rel, err := github.create_release(&client, "octo", "demo", github.Create_Release_Params{
         tag_name = "v1.0.0", name = "1.0.0",
       })
-      if err == .None { defer github.release_destroy(&rel) }
+      defer if err == .None { github.release_destroy(&rel) }
   - name: "upload_release_asset"
     sig: "upload_release_asset :: proc(c: ^Client, owner, repo: string, release_id: i64, asset_name: string, data: []u8, content_type := \"application/octet-stream\", error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release_Asset, err: Error)"
     brief: "Uploads a release asset to config.upload_url."
@@ -97,7 +106,7 @@ api:
       uploaded with content_type.
     example: |
       asset, err := github.upload_release_asset(&client, "octo", "demo", rel.id, "app.zip", zip_bytes, "application/zip")
-      if err == .None { defer github.release_asset_destroy(&asset) }
+      defer if err == .None { github.release_asset_destroy(&asset) }
   - name: "list_workflow_runs"
     sig: "list_workflow_runs :: proc(c: ^Client, owner, repo: string, params := List_Workflow_Runs_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (total_count: int, runs: []Workflow_Run, err: Error)"
     brief: "Lists Actions workflow runs with total count."
@@ -105,7 +114,7 @@ api:
       Release runs with workflow_runs_destroy(runs, allocator).
     example: |
       total, runs, err := github.list_workflow_runs(&client, "octo", "demo", github.List_Workflow_Runs_Params{branch = "main"})
-      if err == .None { defer github.workflow_runs_destroy(runs) }
+      defer if err == .None { github.workflow_runs_destroy(runs) }
       _ = total
   - name: "request_raw"
     sig: "request_raw :: proc(c: ^Client, method: http.Method, path_or_url: string, body: []u8 = nil, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, links: Page_Links, rate: Rate_Limit, api_err: Api_Error_Info, err: Error)"
@@ -119,8 +128,10 @@ api:
       body, status, links, rate, api_err, err := github.request_raw(&client, .GET, "/repos/octo/demo/issues")
       defer github.page_links_destroy(&links, context.allocator)
       defer github.api_error_destroy(&api_err)
-      if body != nil { defer delete(body, context.allocator) }
-      _ = status; _ = rate; _ = err
+      defer if body != nil { delete(body, context.allocator) }
+      _ = status
+      _ = rate
+      _ = err
   - name: "graphql_query"
     sig: "graphql_query :: proc(c: ^Client, query: string, variables_json := \"\", allocator := context.allocator) -> (data_json: []u8, errors_json: []u8, api_err: Api_Error_Info, err: Error)"
     brief: "Posts a GraphQL query to /graphql and returns raw data and errors JSON."
@@ -130,8 +141,8 @@ api:
     example: |
       data, errs, api_err, err := github.graphql_query(&client, "query { viewer { login } }")
       defer github.api_error_destroy(&api_err)
-      if data != nil { defer delete(data, context.allocator) }
-      if errs != nil { defer delete(errs, context.allocator) }
+      defer if data != nil { delete(data, context.allocator) }
+      defer if errs != nil { delete(errs, context.allocator) }
       _ = err
   - name: "sign_app_jwt"
     sig: "sign_app_jwt :: proc(app_id: string, rsa_key: jwt.Rsa_Private, now_unix: i64, allocator := context.allocator) -> (string, Error)"
@@ -141,13 +152,13 @@ api:
       current clock.
     example: |
       tok, err := github.sign_app_jwt("12345", jwt.Rsa_Private{key = &private_key}, 0)
-      if err == .None { defer delete(tok, context.allocator) }
+      defer if err == .None { delete(tok, context.allocator) }
   - name: "create_installation_token"
     sig: "create_installation_token :: proc(c: ^Client, app_jwt: string, installation_id: i64, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Installation_Token, err: Error)"
     brief: "Exchanges an App JWT for an installation access token."
     example: |
       inst, err := github.create_installation_token(&client, tok, 42)
-      if err == .None { defer github.installation_token_destroy(&inst) }
+      defer if err == .None { github.installation_token_destroy(&inst) }
   - name: "verify_webhook_signature"
     sig: "verify_webhook_signature :: proc(secret: []u8, payload: []u8, sig_header: string) -> bool"
     brief: "Constant-time, zero-allocation check of X-Hub-Signature-256."
@@ -172,3 +183,42 @@ api:
     example: |
       rate := github.parse_rate_limit_headers(resp_headers)
       _ = rate.remaining
+ai:
+  purpose: "Call the GitHub REST v3 and GraphQL APIs, verify webhook signatures and build App JWTs or installation tokens."
+  use_when: "Use for typed GitHub repository, issue, release, workflow and GraphQL calls, or for verifying webhook signatures and parsing GitHub pagination/rate-limit headers."
+  not_when: "Not for arbitrary HTTP, GitHub webhook serving or OAuth login flows; use onaz:net/http for generic requests, a server package for inbound webhooks, and your own OAuth client for authorization."
+  memory: "Config strings stay caller-borrowed; client_init clones only the headers and owned pool state. Decoded models and lists own strings and must be freed with their destroy procs; Api_Error_Info uses api_error_destroy. An idle encrypted connection holds about 50 KB until closed: call client_close_idle or client_destroy."
+  errors: "Error: None, Invalid_Argument, Http_Error, Api_Error, Invalid_Json, Invalid_Signature or Out_Of_Memory. Non-2xx responses return Api_Error with Api_Error_Info; malformed JSON returns Invalid_Json."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:os"
+    import github "onaz:sdk/github"
+
+    main :: proc() {
+    	token, found := os.lookup_env("GITHUB_TOKEN", context.allocator)
+    	if !found {
+    		fmt.eprintln("set GITHUB_TOKEN")
+    		return
+    	}
+    	defer delete(token, context.allocator)
+    	client: github.Client
+    	if err := github.client_init(&client, github.Config{token = token}); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer github.client_destroy(&client)
+    	repo, err := github.get_repo(&client, "odin-lang", "Odin")
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer github.repo_destroy(&repo)
+    	fmt.println(repo.full_name)
+    }
+  mistakes:
+    - "Hard-coding tokens in source -> read GITHUB_TOKEN from the environment and free the returned string."
+    - "Forgetting to destroy decoded GitHub models or Api_Error_Info -> call the matching destroy proc on every success and error path."
+    - "Leaving idle connections open after a burst of calls -> call client_close_idle or client_destroy to release them."

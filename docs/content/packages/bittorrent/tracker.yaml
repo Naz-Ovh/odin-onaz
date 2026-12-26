@@ -24,19 +24,19 @@ api:
     brief: "Performs an HTTP(S) tracker announce."
     example: |
       resp, err := tracker.tracker_http_announce(url, req, key, nil)
-      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+      defer if err.kind == .None { tracker.announce_response_destroy(&resp) }
   - name: "tracker_udp_announce"
     sig: "tracker_udp_announce :: proc(base_url: string, req: Announce_Request, key: u32, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
     brief: "Performs a UDP tracker announce."
     example: |
       resp, err := tracker.tracker_udp_announce(url, req, key)
-      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+      defer if err.kind == .None { tracker.announce_response_destroy(&resp) }
   - name: "parse_announce_response"
     sig: "parse_announce_response :: proc(data: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
     brief: "Parses a bencoded HTTP tracker announce response."
     example: |
       resp, err := tracker.parse_announce_response(body)
-      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+      defer if err.kind == .None { tracker.announce_response_destroy(&resp) }
   - name: "tracker_manager_init"
     sig: "tracker_manager_init :: proc(tiers: [][]string, seed: u64, allocator := context.allocator) -> (Tracker_Manager, Tracker_Error)"
     brief: "Initializes a tiered tracker manager from tracker URL tiers."
@@ -46,7 +46,7 @@ api:
       tracker_manager_destroy.
     example: |
       m, err := tracker.tracker_manager_init(tiers, 1)
-      if err.kind == .None { defer tracker.tracker_manager_destroy(&m) }
+      defer if err.kind == .None { tracker.tracker_manager_destroy(&m) }
   - name: "tracker_manager_next_action"
     sig: "tracker_manager_next_action :: proc(m: ^Tracker_Manager, now_secs: u64) -> Tracker_Manager_Action"
     brief: "Returns the next tracker action due at now_secs."
@@ -76,3 +76,29 @@ example: |
   defer tracker.tracker_manager_destroy(&m)
   action := tracker.tracker_manager_next_action(&m, now_secs)
   _ = action
+ai:
+  purpose: "Announce and scrape HTTP(S) and UDP BitTorrent trackers, parse tracker replies and drive tracker tiers with the pure-state BEP 12 tracker manager."
+  use_when: "Use when sending tracker announce or scrape requests over HTTP(S) or UDP, parsing tracker replies, or scheduling tier failover, intervals and backoff in the caller's event loop."
+  not_when: "Not for peer-to-peer data transfer, DHT routing or bencode-only work; use onaz:bittorrent/bencode, onaz:bittorrent/dht or your downloader for those."
+  memory: "Announce_Response owns peers, tracker_id, warning and host-peer strings freed with announce_response_destroy; Scrape_Response is a plain value. Multi-scrape slices from parse_scrape_response_multi or http_scrape_multi are caller-owned []Scrape_Result freed with delete(results, allocator). Tracker_Error owns its message only for Tracker errors; call tracker_error_destroy. tracker_manager_init allocates tracker state freed with tracker_manager_destroy. Action.url, tracker_id, requests and keys are borrowed."
+  errors: "Tracker_Error carries kind (None, Invalid, Tracker, Http, Network, Timeout, Bencode, Out_Of_Memory), an owned message for Tracker failures, and wrapped transport/bencode errors."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import tracker "onaz:bittorrent/tracker"
+
+    main :: proc() {
+    	tiers := [][]string{{"http://tracker.example/announce"}}
+    	m, err := tracker.tracker_manager_init(tiers, 1)
+    	if err.kind != .None { return }
+    	defer tracker.tracker_manager_destroy(&m)
+    	action := tracker.tracker_manager_next_action(&m, 0)
+    	fmt.println(action.kind, action.url)
+    }
+  mistakes:
+    - "Calling tracker_manager_next_action in a busy loop -> wait on tracker_manager_next_due or a timer, then call it with monotonic seconds."
+    - "Forgetting to report an action result -> call tracker_manager_on_success or tracker_manager_on_failure after each request; the action stays in flight until then."
+    - "Ignoring non-None Tracker_Error cleanup -> call tracker_error_destroy because Tracker failures own their message."
+    - "Using action.url after the manager is destroyed -> keep the manager alive until the announce result is reported or abandoned."

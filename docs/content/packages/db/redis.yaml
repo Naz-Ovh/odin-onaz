@@ -14,6 +14,11 @@ details: >-
   typed string/hash/list/set/zset/pubsub/stream commands, pipelines and
   MULTI/EXEC. Async_Conn reports replies through Async_Callbacks. Pool is
   a fixed-array lock-free per-loop policy with generational handles.
+  Optional quantum-safe TLS is off by default: Connect_Options.quantum_safe
+  offers X25519MLKEM768 first and falls back to X25519 when the server does
+  not support it, adding about 6 KB extra only during the handshake and
+  making the first message about 1.2 KB bigger. Only the blocking TLS 1.3
+  driver supports it; async TLS remains disabled.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -23,6 +28,7 @@ highlights:
   - "Portable SIMD RESP2/RESP3 parser into a flat Node tape with zero-copy borrowed strings and bounded limits."
   - "Blocking TLS-capable and async net/loop drivers with pipelines, pub/sub, streams and MULTI/EXEC."
   - "Allocation-free RESP command encoder and lock-free fixed-slot per-loop pool policy."
+  - "Optional off-by-default quantum-safe TLS 1.3 (Connect_Options.quantum_safe, blocking driver only) offers X25519MLKEM768 first with X25519 fallback."
 api:
   - name: "resp_parse"
     sig: "resp_parse :: proc(buf: []u8, nodes_buf: ^[dynamic]Node, limits := Limits{}) -> (reply: Reply, consumed: int, err: Error)"
@@ -34,7 +40,9 @@ api:
       reply, consumed, err := redis.resp_parse(wire, &nodes)
       if err == .None {
         text, serr := redis.reply_string(reply)
-        _ = text; _ = serr; _ = consumed
+        _ = text
+        _ = serr
+        _ = consumed
       }
   - name: "reply_string"
     sig: "reply_string :: proc(r: Reply) -> (value: string, err: Error)"
@@ -66,7 +74,7 @@ api:
     brief: "Deep-copies a borrowed Reply and its wire bytes into an Owned_Reply."
     example: |
       owned, err := redis.reply_clone(reply, wire, context.allocator)
-      if err == .None { defer redis.reply_destroy(&owned) }
+      defer if err == .None { redis.reply_destroy(&owned) }
   - name: "reply_destroy"
     sig: "reply_destroy :: proc(r: ^Owned_Reply)"
     brief: "Frees an Owned_Reply's node tape and copied wire bytes."
@@ -86,7 +94,7 @@ api:
   - name: "connect"
     sig: "connect :: proc(c: ^Conn, opts: Connect_Options, allocator := context.allocator) -> Error"
     brief: "Opens a blocking Redis/Valkey connection and runs startup."
-    details: "Connect_Options{host, port, username, password, db, resp3, use_tls, timeout_ms}; port 0 uses 6379. Blocking TLS uses onaz:crypto/tls TLS 1.3; timeout_ms is stored but OS socket timeouts are not armed yet."
+    details: "Connect_Options{host, port, username, password, db, resp3, use_tls, quantum_safe, timeout_ms}; port 0 uses 6379. Blocking TLS uses onaz:crypto/tls TLS 1.3; quantum_safe (off by default) offers X25519MLKEM768 first and falls back to X25519 when the server does not support it, adding about 6 KB extra only during the handshake and making the first message about 1.2 KB bigger, and is supported only by the blocking driver. timeout_ms is stored but OS socket timeouts are not armed yet."
     example: |
       c: redis.Conn
       redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}) or_return
@@ -106,7 +114,7 @@ api:
       redis.pipeline_cmd(&c, "SET", "a", "1") or_return
       redis.pipeline_cmd(&c, "INCR", "n") or_return
       replies, err := redis.pipeline_exec(&c)
-      if err == .None { defer redis.replies_destroy(replies) }
+      defer if err == .None { redis.replies_destroy(replies) }
   - name: "pipeline_cmd"
     sig: "pipeline_cmd :: proc(c: ^Conn, args: ..string) -> Error"
     brief: "Appends one encoded command to the active pipeline buffer."
@@ -209,7 +217,7 @@ api:
   - name: "async_connect"
     sig: "async_connect :: proc(c: ^Async_Conn, l: ^nloop.Loop, opts: Connect_Options, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
     brief: "Resolves the endpoint and connects an async Redis connection on a loop."
-    details: "Async_Callbacks{on_connect, on_reply, on_error, on_close, user_data}. on_reply receives Owned_Reply ownership and must call reply_destroy. Async TLS is not enabled in this milestone: use_tls returns Invalid_Argument."
+    details: "Async_Callbacks{on_connect, on_reply, on_error, on_close, user_data}. on_reply receives Owned_Reply ownership and must call reply_destroy. Async TLS is not enabled in this milestone: use_tls returns Invalid_Argument; Connect_Options.quantum_safe is blocking-driver only."
     example: |
       cbs := redis.Async_Callbacks{
         on_reply = proc(c: ^redis.Async_Conn, reply: redis.Owned_Reply, ud: rawptr) {
@@ -270,3 +278,34 @@ example: |
     value, _ := redis.reply_string(reply.reply)
     _ = value
   }
+ai:
+  purpose: "Pure-Odin Redis and Valkey client with sans-I/O RESP2/RESP3 parser, blocking and async loop drivers, typed commands, pipelines, pub/sub, transactions and pool policy."
+  use_when: "Use for Redis/Valkey caches, key/value/hash/list/set/zset/stream operations, pub/sub, MULTI/EXEC transactions, pipelining or async loop integration."
+  not_when: "Not for SQL databases or RESP3 cluster topology management; use onaz:db/sqlite, onaz:db/turso, onaz:db/postgres or onaz:db/mysql for SQL and the host for cluster routing."
+  memory: "connect allocates a Conn with reusable read/write buffers; close releases it. get, do_cmd and pipeline results return Owned_Reply values owning a cloned tape and bytes; release with reply_destroy or replies_destroy for slices. Async callbacks receive owned replies the caller destroys. Request strings are borrowed; pool state is caller-owned and freed with pool_destroy."
+  errors: "Error is an enum u8 with Need_More, Protocol_Error, Server_Error, Nil_Reply, Wrong_Type, Limit_Exceeded, Invalid_Argument, Io_Error, Closed, Timeout, Out_Of_Memory and Auth_Failed."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import redis "onaz:db/redis"
+
+    main :: proc() {
+    	c: redis.Conn
+    	// Local test server: example only.
+    	if err := redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}); err != .None { return }
+    	defer _ = redis.close(&c)
+    	if err := redis.set(&c, "key", "value"); err != .None { return }
+    	reply, gerr := redis.get(&c, "key")
+    	if gerr != .None { return }
+    	defer redis.reply_destroy(&reply)
+    	value, verr := redis.reply_string(reply.reply)
+    	if verr != .None { return }
+    	fmt.println("value:", value)
+    }
+  mistakes:
+    - "Forgetting reply_destroy on get or do_cmd results -> responses own copied tape bytes; free each reply or release slices with replies_destroy."
+    - "Expecting async TLS or OS socket timeouts -> async_connect rejects use_tls with Invalid_Argument and timeout_ms is not armed by current drivers; use blocking TLS or external deadlines."
+    - "Sharing one Conn across threads -> blocking Conn owns mutable parser and buffers; use one connection per thread or the per-loop pool."
+    - "Treating partial input as an error -> incremental parsers return Need_More; accumulate bytes and parse again."

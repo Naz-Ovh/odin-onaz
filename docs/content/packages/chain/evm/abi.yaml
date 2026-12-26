@@ -12,6 +12,8 @@ details: >-
   components. Encoded bytes and parsed trees are caller-owned; release with
   delete, values_destroy, type_destroy, decoded_revert_destroy or
   contract_abi_destroy and never pass borrowed literals to destroy procs.
+  For a known contract ABI, tools/abigen generates typed Odin wrappers as
+  the fast path.
 platforms: [linux, windows, darwin]
 wasm_safe: true
 status: "stable"
@@ -21,6 +23,7 @@ highlights:
   - "ABI type parsing and canonicalisation, head/tail encoding, strict decoding, and abi.encodePacked."
   - "Function selectors, event topics, indexed event log decoding, and Error/Panic/custom revert decoding."
   - "Standard solc and Foundry JSON ABI parsing with tuple and array component support."
+  - "tools/abigen generates typed Odin constants, structs and wrappers for known contract ABIs."
 api:
   - name: "parse_type"
     sig: "parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error)"
@@ -32,7 +35,7 @@ api:
       allocations freed with type_destroy (top-level slot stays caller's).
     example: |
       typ, err := abi.parse_type("uint256")
-      if err == .None { defer abi.type_destroy(&typ) }
+      defer if err == .None { abi.type_destroy(&typ) }
   - name: "function_selector"
     sig: "function_selector :: proc(signature: string) -> [4]u8"
     brief: "Computes the first four bytes of keccak256 of a function signature."
@@ -51,7 +54,7 @@ api:
       enclosing tuple. Returns caller-owned bytes to delete with allocator.
     example: |
       encoded, err := abi.encode_params(param_types, values)
-      if err == .None { defer delete(encoded) }
+      defer if err == .None { delete(encoded) }
   - name: "encode_call"
     sig: "encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes calldata with the 4-byte selector and parameters."
@@ -60,7 +63,7 @@ api:
       returns owned calldata. Caller deletes with allocator.
     example: |
       data, err := abi.encode_call("transfer(address,uint256)", types_arr, values)
-      if err == .None { defer delete(data) }
+      defer if err == .None { delete(data) }
   - name: "decode_call"
     sig: "decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
     brief: "Strictly decodes calldata and verifies its selector."
@@ -71,7 +74,7 @@ api:
       returns typed Error values.
     example: |
       vals, err := abi.decode_call(selector, types_arr, calldata)
-      if err == .None { defer abi.values_destroy(vals) }
+      defer if err == .None { abi.values_destroy(vals) }
   - name: "decode_event_log"
     sig: "decode_event_log :: proc(ev: Abi_Event, topics: []types.Hash, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
     brief: "Decodes indexed and data fields of an event log."
@@ -82,7 +85,7 @@ api:
       parameter order. Results owned; release with values_destroy.
     example: |
       vals, err := abi.decode_event_log(transfer_ev, topics, log_data)
-      if err == .None { defer abi.values_destroy(vals) }
+      defer if err == .None { abi.values_destroy(vals) }
   - name: "decode_revert"
     sig: "decode_revert :: proc(data: []u8, allocator := context.allocator) -> (Decoded_Revert, Error)"
     brief: "Decodes empty, Error(string), Panic(uint256), and custom reverts."
@@ -92,7 +95,7 @@ api:
       released with decoded_revert_destroy. Malformed data returns error.
     example: |
       rev, err := abi.decode_revert(return_data)
-      if err == .None { defer abi.decoded_revert_destroy(&rev) }
+      defer if err == .None { abi.decoded_revert_destroy(&rev) }
   - name: "parse_json_abi"
     sig: "parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Contract_Abi, Error)"
     brief: "Parses a standard Solidity JSON ABI."
@@ -103,7 +106,7 @@ api:
       Contract_Abi owns strings/slices; release with contract_abi_destroy.
     example: |
       c_abi, err := abi.parse_json_abi(json_bytes)
-      if err == .None { defer abi.contract_abi_destroy(&c_abi) }
+      defer if err == .None { abi.contract_abi_destroy(&c_abi) }
 example: |
   import abi "onaz:chain/evm/abi"
 
@@ -114,3 +117,35 @@ example: |
       _ = typ
   }
   _ = selector
+ai:
+  purpose: "Pure-Odin Solidity ABI codec for type parsing, encoding, strict decoding, selectors, events, reverts and JSON ABI; use tools/abigen to generate typed wrappers for known contracts."
+  use_when: "Use for dynamic ABI encode/decode, selectors, event logs and reverts, or run tools/abigen on a known contract ABI JSON to generate typed Odin constants, structs and wrappers instead of hand-writing value arrays."
+  not_when: "Not for transaction envelopes, RPC transport, signing or contract storage reads; use chain/evm/tx, chain/evm/rpc, chain/evm/signer and chain/evm/client for those."
+  memory: "Returned []u8 from encode_params, encode_call and encode_packed is caller-owned; delete it with the same allocator. decode_params, decode_call, decode_event_log and decode_revert own nested values: free with values_destroy or decoded_revert_destroy. parse_type allocations use type_destroy; parse_json_abi uses contract_abi_destroy. The *_buf forms borrow dst and must not be deleted."
+  errors: "Error is an enum covering Invalid_Type, Invalid_Signature, Type_Mismatch, Out_Of_Range, Selector_Mismatch, Input_Too_Short, Invalid_Offset, Invalid_Padding, Invalid_Bool, Invalid_Length, Invalid_Json, Topic_Count_Mismatch, Max_Depth_Exceeded, Alloc_Failed and Buffer_Too_Small."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import abi "onaz:chain/evm/abi"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	addr, aerr := types.address_from_hex("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045")
+    	if aerr != .None { return }
+    	typ, terr := abi.parse_type("address")
+    	if terr != .None { return }
+    	defer abi.type_destroy(&typ)
+    	param_types := [1]abi.Abi_Type{typ}
+    	values := [1]abi.Abi_Value{abi.Val_Address{value = addr}}
+    	data, err := abi.encode_call("balanceOf(address)", param_types[:], values[:])
+    	if err != .None { return }
+    	defer delete(data)
+    	fmt.printf("%x\n", data)
+    }
+  mistakes:
+    - "Hand-writing converters for a standard contract -> run tools/abigen on its ABI JSON to generate typed encode and decode wrappers."
+    - "Deleting a _buf encoder result or passing literal-backed values to destroy procs -> _buf results borrow dst, and destroy procs need allocator-owned memory."
+    - "Ignoring selector or topic checks -> decode_call verifies the 4-byte selector and decode_event_log verifies topic0 unless the event is anonymous."
+    - "Reusing a too-small output buffer -> *_buf forms return Buffer_Too_Small without changing dst; size the destination first."

@@ -8,15 +8,20 @@ stack-buffer AWS SigV4 signer with a thin `onaz:net/http` client. Import it as
 ## Quick start
 
 ```odin
+import "core:os"
 import "onaz:sdk/s3"
 
+access_key := os.get_env("AWS_ACCESS_KEY_ID", context.allocator)
+defer delete(access_key, context.allocator)
+secret_key := os.get_env("AWS_SECRET_ACCESS_KEY", context.allocator)
+defer delete(secret_key, context.allocator)
 cfg := s3.Config{
 	endpoint = "https://s3.us-east-1.amazonaws.com", // or R2/MinIO endpoint
 	region = "us-east-1",
 	bucket = "my-bucket",
 	credentials = s3.Credentials{
-		access_key = "AKIA...",
-		secret_key = "...",
+		access_key = access_key,
+		secret_key = secret_key,
 	},
 	// force_path_style = true for MinIO or custom endpoints.
 }
@@ -96,7 +101,7 @@ n, err := s3.sign_request_into(auth_buf[:], s3.Sign_Request{
 		{name = "x-amz-date", value = "20130524T000000Z"},
 	},
 	payload_hash = s3.EMPTY_SHA256,
-	access_key = "AKIAIOSFODNN7EXAMPLE",
+	access_key = "AKIAIOSFODNN7EXAMPLE", // test key from the AWS SigV4 example
 	region = "us-east-1",
 	service = "s3",
 	amz_date = "20130524T000000Z",

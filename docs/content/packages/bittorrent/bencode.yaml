@@ -24,25 +24,25 @@ api:
     brief: "Decodes a complete strict bencoded value."
     example: |
       v, err := bencode.decode(data)
-      if err.kind == .None { defer bencode.value_destroy(v) }
+      defer if err.kind == .None { bencode.value_destroy(v) }
   - name: "encode"
     sig: "encode :: proc(v: Value, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes a value as canonical bencode with sorted dict keys."
     example: |
       out, err := bencode.encode(v)
-      if err.kind == .None { defer delete(out, context.allocator) }
+      defer if err.kind == .None { delete(out, context.allocator) }
   - name: "parse_torrent"
     sig: "parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, Metainfo_Error)"
     brief: "Parses .torrent metainfo bytes into owned Metainfo."
     example: |
       meta, err := bencode.parse_torrent(torrent_bytes)
-      if err.kind == .None { defer bencode.metainfo_destroy(&meta) }
+      defer if err.kind == .None { bencode.metainfo_destroy(&meta) }
   - name: "parse_magnet"
     sig: "parse_magnet :: proc(uri: string, allocator := context.allocator) -> (Magnet, Magnet_Error)"
     brief: "Parses a magnet URI into a Magnet."
     example: |
       m, err := bencode.parse_magnet(uri)
-      if err == .None { defer bencode.magnet_destroy(&m) }
+      defer if err == .None { bencode.magnet_destroy(&m) }
   - name: "create_torrent"
     sig: "create_torrent :: proc(opts: Create_Torrent_Options, files: []Create_File, contents: [][]u8, allocator := context.allocator) -> ([]u8, Create_Error)"
     brief: "Creates a v1, v2, or hybrid .torrent in canonical bencode."
@@ -51,7 +51,7 @@ api:
       create_torrent_builder_init/feed/finish/destroy.
     example: |
       torrent, err := bencode.create_torrent(opts, files, contents)
-      if err.kind == .None { defer delete(torrent, context.allocator) }
+      defer if err.kind == .None { delete(torrent, context.allocator) }
   - name: "value_destroy"
     sig: "value_destroy :: proc(v: Value, allocator := context.allocator)"
     brief: "Frees a decoded bencode Value."
@@ -71,6 +71,32 @@ example: |
   import "onaz:bittorrent/bencode"
 
   v, err := bencode.decode(data)
-  if err.kind == .None { defer bencode.value_destroy(v) }
+  defer if err.kind == .None { bencode.value_destroy(v) }
   meta, merr := bencode.parse_torrent(torrent_bytes)
-  if merr.kind == .None { defer bencode.metainfo_destroy(&meta) }
+  defer if merr.kind == .None { bencode.metainfo_destroy(&meta) }
+ai:
+  purpose: "Decode and encode strict bencode, parse or build .torrent metainfo for v1, v2 and hybrid torrents, and parse magnet links."
+  use_when: "Use when handling BitTorrent wire data, .torrent files or magnet URIs, including BEP 52 v2 and hybrid torrents and info hashes computed over exact bytes."
+  not_when: "Not for general JSON or XML data and not for tracker or DHT network traffic; use onaz:download/mux for media containers and onaz:bittorrent/tracker or onaz:bittorrent/dht for peer discovery."
+  memory: "Decoded Values, Metainfo and Magnet own allocated bytes and strings freed with value_destroy, metainfo_destroy and magnet_destroy using the same allocator. encode and create_torrent return owned []u8 slices to delete with the matching allocator. Input byte slices are borrowed."
+  errors: "decode and encode return Error with kind values such as Unexpected_End, Invalid_Byte, Bad_Integer, Integer_Overflow, Leading_Zero, Negative_Zero, Length_Overflow, Too_Deep, Trailing_Data, Duplicate_Key, Non_String_Key and Out_Of_Memory; parse_torrent returns Metainfo_Error; parse_magnet returns Magnet_Error; create_torrent returns Create_Error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import bencode "onaz:bittorrent/bencode"
+
+    main :: proc() {
+    	v, derr := bencode.decode(transmute([]u8)string("d4:spam4:eggse"))
+    	if derr.kind != .None { return }
+    	defer bencode.value_destroy(v)
+    	out, eerr := bencode.encode(v)
+    	if eerr.kind != .None { return }
+    	defer delete(out)
+    	fmt.println(string(out))
+    }
+  mistakes:
+    - "Leaving decoded values or encoded buffers alive -> call value_destroy, metainfo_destroy or magnet_destroy and delete encoded slices with the same allocator."
+    - "Re-encoding a parsed torrent to recompute its info hash -> hash the exact raw info bytes with parse_torrent or find_raw_dict_value; re-encoding can change key ordering."
+    - "Assuming strict bencode allows integer keys, leading zeros or duplicate dictionary keys -> reject those malformed inputs using the returned Error."

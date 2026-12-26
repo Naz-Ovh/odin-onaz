@@ -126,3 +126,55 @@ example: |
   defer plat.window_close(p, h)
   events, _ := plat.wait_events(p, -1)
   _ = events
+ai:
+  purpose: "Portable window, event, clipboard, popup, drag-and-drop and frame-buffer ownership layer with native Linux Wayland, Windows Win32 and macOS AppKit backends."
+  use_when: "Use when a native windowed host needs to open windows, wait for OS events with zero idle polling, present premultiplied pixel buffers, handle keyboard/pointer/IME/clipboard/drop input, or track compositor frame-buffer ownership."
+  not_when: "Not for widget layout, text shaping or non-desktop network services; use onaz:ui, onaz:gfx/canvas and onaz:gfx/text for UI and graphics. Linux is Wayland only, never X11."
+  memory: "platform_init allocates a Platform owning backend connections, windows and pools; call platform_destroy at shutdown after window_close releases windows (platform_destroy is nil-safe). wait_events returns event slices and event strings/paths borrowed from per-platform storage until the next wait_events call; copy them before waiting again. Pixel_Buffer pixels stay valid until window_present returns; window_acquire_draw returns a draw buffer borrowed until window_present_draw or window_cancel_draw. Frame_Buffers binds caller-owned Buffer_Slot storage and allocates nothing; there is no reset."
+  errors: "Error is a union #shared_nil of Platform_Error, os.Error and runtime.Allocator_Error. Platform_Error covers Unsupported, Bad_Handle, Bad_Input, Bad_Buffer, Bad_Scale, Not_Configured, Os_Failed and Limit_Reached. Frame_Buffers uses Frame_Error (None, Bad_Input, Not_Initialized, Bad_Handle, Stale_Handle, No_Pool, Pool_Active, No_Free_Buffer, Frame_In_Progress, Not_Drawing, Not_Held, Pool_Retired, Already_Retired, Not_Reclaimable, Storage_Exhausted, Id_Exhausted)."
+  example_runs: false
+  example: |
+    package main
+
+    import plat "onaz:platform"
+
+    main :: proc() {
+    	p, err := plat.platform_init()
+    	if err != nil { return }
+    	defer plat.platform_destroy(p)
+    	h, oerr := plat.window_open(p, "Hello", 640, 400, {titlebar = .Native, resizable = true})
+    	if oerr != nil { return }
+    	defer plat.window_close(p, h)
+    	pixels: []u32
+    	defer delete(pixels)
+    	width, height: i32
+    	presented := false
+    	for {
+    		events, werr := plat.wait_events(p, -1)
+    		if werr != nil { return }
+    		for ev in events {
+    			#partial switch e in ev {
+    			case plat.Configure:
+    				width = e.physical_w
+    				height = e.physical_h
+    				delete(pixels)
+    				pixels = make([]u32, int(width) * int(height))
+    				presented = false
+    			case plat.Close_Request:
+    				return
+    			case plat.Key:
+    				if e.pressed && e.code == .Escape { return }
+    			}
+    		}
+    		if !presented && width > 0 && height > 0 {
+    			buf := plat.Pixel_Buffer{pixels = pixels, width = width, height = height, stride = width}
+    			if perr := plat.window_present(p, h, buf, nil); perr != nil { return }
+    			presented = true
+    		}
+    	}
+    }
+  mistakes:
+    - "Presenting before the first Configure event or with a mismatched buffer size -> wait for Configure, allocate physical_w x physical_h pixels, then call window_present."
+    - "Holding event strings or paths after the next wait_events -> copy them into app storage because the returned slice and strings are reused or invalidated by the next wait."
+    - "Blocking with a polling loop or sleeping -> call wait_events with -1 (or a timeout) and wake it from other threads with plat.wake."
+    - "Using X11 APIs or assuming a generic Linux desktop on Linux -> this layer is Wayland only; compile and run against Wayland compositors."

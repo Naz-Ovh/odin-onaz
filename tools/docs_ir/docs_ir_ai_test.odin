@@ -6,6 +6,21 @@ import "core:strings"
 import "core:testing"
 
 @(private)
+TEST_AI_MISSING_YAML :: `
+import: "onaz:ui"
+name: "ui"
+path: "lib/ui"
+brief: "Core UI widgets."
+status: "stable"
+platforms: [linux]
+wasm_safe: false
+api:
+  - name: "button"
+    sig: "button :: proc()"
+    brief: "Draws a button."
+`
+
+@(private)
 TEST_AI_MISSING_FIELD_YAML :: `
 import: "onaz:ui"
 name: "ui"
@@ -109,6 +124,16 @@ load_ai_fixture :: proc(t: ^testing.T, package_yaml: string) -> (Loaded_Catalog,
 }
 
 @(test)
+test_ai_missing_is_error :: proc(t: ^testing.T) {
+	lc, loaded := load_ai_fixture(t, TEST_AI_MISSING_YAML)
+	if !loaded {
+		return
+	}
+	defer loaded_catalog_destroy(&lc)
+	expect_invalid_catalog(t, &lc.catalog, "ai is required")
+}
+
+@(test)
 test_ai_missing_field_is_error :: proc(t: ^testing.T) {
 	lc, loaded := load_ai_fixture(t, TEST_AI_MISSING_FIELD_YAML)
 	if !loaded {
@@ -172,8 +197,7 @@ test_ai_guide_loads_and_renders :: proc(t: ^testing.T) {
 
 	llms := render_llms_txt(cat, context.allocator)
 	defer delete(llms, context.allocator)
-	testing.expect(t, strings.contains(llms, "## AI Guides"))
-	testing.expect(t, strings.contains(llms, "[onaz:ui](https://example.test/packages/ui): Example UI package."))
+	testing.expect(t, strings.contains(llms, "- **ui** (`onaz:ui`): Example UI package. - YAML: `docs/content/packages/ui.yaml`"))
 
 	full := render_llms_full_txt(cat, context.allocator)
 	defer delete(full, context.allocator)
@@ -200,4 +224,61 @@ test_ai_guide_loads_and_renders :: proc(t: ^testing.T) {
 	gen_text := render_odin_embedded(cat, "demopkg", "TEST_CATALOG", context.allocator)
 	defer delete(gen_text, context.allocator)
 	testing.expect(t, strings.contains(gen_text, "ai = docs_ir.Ai_Guide{purpose = \"Example UI package.\""))
+}
+
+@(test)
+test_llms_lists_agents_then_packages_with_purpose_and_yaml_path :: proc(t: ^testing.T) {
+	agents_blocks := [1]Block{Paragraph_Block{text = "Start here."}}
+	other_blocks := [1]Block{Paragraph_Block{text = "Overview."}}
+	pages := [2]Page{
+		{key = "overview", slug = "index", title = "Overview", brief = "Overview brief.", blocks = other_blocks[:]},
+		{key = "agents", slug = "agents", title = "Agents Start", brief = "Agents brief.", blocks = agents_blocks[:]},
+	}
+	sections := [1]Section{{id = "start", title = "Start", pages = pages[:]}}
+	platforms := [1]string{"linux"}
+	packages := [2]Package_Spec{
+		{
+			import_path = "onaz:ui",
+			name = "ui",
+			path = "lib/ui",
+			brief = "UI brief.",
+			platforms = platforms[:],
+			ai = Ai_Guide{
+				purpose = "AI purpose for ui.",
+				use_when = "When testing.",
+				not_when = "Never.",
+				memory = "Caller owns storage.",
+				errors = "Errors are values.",
+				example_runs = false,
+				example = "package main\nmain :: proc() {}\n",
+				mistakes = []string{"Wrong -> right.", "Other wrong -> other right."},
+			},
+		},
+		{
+			import_path = "onaz:gfx/canvas",
+			name = "canvas",
+			path = "lib/gfx/canvas",
+			brief = "Canvas brief.",
+			platforms = platforms[:],
+		},
+	}
+	groups := [1]Package_Group{{id = "ui", title = "UI", packages = packages[:]}}
+	site := Site_Config{name = "Onaz", base_url = "https://example.test", docs_base_path = "/docs"}
+	cat := Catalog{site = site, sections = sections[:], package_groups = groups[:]}
+
+	llms := render_llms_txt(&cat, context.allocator)
+	defer delete(llms, context.allocator)
+	agents_link := strings.index(llms, "[Agents Start](https://example.test/docs/agents)")
+	overview_link := strings.index(llms, "[Overview](https://example.test/docs/index)")
+	package_ui := strings.index(llms, "**ui**")
+	testing.expect(t, agents_link >= 0 && overview_link >= 0 && package_ui >= 0)
+	testing.expect(t, agents_link < overview_link && agents_link < package_ui)
+	testing.expect(t, strings.contains(llms, "- **ui** (`onaz:ui`): AI purpose for ui. - YAML: `docs/content/packages/ui.yaml`"))
+	testing.expect(t, strings.contains(llms, "- **canvas** (`onaz:gfx/canvas`): Canvas brief. - YAML: `docs/content/packages/gfx/canvas.yaml`"))
+
+	full := render_llms_full_txt(&cat, context.allocator)
+	defer delete(full, context.allocator)
+	testing.expect(t, strings.contains(full, "## AI Guide"))
+	testing.expect(t, strings.contains(full, "Purpose: AI purpose for ui."))
+	testing.expect(t, strings.contains(full, "Memory: Caller owns storage."))
 }

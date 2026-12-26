@@ -47,7 +47,8 @@ api:
     example: |
       ch: [43]u8
       text, err := oauth2.pkce_challenge_s256(verifier, &ch)
-      _ = text; _ = err
+      _ = text
+      _ = err
   - name: "generate_state"
     sig: "generate_state :: proc(dst: []u8) -> (string, Error)"
     brief: "Fills a caller buffer with unbiased URL-safe random characters."
@@ -57,7 +58,8 @@ api:
     example: |
       state_buf: [32]u8
       state, err := oauth2.generate_state(state_buf[:])
-      _ = state; _ = err
+      _ = state
+      _ = err
   - name: "build_auth_url"
     sig: "build_auth_url :: proc(cfg: Config, state: string, pkce: ^Pkce = nil, extra_params: []Param = nil, allocator := context.allocator) -> (string, Error)"
     brief: "Builds the authorization endpoint URL with optional PKCE and extras."
@@ -69,7 +71,7 @@ api:
       Caller deletes returned string with allocator.
     example: |
       url, err := oauth2.build_auth_url(cfg, state, &pkce)
-      if err == .None { defer delete(url) }
+      defer if err == .None { delete(url) }
   - name: "parse_callback"
     sig: "parse_callback :: proc(query_or_url: string, expected_state: string, allocator := context.allocator) -> (Callback_Result, Error)"
     brief: "Parses a redirect URL or query and verifies state in constant time."
@@ -81,7 +83,7 @@ api:
       returns Invalid_Response. Release with callback_destroy.
     example: |
       cb, err := oauth2.parse_callback(callback_url, state)
-      if err == .None { defer oauth2.callback_destroy(&cb) }
+      defer if err == .None { oauth2.callback_destroy(&cb) }
   - name: "exchange_code"
     sig: "exchange_code :: proc(cfg: Config, code: string, pkce: ^Pkce = nil, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
     brief: "Exchanges an authorization code for tokens over onaz:net/http."
@@ -107,7 +109,9 @@ api:
       Token and OAuth_Error_Info; release both.
     example: |
       tok, info, err := oauth2.refresh_token(cfg, old_token.refresh_token)
-      _ = tok; _ = info; _ = err
+      _ = tok
+      _ = info
+      _ = err
   - name: "client_credentials"
     sig: "client_credentials :: proc(cfg: Config, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
     brief: "Requests a token through the client_credentials grant."
@@ -116,7 +120,9 @@ api:
       client auth; parses token JSON/form and OAuth errors identically.
     example: |
       tok, info, err := oauth2.client_credentials(cfg)
-      _ = tok; _ = info; _ = err
+      _ = tok
+      _ = info
+      _ = err
   - name: "device_authorize"
     sig: "device_authorize :: proc(cfg: Config, http_opts := http.Options{}, allocator := context.allocator) -> (Device_Code, OAuth_Error_Info, Error)"
     brief: "Starts RFC 8628 device authorization and returns user/device codes."
@@ -127,7 +133,7 @@ api:
       release with device_code_destroy.
     example: |
       dev, info, err := oauth2.device_authorize(cfg)
-      if err == .None { defer oauth2.device_code_destroy(&dev) }
+      defer if err == .None { oauth2.device_code_destroy(&dev) }
   - name: "poll_device_token"
     sig: "poll_device_token :: proc(cfg: Config, device_code: string, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
     brief: "Polls the token endpoint for a completed device authorization."
@@ -137,7 +143,9 @@ api:
       (authorization_pending/slow_down/expired/denied) in OAuth_Error_Info.
     example: |
       tok, info, err := oauth2.poll_device_token(cfg, dev.device_code)
-      _ = tok; _ = info; _ = err
+      _ = tok
+      _ = info
+      _ = err
   - name: "revoke_token"
     sig: "revoke_token :: proc(cfg: Config, token: string, token_type_hint := \"\", http_opts := http.Options{}, allocator := context.allocator) -> (OAuth_Error_Info, Error)"
     brief: "Requests token revocation through the revocation endpoint."
@@ -156,11 +164,13 @@ api:
       Zero-DOM njson.Cursor parses JSON first, falling back to
       application/x-www-form-urlencoded for legacy providers; maps OAuth
       error fields into OAuth_Error_Info and returns Error.OAuth_Error when
-      present. Computes expires_at_unix from expires_in and now_unix.
-      Release results with token_destroy/error_info_destroy.
+      present. Computes expires_at_unix only when now_unix > 0 and
+      expires_in > 0. Release results with token_destroy/error_info_destroy.
     example: |
-      tok, info, err := oauth2.parse_token_response(body, now_unix())
-      _ = tok; _ = info; _ = err
+      tok, info, err := oauth2.parse_token_response(body, 1700000000)
+      _ = tok
+      _ = info
+      _ = err
   - name: "token_is_expired"
     sig: "token_is_expired :: proc(t: ^Token, now_unix: i64, leeway_sec: i64 = 30) -> bool"
     brief: "Reports whether a known token expiry is within leeway_sec of now."
@@ -186,17 +196,50 @@ example: |
   import "onaz:crypto/oauth2"
 
   cfg := oauth2.Config{
-      client_id = "client-id", client_secret = "client-secret",
-      auth_url = "https://idp.example/authorize", token_url = "https://idp.example/token",
-      redirect_url = "https://app.example/callback", scopes = []string{"openid", "profile"},
-      auth_style = .Client_Secret_Basic,
+      client_id = "client-id", auth_url = "https://idp.example/authorize",
+      token_url = "https://idp.example/token", redirect_url = "https://app.example/callback",
+      scopes = []string{"openid", "profile"},
   }
-  pkce, perr := oauth2.pkce_generate()
+  pkce, _ := oauth2.pkce_generate()
   state_buf: [32]u8
-  state, serr := oauth2.generate_state(state_buf[:])
+  state, _ := oauth2.generate_state(state_buf[:])
   url, uerr := oauth2.build_auth_url(cfg, state, &pkce)
-  cb, cerr := oauth2.parse_callback(callback_url, state)
-  tok, info, terr := oauth2.exchange_code(cfg, cb.code, &pkce)
-  defer oauth2.token_destroy(&tok)
-  defer oauth2.error_info_destroy(&info)
-  _ = perr; _ = serr; _ = uerr; _ = url; _ = cerr; _ = terr
+  defer if uerr == .None { delete(url) }
+  cb, cerr := oauth2.parse_callback("https://app.example/callback?code=abc&state=" + string(state), state)
+  defer if cerr == .None { oauth2.callback_destroy(&cb) }
+ai:
+  purpose: "Build OAuth 2.0 authorization-code, PKCE S256, device-flow and revocation requests and parse their responses; the state comparison is constant time while parsing is not."
+  use_when: "Use the sans-I/O core when your app owns HTTP and state storage, or use the bundled net/http driver for blocking token exchange, refresh, device polling and revocation."
+  not_when: "Not for implicit grants, JWT verification, token persistence or WASM targets; use a JWT package for tokens, a vault for storage and a custom async HTTP driver when needed."
+  memory: "Config strings and response bodies are borrowed. build_* and parse_* return caller-owned strings/structs: delete urls and destroy Callback_Result, Token, OAuth_Error_Info and Device_Code on every path. Pkce and caller state buffers are stack/borrowed; temporary PKCE digests and random buffers are wiped."
+  errors: "Error: None, Invalid_Argument, State_Mismatch, OAuth_Error, Invalid_Response, Http_Error, Bad_Status or Out_Of_Memory. OAuth error responses populate OAuth_Error_Info alongside Error.OAuth_Error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import oauth2 "onaz:crypto/oauth2"
+
+    main :: proc() {
+    	cfg := oauth2.Config{
+    		client_id = "client-id",
+    		auth_url = "https://idp.example/authorize",
+    		token_url = "https://idp.example/token",
+    		redirect_url = "https://app.example/callback",
+    	}
+    	pkce, perr := oauth2.pkce_generate()
+    	state_buf: [24]u8
+    	state, serr := oauth2.generate_state(state_buf[:])
+    	if perr != .None || serr != .None { return }
+    	url, uerr := oauth2.build_auth_url(cfg, state, &pkce)
+    	if uerr != .None { return }
+    	defer delete(url)
+    	cb, cerr := oauth2.parse_callback("https://app.example/callback?code=abc%2Fdef&state=s%261", "s&1")
+    	if cerr != .None { return }
+    	defer oauth2.callback_destroy(&cb)
+    	fmt.println(url, cb.code)
+    }
+  mistakes:
+    - "Comparing callback state yourself with == -> use parse_callback, which compares state in constant time and returns State_Mismatch."
+    - "Leaking the returned URL or callback/token structs -> delete URL strings and call callback_destroy, token_destroy or error_info_destroy."
+    - "Logging tokens or client secrets -> treat returned token strings as secrets, never log them and erase copies you keep."

@@ -3,17 +3,17 @@ name: "mirror"
 path: "lib/chain/hedera/mirror"
 brief: "Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls."
 details: >-
-  Read-only Hedera Mirror Node REST API client (/api/v1/...) over
-  onaz:net/http using core types Account_Id, Transaction_Id, Timestamp and
-  public keys. High-level endpoints cover account info/balances, token
-  balances, transactions (single-page and bounded *_all link-following via
-  Paginator), exchange rates, network fees/nodes and contract-call
-  simulation. Transports are HTTP (keep-alive pool with one idempotent GET
-  retry), mock table or custom callback, with no vtables or global state.
-  Strict JSON/path/timestamp/id/amount decoders; responses cap at
-  Client.max_response_bytes (4 MiB default); errors expose owned
-  Mirror_Error messages released by error_destroy and result structs own
-  fields released by matching destroy procs. No secrets handled.
+  Read-only Hedera Mirror Node REST API client (/api/v1/...) using core
+  types Account_Id, Transaction_Id, Timestamp and public keys. High-level
+  endpoints cover account info/balances, token balances, transactions
+  (single-page and bounded *_all link-following), exchange rates, network
+  fees/nodes and contract-call simulation. Transports are HTTP (keep-alive
+  pool with one idempotent GET retry), mock table or custom callback, with
+  no vtables or global state. Strict path, timestamp, id, amount and
+  response validation; responses cap at Client.max_response_bytes (4 MiB
+  default); errors expose owned Mirror_Error messages released by
+  error_destroy and result structs own fields released by matching destroy
+  procs. No secrets handled.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -22,7 +22,7 @@ guide: "chain-hedera"
 highlights:
   - "High-level endpoints for account info, balances, tokens, transactions, exchange rates, fees, network nodes, and contract call simulation."
   - "Bounded link-following paginators for paged endpoints with explicit max_pages limits."
-  - "HTTP, mock, and custom transports, strict JSON decoders, URL query builders, and owned result destructors."
+  - "HTTP, mock, and custom transports, strict response validation, URL query builders, and owned result destructors."
 api:
   - name: "http_client_init"
     sig: "http_client_init :: proc(base_url: string, allocator := context.allocator) -> Client"
@@ -58,3 +58,33 @@ example: |
       return
   }
   defer mirror.account_info_destroy(&info)
+ai:
+  purpose: "Read-only Hedera Mirror Node REST client for account info and balances, tokens, transactions, exchange rates, network fees and nodes, and contract-call simulation."
+  use_when: "Use for read-only Hedera mirror queries over HTTP, bounded multi-page queries with max_pages, or offline tests through a mock table or custom transport."
+  not_when: "Not for submitting transactions, signing or consensus-node calls; use chain/hedera/core to build and sign transactions and another Hedera submission path for network writes."
+  memory: "http_client_init owns an HTTP transport pool; release it with client_destroy. Result structs and slices own strings and fields; release them with matching destroy procs such as account_info_destroy and transactions_destroy using the same allocator. Errors may own Mirror_Error messages; call error_destroy. Transport entries, account refs, filters and paths are borrowed."
+  errors: "Error is a union of Transport_Error, Mirror_Error and Decode_Error. Transport_Error covers Not_Configured, Not_Found, Http_Failed, Response_Too_Large, Mock_Response_Invalid and Custom_Failed; Mirror_Error carries HTTP status plus owned status messages; Decode_Error covers malformed responses, invalid ids, amounts or timestamps and Too_Many_Pages."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import mirror "onaz:chain/hedera/mirror"
+
+    main :: proc() {
+    	// Testnet endpoint: examples only.
+    	c := mirror.http_client_init(mirror.TESTNET_BASE_URL)
+    	defer mirror.client_destroy(&c)
+    	info, err := mirror.account_info(&c, "0.0.2")
+    	if err != nil {
+    		mirror.error_destroy(&err)
+    		return
+    	}
+    	defer mirror.account_info_destroy(&info)
+    	fmt.println("balance:", info.balance)
+    }
+  mistakes:
+    - "Ignoring the max_pages bound in *_all calls -> pass a nonzero page limit and handle Decode_Error.Too_Many_Pages instead of assuming one page."
+    - "Returning a Mirror_Error without error_destroy -> error_destroy frees owned message, detail and data strings across all error variants."
+    - "Treating mock entries as exact only when all fields are set -> empty method, path, body or status fields are wildcards; set status 0 for a 200 response."
+    - "Calling a destroy proc on a borrowed literal -> pass only allocator-owned results to matching destroy procs."

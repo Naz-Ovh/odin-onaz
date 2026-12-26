@@ -33,7 +33,7 @@ api:
     brief: "Opens a database file and its live -wal file read-only."
     example: |
       c, err := turso.open_file("app.db")
-      if err == .None { defer turso.close(c) }
+      defer if err == .None { turso.close(c) }
   - name: "open_memory_rw"
     sig: "open_memory_rw :: proc(c: ^Conn, allocator := context.allocator) -> Error"
     brief: "Initializes a new writable in-memory connection with allocator-owned WAL storage."
@@ -133,7 +133,8 @@ api:
       Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
       rows, err := turso.query_all_struct(Row, c, "SELECT id, name FROM t",
         nil, turso.Scan_Options{strict_columns = true})
-      _ = rows; _ = err
+      _ = rows
+      _ = err
   - name: "query_one_struct"
     sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
     brief: "Runs a query and scans exactly one row."
@@ -226,3 +227,35 @@ example: |
   if err != nil { return }
   defer turso.close(c)
   if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != nil { return }
+ai:
+  purpose: "Pure-Odin Turso SQLite-compatible engine with completion IO, WAL append/checkpoint, writable pager/B-trees, SQL parser/VM, prepared statements, savepoints and struct scanning."
+  use_when: "Use for embedded SQLite-compatible storage with WAL-first writes, nested savepoints, prepared bound queries, memory or file IO, and interop with SQLite 3.53 files."
+  not_when: "Not a shared-library wrapper or the separate sqlite package; use onaz:db/sqlite for the rollback-journal engine and db/postgres, db/mysql or db/redis for servers."
+  memory: "open_memory_rw and open_file_rw initialize a caller-owned Conn released with close. prepare returns Prepared_Stmt finalized with stmt_finalize; bind_text and bind_blob copy into statement storage. query_all and query_all_params own rows freed with rows_destroy; query_one_struct and query_all_struct own strings/bytes freed by the caller. Completion and IO buffers are managed by Conn or caller; schema_rows_destroy frees schema rows."
+  errors: "Error is an enum with IO_Pending, Invalid_Header, Invalid_WAL, corrupt page/record/database, page range/overflow cycle, IO_Error, Cache_Full, Not_Found, Invalid_Argument, Out_Of_Memory, Syntax_Error, No_Such_Table/Column, Type_Mismatch, Invalid_UTF8, Read_Only, Unsupported_Query, Parameter_Out_Of_Range, transaction/row-count errors and No_Such_Savepoint."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import turso "onaz:db/turso"
+
+    Row :: struct {
+    	id: i64 `db:"id"`,
+    }
+
+    main :: proc() {
+    	conn: turso.Conn
+    	if err := turso.open_memory_rw(&conn); err != .None { return }
+    	defer turso.close(&conn)
+    	if err := turso.exec(&conn, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+    	if err := turso.exec_params(&conn, "INSERT INTO t (name) VALUES (?)", "ada"); err != .None { return }
+    	row, qerr := turso.query_one_struct(Row, &conn, "SELECT id FROM t WHERE name = ?", []turso.Param{turso.Param("ada")})
+    	if qerr != .None { return }
+    	fmt.println("rowid:", row.id)
+    }
+  mistakes:
+    - "Concatenating user input into SQL -> use exec_params, query_all_params and Param values for every bound value."
+    - "Forgetting rows_destroy or close -> owned rows and Conn buffers leak; free rows with the same allocator and close once."
+    - "Assuming rollback-journal mode -> this engine writes WAL first and checkpoints through wal_checkpoint; files remain SQLite-compatible."
+    - "Ignoring completion IO_Pending -> completion-driven operations can return IO_Pending; drive the completion queue or step before reading results."

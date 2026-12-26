@@ -89,7 +89,7 @@ blocks:
           img.pixels, img.width, img.height,
           webp.DEFAULT_ENCODE_OPTIONS, context.allocator,
         )
-        if eerr == .None { defer delete(encoded, context.allocator) }
+        defer if eerr == .None { delete(encoded, context.allocator) }
   - bullets:
       - "probe(data) -> (Info, Error): Info{width, height, kind, has_alpha, has_animation}; Kind is Unknown/Lossy/Lossless/Extended."
       - "decode_rgba(data, opts = Decode_Options{}, allocator = context.allocator) -> (Image, Error); Image{pixels, width, height, stride, has_alpha, allocator}."
@@ -135,7 +135,7 @@ blocks:
           pixels = img.pixels, width = img.width, height = img.height,
           hotspot_x = img.hotspot_x, hotspot_y = img.hotspot_y, format = .Auto,
         }})
-        if eerr == .None { defer delete(encoded) }
+        defer if eerr == .None { delete(encoded) }
   - bullets:
       - "probe(data, out_entries) -> (kind: Kind, total_entries: int, err: Error); Kind is Icon or Cursor; width/height byte 0 maps to 256."
       - "list_entries(data, allocator = context.allocator) -> (Kind, []Entry_Info, Error); select_best_index(entries, target_size) -> int."

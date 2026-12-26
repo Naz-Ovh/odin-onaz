@@ -25,10 +25,37 @@ api:
       Returns an owned image buffer; free with delete(res, allocator).
     example: |
       img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
-      if err == .None { defer delete(img, context.allocator) }
+      defer if err == .None { delete(img, context.allocator) }
 example: |
   import squashfs "onaz:pack/squashfs"
   import pack "onaz:pack/core"
 
   img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
-  if err == .None { defer delete(img, context.allocator) }
+  defer if err == .None { delete(img, context.allocator) }
+ai:
+  purpose: "Pure-Odin SquashFS v4.0 image writer using zlib compression with automatic ancestor directories and symlink support."
+  use_when: "Use to build in-memory SquashFS images from Tree_Entry payloads for AppImage or embedded read-only filesystems without mksquashfs."
+  not_when: "Not for reading or mounting SquashFS images, filesystem extraction or non-SquashFS archives; use a SquashFS reader or onaz:pack/core tar/ar/cpio writers for other formats."
+  memory: "build returns an owned []u8 image buffer to delete with allocator; Tree_Entry paths, symlink targets and data slices are borrowed for the call. Automatic ancestor directories are created inside the image, and output includes 4 KiB trailing padding."
+  errors: "Error is pack.Error: Bad_Input, Alloc_Failed, Compress_Failed, Format_Overflow and related pack errors; None is success."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import pack "onaz:pack/core"
+    import squashfs "onaz:pack/squashfs"
+
+    main :: proc() {
+    	entries := []pack.Tree_Entry{
+    		{path = "bin/app", mode = 0o755, data = transmute([]u8)string("payload")},
+    	}
+    	img, err := squashfs.build(entries)
+    	if err != .None { return }
+    	defer delete(img)
+    	fmt.println("squashfs bytes:", len(img))
+    }
+  mistakes:
+    - "Freeing Tree_Entry data after starting the build or before it returns -> inputs are borrowed during build; keep entries and strings alive."
+    - "Assuming empty entries produce an empty image -> build emits a valid root image with metadata and padding; check len(img)."
+    - "Using path strings with invalid or oversized SquashFS names -> Format_Overflow or Bad_Input is returned; keep paths within format limits."

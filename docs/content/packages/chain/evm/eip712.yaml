@@ -51,7 +51,8 @@ api:
       paths; hand-built Val trees borrow caller strings/slices.
     example: |
       h, err := eip712.hash_struct(defs, "Person", person)
-      _ = h; _ = err
+      _ = h
+      _ = err
   - name: "domain_separator"
     sig: "domain_separator :: proc(domain: Domain, allocator := context.allocator) -> (types.Hash, Error)"
     brief: "Computes the EIP-712 domain separator for set fields."
@@ -62,7 +63,8 @@ api:
       freed on every path.
     example: |
       sep, err := eip712.domain_separator(domain)
-      _ = sep; _ = err
+      _ = sep
+      _ = err
   - name: "parse_typed_data_json"
     sig: "parse_typed_data_json :: proc(json_bytes: []u8, allocator := context.allocator) -> (Typed_Data, Error)"
     brief: "Parses an eth_signTypedData_v4 JSON payload."
@@ -73,7 +75,7 @@ api:
       strings/slices; release with typed_data_destroy.
     example: |
       td, err := eip712.parse_typed_data_json(payload)
-      if err == .None { defer eip712.typed_data_destroy(&td) }
+      defer if err == .None { eip712.typed_data_destroy(&td) }
   - name: "typed_data_signing_hash"
     sig: "typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error)"
     brief: "Computes the EIP-712 signing hash from parsed typed data."
@@ -84,7 +86,8 @@ api:
       all paths.
     example: |
       hash, err := eip712.typed_data_signing_hash(td)
-      _ = hash; _ = err
+      _ = hash
+      _ = err
   - name: "typed_data_destroy"
     sig: "typed_data_destroy :: proc(td: ^Typed_Data, allocator := context.allocator)"
     brief: "Frees a parsed Typed_Data tree."
@@ -102,6 +105,36 @@ example: |
   if err == nil {
       defer eip712.typed_data_destroy(&td)
       hash, herr := eip712.typed_data_signing_hash(td)
-      _ = hash; _ = herr
+      _ = hash
+      _ = herr
   }
   signed := eip712.personal_sign_hash(transmute([]u8)string("hello"))
+ai:
+  purpose: "Pure-Odin EIP-191 hashing and EIP-712 typed-data hashing with a MetaMask eth_signTypedData_v4 JSON parser."
+  use_when: "Use for personal_sign hashes, validator-data EIP-191 hashes, EIP-712 domain separators, struct hashes, signing hashes and parsing typed-data JSON payloads."
+  not_when: "Not for holding private keys, signing, signature recovery or RPC calls; use chain/evm/signer, chain/evm/tx or chain/evm/rpc for those."
+  memory: "EIP-191 hashes are stack values with no allocation. parse_typed_data_json returns an owned Typed_Data tree; release it with typed_data_destroy. hash_struct and domain_separator allocate only short-lived internal buffers and free them on all paths. Hand-built Val trees and Struct_Def slices borrow caller strings and slices for the call."
+  errors: "Error is an enum with Unknown_Type, Invalid_Type, Type_Mismatch, Missing_Field, Out_Of_Range, Invalid_Hex, Invalid_Decimal, Invalid_Json, Cyclic_Type, Max_Depth_Exceeded and Alloc_Failed."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import eip712 "onaz:chain/evm/eip712"
+
+    PAYLOAD :: `{"types":{"EIP712Domain":[{"name":"name","type":"string"}],"Mail":[{"name":"contents","type":"string"}]},"primaryType":"Mail","domain":{"name":"Test"},"message":{"contents":"hello"}}`
+
+    main :: proc() {
+    	td, err := eip712.parse_typed_data_json(transmute([]u8)string(PAYLOAD))
+    	if err != .None { return }
+    	defer eip712.typed_data_destroy(&td)
+    	hash, herr := eip712.typed_data_signing_hash(td)
+    	if herr != .None { return }
+    	personal := eip712.personal_sign_hash(transmute([]u8)string("hello"))
+    	fmt.printf("%x %x\n", hash, personal)
+    }
+  mistakes:
+    - "Calling typed_data_signing_hash without an EIP712Domain type -> include EIP712Domain in the parsed types or hashing returns Unknown_Type."
+    - "Passing literal-backed strings to typed_data_destroy -> destroy only Typed_Data produced by parse_typed_data_json with the same allocator."
+    - "Passing fractional numbers in uint or int fields -> use an integer, decimal string or 0x hex string; fractional JSON numbers return Type_Mismatch."
+    - "Assuming dependency order follows input order -> encodeType sorts transitively discovered struct types by name after deduplication."

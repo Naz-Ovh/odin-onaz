@@ -126,3 +126,31 @@ example: |
       _ = closed
       color_picker.draw_popover(&picker, canvas, trigger_rect, picker_cfg, text, th)
   }
+ai:
+  purpose: "Provide a portable HSV color picker with hue wheel, saturation-value triangle, alpha pill, readouts, presets and optional floating popover."
+  use_when: "Use when an onaz:ui host needs a color chooser for a theme or custom widget: update HSVA state from pointer or keyboard events, read the selected color and paint inline or as a popover."
+  not_when: "Not for native OS color dialogs or full theme token management; use onaz:platform or onaz:ui/theme for those."
+  memory: "State and HSVA are caller-owned values with a valid zero state; init resets them. Config strings and preset slices are borrowed for the call. format_hex writes into the caller buffer; no proc allocates."
+  errors: "No proc returns an error. Result{changed, handled} reports input effects; draw returns false when the wheel does not fit or text/canvas are unusable, and format_hex returns an empty string when the buffer is too small."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import "onaz:ui/color_picker"
+
+    main :: proc() {
+    	st: color_picker.State
+    	color_picker.init(&st, canvas.rgba(47, 129, 247, 255))
+    	color_picker.set_color(&st, canvas.rgba(200, 80, 40, 255))
+    	hsva := color_picker.color_to_hsva(color_picker.color(&st))
+    	hex_buf: [16]u8
+    	text := color_picker.format_hex(color_picker.color(&st), true, hex_buf[:])
+    	fmt.println(text, hsva.h > 0)
+    }
+  mistakes:
+    - "Forwarding picker events after base widgets -> call color_picker.input before base dispatch and skip base dispatch when Result.handled is true."
+    - "Keeping a pointer to a preset slice or Config strings past the call -> Config borrows them; keep them alive for input/draw."
+    - "Assuming a popover closes itself -> call input_popover while open and close/draw_popover explicitly based on the returned closed flag."
+    - "Expecting format_hex to allocate -> pass a buffer of at least 10 bytes; it returns an empty string when the buffer is too small."

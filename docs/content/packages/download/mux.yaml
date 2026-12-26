@@ -27,7 +27,7 @@ api:
       Use input_concat for multiple parts; release with input_free.
     example: |
       input, err := mux.input_file("video.mp4")
-      if err == nil { defer mux.input_free(input) }
+      defer if err == nil { mux.input_free(input) }
   - name: "input_free"
     sig: "input_free :: proc(input: Input, allocator := context.allocator)"
     brief: "Frees input resources."
@@ -43,7 +43,7 @@ api:
     brief: "Opens a sequential reader over concatenated input parts."
     example: |
       reader, err := mux.concat_reader_open(input)
-      if err == nil { defer mux.concat_reader_close(&reader) }
+      defer if err == nil { mux.concat_reader_close(&reader) }
   - name: "concat_reader_close"
     sig: "concat_reader_close :: proc(reader: ^Concat_Reader)"
     brief: "Closes a concatenated input reader."
@@ -57,20 +57,24 @@ api:
       with free_report.
     example: |
       report, warnings, err := mux.mux_mkv(video, audio, "out.mkv", nil)
-      if err == nil { defer mux.free_report(report, context.allocator) }
+      defer if err == nil { mux.free_report(report, context.allocator) }
       _ = warnings
   - name: "mux_mkv_with"
     sig: "mux_mkv_with :: proc(video: Input, audio: Maybe(Input), subtitles: []Subtitle_Track, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
     brief: "Remuxes video, optional audio, and subtitle tracks to Matroska."
     example: |
       report, warnings, err := mux.mux_mkv_with(video, audio, subs, "out.mkv", nil)
-      _ = report; _ = warnings; _ = err
+      _ = report
+      _ = warnings
+      _ = err
   - name: "mux_ts"
     sig: "mux_ts :: proc(video: Input, audio: Input, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
     brief: "Remuxes video and audio to MPEG-TS."
     example: |
       report, warnings, err := mux.mux_ts(video, audio, "out.ts", nil)
-      _ = report; _ = warnings; _ = err
+      _ = report
+      _ = warnings
+      _ = err
   - name: "mux_mp4"
     sig: "mux_mp4 :: proc(video: Input, audio: Maybe(Input), out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
     brief: "Remuxes video and optional audio to MP4."
@@ -79,7 +83,7 @@ api:
       interleave layout options.
     example: |
       report, warnings, err := mux.mux_mp4(video, audio, "out.mp4", nil)
-      if err == nil { defer mux.free_report(report, context.allocator) }
+      defer if err == nil { mux.free_report(report, context.allocator) }
       _ = warnings
 example: |
   import "onaz:download/mux"
@@ -93,3 +97,32 @@ example: |
   if rerr != nil { return }
   defer mux.concat_reader_close(&reader)
   _ = format
+ai:
+  purpose: "Demux, probe and remux MP4, MPEG-TS and Matroska streams with bounds-checked readers and writers, subtitles, progress and resumable checkpoints."
+  use_when: "Use when remuxing video with optional audio or subtitles into MP4, TS or MKV, reading container indexes and samples, or building download mux pipelines with progress and cancellation."
+  not_when: "Not for codec decoding, playback or network downloads; use a media decoder or your downloader for those."
+  memory: "Input from input_file/input_concat is owned and freed with input_free. Top-level mux_* return a Report freed with free_report; readers close with concat_reader_close and paced output with paced_finish or paced_abort. Output files are written by the muxers and partial output is removed on error."
+  errors: "Error is a union #shared_nil of Mux_Error, os.Error and runtime.Allocator_Error. Mux_Error covers Truncated, Bad_Box_Size, Bad_Ebml_Id, Unsupported, Cancelled, No_Moov, Protected_Content, Bad_Sample_Table and related container failures."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:download/mux"
+
+    main :: proc() {
+    	input, err := mux.input_file("video.mp4")
+    	if err != nil { return }
+    	defer mux.input_free(input)
+    	format, perr := mux.probe_input(input)
+    	if perr != nil { return }
+    	reader, rerr := mux.concat_reader_open(input)
+    	if rerr != nil { return }
+    	defer mux.concat_reader_close(&reader)
+    	fmt.println(format)
+    }
+  mistakes:
+    - "Freeing Input with the wrong allocator or forgetting input_free -> free with the same allocator passed to input_file or input_concat."
+    - "Writing mux output over an input path -> use a separate output path; remuxers remove partial output on failure."
+    - "Ignoring Mux_Warnings returned by mux_mp4, mux_mkv or mux_ts -> warnings report truncated samples or dropped data in an output that still succeeded."
+    - "Running muxers on the UI thread -> they perform blocking file I/O; run them on a worker thread and report progress through Progress_Sink."

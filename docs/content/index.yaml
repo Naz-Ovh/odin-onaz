@@ -115,4 +115,5 @@ package_groups:
   - chain
   - sdks
   - cli_text
+  - id
   - utilities

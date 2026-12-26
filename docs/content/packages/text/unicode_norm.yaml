@@ -27,25 +27,25 @@ api:
     brief: "Normalizes text to NFD canonical decomposition."
     example: |
       out, err := unicode_norm.nfd("Caf\u00E9")
-      if err == .None { defer delete(out, context.allocator) }
+      defer if err == .None { delete(out, context.allocator) }
   - name: "nfc"
     sig: "nfc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
     brief: "Normalizes text to NFC canonical composition."
     example: |
       out, err := unicode_norm.nfc(input)
-      if err == .None { defer delete(out, context.allocator) }
+      defer if err == .None { delete(out, context.allocator) }
   - name: "nfkd"
     sig: "nfkd :: proc(s: string, allocator := context.allocator) -> (string, Error)"
     brief: "Normalizes text to NFKD compatibility decomposition."
     example: |
       out, err := unicode_norm.nfkd("Caf\u00E9")
-      if err == .None { defer delete(out, context.allocator) }
+      defer if err == .None { delete(out, context.allocator) }
   - name: "nfkc"
     sig: "nfkc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
     brief: "Normalizes text to NFKC compatibility composition."
     example: |
       out, err := unicode_norm.nfkc("\uFB01")
-      if err == .None { defer delete(out, context.allocator) }
+      defer if err == .None { delete(out, context.allocator) }
   - name: "is_nfkd"
     sig: "is_nfkd :: proc(s: string) -> bool"
     brief: "Quick-checks whether text is already NFKD normalized without allocating."
@@ -81,7 +81,8 @@ api:
       compose.
     example: |
       composed, ok := unicode_norm.compose_pair('e', '\u0301')
-      _ = composed; _ = ok
+      _ = composed
+      _ = ok
   - name: "normalizer_init"
     sig: "normalizer_init :: proc(n: ^Normalizer, out: ^strings.Builder, form: Form, allocator := context.allocator) -> Error"
     brief: "Initializes a streaming Normalizer writing to a caller builder."
@@ -95,7 +96,7 @@ api:
       defer strings.builder_destroy(&out)
       n: unicode_norm.Normalizer
       err := unicode_norm.normalizer_init(&n, &out, .NFKC)
-      if err == .None { defer unicode_norm.normalizer_destroy(&n) }
+      defer if err == .None { unicode_norm.normalizer_destroy(&n) }
   - name: "normalizer_write_string"
     sig: "normalizer_write_string :: proc(n: ^Normalizer, s: string) -> Error"
     brief: "Feeds one UTF-8 string chunk into the streaming normalizer."
@@ -116,3 +117,33 @@ api:
     brief: "Frees pending rune state; safe on zero or already-destroyed values."
     example: |
       unicode_norm.normalizer_destroy(&n)
+ai:
+  purpose: "Pure-Odin Unicode 17.0 normalization with NFD, NFC, NFKD, NFKC, streaming Normalizer and low-level decomposition/composition helpers."
+  use_when: "Use to normalize Unicode strings to standard forms, compare or detect NFKD, stream chunks through a normalizer, or inspect combining classes and decomposition/composition pairs."
+  not_when: "Not for collation, case folding, transliteration or grapheme segmentation; use the matching Unicode/string package or core:unicode/utf8 for those."
+  memory: "nfd, nfc, nfkd and nfkc return caller-owned strings to delete with allocator; is_nfkd and is_valid_utf8 allocate nothing. Normalizer owns a pending rune slice destroyed with normalizer_destroy and writes into a caller-owned strings.Builder. decompose_rune writes caller buffer and returns count; compose_pair and combining_class are value helpers."
+  errors: "Error is an enum with None, Out_Of_Memory, Invalid_UTF8 and Invalid_State; high-level calls reject malformed UTF-8 and Normalizer rejects use before init or split UTF-8 sequences."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:text/unicode_norm"
+
+    main :: proc() {
+    	input := "Cafe\u0301"
+    	composed, err := unicode_norm.nfc(input, context.allocator)
+    	if err != .None { return }
+    	defer delete(composed, context.allocator)
+    	compat, ferr := unicode_norm.nfkd("Caf\u00E9", context.allocator)
+    	if ferr != .None { return }
+    	defer delete(compat, context.allocator)
+    	runes: [unicode_norm.MAX_DECOMPOSITION_RUNES]rune
+    	n := unicode_norm.decompose_rune('\uFB01', true, runes[:])
+    	fmt.println(composed, unicode_norm.is_nfkd(compat), n)
+    }
+  mistakes:
+    - "Splitting one UTF-8 sequence across Normalizer chunks -> chunks must be complete UTF-8; Invalid_UTF8 rejects split sequences."
+    - "Forgetting delete on normalized strings -> nfd/nfc/nfkd/nfkc allocate with the supplied allocator; delete results on every path."
+    - "Using decompose_rune with a tiny buffer -> use at least MAX_DECOMPOSITION_RUNES (18) runes or output truncates."
+    - "Confusing compatibility and canonical forms -> compat=true selects NFKD/NFKC mappings; canonical NFD/NFC uses canonical decomposition only."

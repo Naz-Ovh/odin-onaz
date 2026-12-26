@@ -1,0 +1,7 @@
+id: "id"
+title: "Identifiers"
+description: "Pure-Odin WASM-safe NanoID, RFC 9562 UUID and ULID generators, parsers and formatters with CSPRNG-backed OS helpers."
+packages:
+  - "onaz:id/nanoid"
+  - "onaz:id/nuuid"
+  - "onaz:id/ulid"

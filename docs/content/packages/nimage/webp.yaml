@@ -60,7 +60,8 @@ api:
       dst := make([]u8, width * height * 4)
       defer delete(dst)
       info, err := webp.decode_rgba_into(dst, data)
-      _ = info; _ = err
+      _ = info
+      _ = err
   - name: "encode_lossless_rgba"
     sig: "encode_lossless_rgba :: proc(pixels: []u8, width, height: u32, opts := DEFAULT_ENCODE_OPTIONS, allocator := context.allocator) -> ([]u8, Error)"
     brief: "Encodes packed RGBA8 pixels into a lossless WebP RIFF byte slice."
@@ -92,3 +93,30 @@ example: |
           defer delete(out)
       }
   }
+ai:
+  purpose: "Probe and decode WebP still images (lossless VP8L, lossy VP8, VP8X with ALPH) and encode lossless RGBA8 WebP."
+  use_when: "Use when decoding WebP stills into row-major RGBA8, probing container metadata without allocation, or encoding RGBA8 pixels into a lossless WebP file."
+  not_when: "Not for animated WebP playback or non-WebP image formats; use a video player or onaz:gfx/image for PNG and JPEG."
+  memory: "probe borrows input data and allocates nothing. decode_rgba returns an Image owning pixels freed with image_destroy; decode_rgba_into writes caller storage and uses temporary scratch from context.allocator. encode_lossless_rgba returns owned bytes freed with delete(out, allocator). Input bytes are borrowed."
+  errors: "Error is an enum: None, Empty_Input, Invalid_Riff, Unsupported_Format, Invalid_Dimensions, Dimensions_Too_Large, Corrupt_Bitstream, Unsupported_Feature, Out_Of_Memory, Buffer_Too_Small."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:nimage/webp"
+
+    main :: proc() {
+    	pixels := []u8{255, 0, 0, 255}
+    	enc, eerr := webp.encode_lossless_rgba(pixels, 1, 1)
+    	if eerr != .None { return }
+    	defer delete(enc)
+    	img, derr := webp.decode_rgba(enc)
+    	if derr != .None { return }
+    	defer webp.image_destroy(&img)
+    	fmt.println(img.width, img.height, len(img.pixels))
+    }
+  mistakes:
+    - "Decoding animated WebP files -> probe reports has_animation and decode_rgba returns Unsupported_Feature; reject them before allocating pixels."
+    - "Passing a destination shorter than width*height*4 to decode_rgba_into -> it returns Buffer_Too_Small; check info width/height first."
+    - "Leaking decoded Image pixels or encoder output -> call webp.image_destroy and delete(out, allocator)."

@@ -76,3 +76,35 @@ example: |
   if derr == .None {
       defer gfx_image.image_free(&thumb)
   }
+ai:
+  purpose: "Decode PNG and JPEG bytes into premultiplied-ARGB canvas images and build area-average Fit or Cover thumbnails."
+  use_when: "Use when loading PNG or JPEG data into onaz:gfx/canvas pixels, checking dimensions before decoding, or scaling images into thumbnails with exact premultiplied area averaging."
+  not_when: "Not for WebP, ICO or other formats and not for GPU textures; use onaz:nimage/webp, onaz:nimage/ico or a renderer backend."
+  memory: "decode and decode_thumbnail return an owned Canvas_Image whose pixels are freed with image_free using the same allocator. thumbnail allocates only the destination image and borrows the source. Decode_Options and input bytes are borrowed."
+  errors: "Decode_Error is an enum: None, Empty_Input, Unsupported_Format, Dimensions_Too_Large, Invalid_Dimensions, Decode_Failed, Unsupported_Image, Invalid_Destination, Out_Of_Memory. Sniffing, dimension checks and decoding return the matching kind."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import gfx_image "onaz:gfx/image"
+
+    PNG_1X1 := [70]u8{
+    	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    	0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50,
+    	0x0f, 0x00, 0x05, 0x83, 0x02, 0x7f, 0x94, 0xad, 0xd0, 0xeb, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    	0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    }
+
+    main :: proc() {
+    	thumb, derr := gfx_image.decode_thumbnail(PNG_1X1[:], 1, 1, .Cover)
+    	if derr != .None { return }
+    	defer gfx_image.image_free(&thumb)
+    	fmt.println(thumb.width, thumb.height, len(thumb.pixels))
+    }
+  mistakes:
+    - "Decoding unbounded input before checking dimensions -> set Decode_Options ceilings; headers are checked before pixels are allocated."
+    - "Forgetting image_free on a successful decode or thumbnail -> free with the same allocator; nil and zero images are safe to free."
+    - "Expecting CMYK/YCCK JPEG support -> those return Unsupported_Image; convert to RGB or RGBA before passing bytes."
+    - "Treating Fit as cropping -> Fit returns an aspect-preserving size inside the request while Cover returns exactly dst_w x dst_h from a centred crop."

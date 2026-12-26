@@ -97,3 +97,29 @@ example: |
   if theme.valid(&th) {
       _ = ui.context_theme_changed(&ctx)
   }
+ai:
+  purpose: "Define portable UI color and metric design tokens with Precision Compact light and dark defaults, optional tokens and WCAG contrast helpers."
+  use_when: "Use when initializing or validating an onaz:ui theme, overriding accent colors with derived contrast-safe tokens, or sharing colors and spacing across custom widgets."
+  not_when: "Not for runtime theming of native OS controls or image color management; use platform APIs or canvas operations for those."
+  memory: "Theme is a plain caller-owned value with no allocations and no destroy proc; optional tokens use zero as unset with accessors falling back to shipped tokens. init/init_dark overwrite the value; set_accent only mutates tokens."
+  errors: "valid returns false for a nil or invalid theme: missing/invalid colors, non-premultiplied colors or metrics outside bounds. set_accent and accessors are nil-safe and do not return errors."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import theme "onaz:ui/theme"
+
+    main :: proc() {
+    	th: theme.Theme
+    	theme.init(&th)
+    	theme.set_accent(&th, canvas.rgba(47, 129, 247, 255))
+    	ink := theme.on_accent_ink(th.accent)
+    	fmt.println(theme.valid(&th), theme.contrast_ratio(ink, th.accent) >= 4.5)
+    }
+  mistakes:
+    - "Using a zero Theme without init -> the zero Theme is invalid; call theme.init or theme.init_dark first, then validate with theme.valid."
+    - "Setting accent without deriving related tokens -> call theme.set_accent so ink, hover, selection and focus tokens stay consistent."
+    - "Assuming optional tokens must be set -> zero optional tokens are accepted by valid and fall back through the *_of accessors."
+    - "Editing only one light/dark field and expecting both themes to update -> light and dark are separate Theme values initialized independently."

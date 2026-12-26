@@ -10,8 +10,9 @@ details: >-
   responses, async handlers via Response_Handle, backpressure, timeouts,
   exact and /prefix/* wildcard routing, Upgrade handoff and SO_REUSEPORT
   multi-core serving. response_send_file streams files with zero-copy
-  sendfile, weak ETag + If-None-Match 304, single byte ranges 206/416
-  with If-Range, HEAD and safe path resolution.
+  sendfile, weak ETag + If-None-Match 304 and single byte ranges 206/416
+  with If-Range and HEAD. resolve_safe_path is a separate helper callers
+  must use before passing user paths to response_send_file.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -111,6 +112,41 @@ example: |
   import "core:net"
   import server "onaz:net/http/server"
 
-  // Register handlers on server.Server_Options.Handler callbacks and run:
-  err := server.serve(net.Endpoint{address = net.IP4_Loopback, port = 8080}, opts)
-  _ = err
+  hello :: proc(srv: ^server.Server, req: ^server.Request) {
+    _ = server.response_send(req.resp, 200, transmute([]u8)string("hello"), "text/plain")
+  }
+
+  router: server.Router
+  defer server.router_destroy(&router)
+  _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+  ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
+  _ = server.serve(ep, server.Server_Options{router = &router})
+ai:
+  purpose: "Serve HTTP/1.1 on onaz:net/loop with routing, streaming bodies, backpressure, sendfile and upgrade handoff."
+  use_when: "Use for a plain-HTTP server with keep-alive, chunked request/response bodies, async handlers, byte ranges and zero-copy sendfile on a single-owner loop model."
+  not_when: "Not for TLS termination, HTTP/2 or multi-threaded loop access; insert TLS at the marked transport boundary and use loop_defer for async replies, and do not block handlers on the loop thread."
+  memory: "Server owns its loop, listener and connections; server_destroy closes and frees them. Request strings and headers are valid only until the handler returns; headers are cleared after on_request. Response_Handle is valid until response_end or abort; resolve_safe_path returns an allocator-owned string."
+  errors: "Server lifecycle procs return loop.Error; response operations use Response_Error: None, Invalid, Closed, Backpressure or Out_Of_Memory. Oversized heads/headers/bodies return HTTP 431/400/413."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:net"
+    import server "onaz:net/http/server"
+
+    hello :: proc(srv: ^server.Server, req: ^server.Request) {
+    	_ = server.response_send(req.resp, 200, transmute([]u8)string("hello"), "text/plain")
+    }
+
+    main :: proc() {
+    	router: server.Router
+    	defer server.router_destroy(&router)
+    	_ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+    	if err := server.serve(net.Endpoint{address = net.IP4_Loopback, port = 8080}, server.Server_Options{router = &router}); err != .None {
+    		return
+    	}
+    }
+  mistakes:
+    - "Blocking or joining a thread inside a handler -> use loop_defer for async work and keep responses non-blocking with backpressure."
+    - "Retaining Request string/header slices after the handler returns -> copy them first; they are cleared after on_request."
+    - "Ignoring Response_Error.Backpressure -> wait for on_writable and resend data[written:] until response_end."

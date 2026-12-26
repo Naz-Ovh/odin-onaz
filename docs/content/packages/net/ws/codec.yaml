@@ -92,3 +92,30 @@ example: |
   frame: [256]u8
   n, ferr := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
   _, _ = n, ferr
+ai:
+  purpose: "Encode and decode RFC 6455 WebSocket frames, handshake checks, UTF-8 streaming and RFC 7692 permessage-deflate without I/O."
+  use_when: "Use for custom WebSocket transports, async clients or servers, or deterministic frame/handshake codec tests with caller-owned buffers."
+  not_when: "Not when you need sockets, timers or connection management; use onaz:net/ws for a blocking client and onaz:net/ws/server for an async loop server."
+  memory: "feed returns frame/message slices borrowing input or codec storage only until the next feed. codec_destroy frees codec-owned assembly, compressor and inflater state; a feed error is fatal. compress_permessage and decompress_permessage return owned slices freed with their allocator; encode helpers write caller dst buffers."
+  errors: "Error: None, Need_More, Protocol, Too_Large, UTF8, Handshake, Buffer_Too_Small, Out_Of_Memory, Deflate or Invalid_Argument. The server accept-key compare is early-exit, not constant time."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import wc "onaz:net/ws/codec"
+
+    main :: proc() {
+    	out: [64]u8
+    	n, err := wc.accept_key("dGhlIHNhbXBsZSBub25jZQ==", out[:])
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.printfln("%s", string(out[:n]))
+    	// Expected RFC 6455 accept key: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+    }
+  mistakes:
+    - "Retaining Event slices after the next feed -> copy them; they borrow input or codec storage."
+    - "Continuing after a fatal Protocol or UTF8 feed error -> stop feeding, destroy the codec and close the connection."
+    - "Freeing a codec's decompressed output with the wrong allocator -> pass the matching allocator to delete."

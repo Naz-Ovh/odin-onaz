@@ -28,16 +28,25 @@ api:
     details: >-
       Copies api_key, base_url, api_version and beta into client-owned
       storage; empty base_url and api_version select package defaults.
-      Returns .Invalid_Argument when api_key is empty.
+      An owned http.Pool reuses keep-alive connections by default;
+      Config.no_connection_reuse = true dials fresh per request, and a
+      non-nil http_options.pool is borrowed instead of owning one. Returns
+      .Invalid_Argument when api_key is empty.
     example: |
       client: anthropic.Client
       err := anthropic.client_init(&client, anthropic.Config{api_key = api_key})
-      if err == .None { defer anthropic.client_destroy(&client) }
+      defer if err == .None { anthropic.client_destroy(&client) }
   - name: "client_destroy"
     sig: "client_destroy :: proc(client: ^Client)"
-    brief: "Frees strings cloned by client_init."
+    brief: "Closes the owned HTTP pool, frees strings cloned by client_init and resets the client."
     example: |
       defer anthropic.client_destroy(&client)
+  - name: "client_close_idle"
+    sig: "client_close_idle :: proc(client: ^Client) -> int"
+    brief: "Closes every idle pooled connection and returns how many were closed."
+    details: >-
+      Active connections are left alone; safe on nil, with no_connection_reuse
+      or a borrowed caller pool. Use when the app goes idle in the background.
   - name: "messages_create"
     sig: "messages_create :: proc(client: ^Client, req: ^Message_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Message_Response, err: Error)"
     brief: "Performs a synchronous POST /v1/messages request."
@@ -51,7 +60,7 @@ api:
         model = "claude-sonnet-4-20250514", max_tokens = 256,
         messages = []anthropic.Message{{role = "user", content = "Hello"}},
       })
-      if err == .None { defer anthropic.message_response_destroy(&resp) }
+      defer if err == .None { anthropic.message_response_destroy(&resp) }
   - name: "messages_stream"
     sig: "messages_stream :: proc(client: ^Client, req: ^Message_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (stream: Message_Stream, err: Error)"
     brief: "Opens a streaming POST /v1/messages SSE connection."
@@ -61,7 +70,7 @@ api:
       stream_close on success, error and EOF paths.
     example: |
       stream, err := anthropic.messages_stream(&client, &req)
-      if err == .None { defer anthropic.stream_close(&stream) }
+      defer if err == .None { anthropic.stream_close(&stream) }
   - name: "stream_next"
     sig: "stream_next :: proc(s: ^Message_Stream, out: ^Stream_Event) -> (ok: bool, err: Error)"
     brief: "Returns the next typed Anthropic SSE event."
@@ -96,7 +105,8 @@ api:
       count.
     example: |
       tokens, err := anthropic.messages_count_tokens(&client, &req)
-      _ = tokens; _ = err
+      _ = tokens
+      _ = err
   - name: "list_models"
     sig: "list_models :: proc(client: ^Client, params := List_Models_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Models_Response, err: Error)"
     brief: "Lists models from GET /v1/models with optional pagination."
@@ -105,7 +115,7 @@ api:
       result with models_response_destroy.
     example: |
       models, err := anthropic.list_models(&client, anthropic.List_Models_Params{limit = 20})
-      if err == .None { defer anthropic.models_response_destroy(&models) }
+      defer if err == .None { anthropic.models_response_destroy(&models) }
   - name: "do_request"
     sig: "do_request :: proc(client: ^Client, method: http.Method, path: string, body: []u8 = nil, extra_headers: []http.Header = nil, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Raw_Response, Error)"
     brief: "Raw request relative to base_url returning owned headers and body."
@@ -114,7 +124,7 @@ api:
       raw_response_destroy.
     example: |
       raw, err := anthropic.do_request(&client, .GET, "/v1/models")
-      if err == .None { defer anthropic.raw_response_destroy(&raw) }
+      defer if err == .None { anthropic.raw_response_destroy(&raw) }
   - name: "encode_message_request"
     sig: "encode_message_request :: proc(req: ^Message_Request, allocator := context.allocator) -> (body: []u8, err: Error)"
     brief: "Sans-I/O request encoder for the Messages API."
@@ -124,16 +134,58 @@ api:
       message content with .Invalid_Argument. Free body with allocator.
     example: |
       body, err := anthropic.encode_message_request(&req, context.allocator)
-      if err == .None { defer delete(body, context.allocator) }
+      defer if err == .None { delete(body, context.allocator) }
   - name: "parse_message_response"
     sig: "parse_message_response :: proc(body: []u8, allocator := context.allocator) -> (resp: Message_Response, err: Error)"
     brief: "Decodes a synchronous Messages API response body."
     example: |
       resp, err := anthropic.parse_message_response(body)
-      if err == .None { defer anthropic.message_response_destroy(&resp) }
+      defer if err == .None { anthropic.message_response_destroy(&resp) }
   - name: "parse_stream_event"
     sig: "parse_stream_event :: proc(data: []u8, allocator := context.allocator) -> (ev: Stream_Event, err: Error)"
     brief: "Decodes one Anthropic SSE data JSON payload into a Stream_Event."
     example: |
       ev, err := anthropic.parse_stream_event(data)
-      if err == .None { defer anthropic.stream_event_destroy(&ev) }
+      defer if err == .None { anthropic.stream_event_destroy(&ev) }
+ai:
+  purpose: "Call the Anthropic Messages API with typed responses, SSE streaming, tool use, prompt caching and token counting."
+  use_when: "Use for Anthropic Messages API requests when you own the API key and want typed request/response codecs, SSE event decoding and token counting."
+  not_when: "Not for OpenAI-compatible or Gemini endpoints and not as a sans-I/O transport; use onaz:sdk/openai or onaz:sdk/gemini for those APIs and onaz:net/http, onaz:net/sse and onaz:encoding/njson for raw transport control."
+  memory: "client_init clones api_key, base_url, api_version and beta; extra_headers and http_options stay borrowed. Responses, streams, events, models and raw responses own strings and slices and use their destroy procs. An idle encrypted connection holds about 50 KB until closed: call client_close_idle or client_destroy."
+  errors: "Error: None, Invalid_Argument, Http_Error, Sse_Error, Api_Error, Invalid_Json, Closed, Eof or Out_Of_Memory. Non-2xx responses return Api_Error with Api_Error_Info; API keys are never included in errors."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:os"
+    import anthropic "onaz:sdk/anthropic"
+
+    main :: proc() {
+    	api_key, found := os.lookup_env("ANTHROPIC_API_KEY", context.allocator)
+    	if !found || len(api_key) == 0 {
+    		fmt.eprintln("set ANTHROPIC_API_KEY")
+    		return
+    	}
+    	defer delete(api_key, context.allocator)
+    	client: anthropic.Client
+    	if err := anthropic.client_init(&client, anthropic.Config{api_key = api_key}); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer anthropic.client_destroy(&client)
+    	resp, err := anthropic.messages_create(&client, &anthropic.Message_Request{
+    		model = "claude-sonnet-4-20250514", max_tokens = 256,
+    		messages = []anthropic.Message{{role = "user", content = "Hello"}},
+    	})
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer anthropic.message_response_destroy(&resp)
+    	fmt.println(resp.id)
+    }
+  mistakes:
+    - "Hard-coding the API key -> read ANTHROPIC_API_KEY from the environment and free it after use."
+    - "Using a client without an API key -> client_init requires a non-empty api_key and returns Invalid_Argument otherwise."
+    - "Leaking streaming state -> call stream_close on success, error and EOF paths and destroy each returned Stream_Event."

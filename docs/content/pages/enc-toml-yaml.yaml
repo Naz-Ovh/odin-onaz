@@ -129,7 +129,7 @@ blocks:
           if st != .Ok { return }
           defer toml.document_destroy(&doc)
           text, ok := toml.emit(&doc)
-          if ok == .Ok { defer delete(text) }
+          defer if ok == .Ok { delete(text) }
         }
 
         edit_port :: proc(src: string) {
@@ -286,22 +286,22 @@ blocks:
           defer yaml.tree_destroy(&tree)
 
           canonical, cok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
-          if cok { defer delete(canonical, allocator) }
+          defer if cok { delete(canonical, allocator) }
 
           preserved, pok := yaml.emit(&tree, yaml.Emit_Opts{
             indent = 2,
             style = .Preserve,
           }, allocator)
-          if pok { defer delete(preserved, allocator) }
+          defer if pok { delete(preserved, allocator) }
 
           js, jok := yaml.to_json(&tree, allocator)
-          if jok { defer delete(js, allocator) }
+          defer if jok { delete(js, allocator) }
 
           ev, eok := yaml.events(&tree, allocator)
-          if eok { defer delete(ev, allocator) }
+          defer if eok { delete(ev, allocator) }
 
           edited, eerr := yaml.edit_scalar(src, "server.port", "443", allocator)
-          if eerr.code == .None { defer delete(edited, allocator) }
+          defer if eerr.code == .None { delete(edited, allocator) }
         }
   - h3: "Struct marshal and unmarshal"
   - p: >-
@@ -352,7 +352,7 @@ blocks:
           opts := yaml.MARSHAL_DEFAULT
           opts.sort_maps_by_key = true
           out, merr := yaml.marshal_string(decoded, opts)
-          if merr == .None { defer delete(out) }
+          defer if merr == .None { delete(out) }
         }
   - h2: "Lifetime and allocator rules"
   - do_dont:
@@ -373,7 +373,7 @@ blocks:
         lang: odin
         do: |
           edited, err := toml.edit_scalar(src, "net.port", "443", arena)
-          if err == .Ok { defer delete(edited, arena) }
+          defer if err == .Ok { delete(edited, arena) }
         dont: |
           edited, _ := toml.edit_scalar(src, "net.port", "443", arena)
           // forgetting delete leaks the owned output; freeing with the wrong

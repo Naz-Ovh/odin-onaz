@@ -22,9 +22,11 @@ Linux only: `xkb_stub.odin` returns `Xkb_Error.Unsupported` elsewhere.
   (nil/"" = LC_ALL, then LC_CTYPE, then LANG via `compose_locale`),
   `set_compose_from_buffer(k, table, locale)`,
   `compose_feed(k, sym, buf) -> (Compose_Status, sym, text)`,
-  `reset_compose`. `load` installs the locale table best-effort,
-  so dead keys work without extra calls; `key` then returns the
-  composed keysym/text (pending dead key: original sym, no text).
+  `reset_compose`. The locale table loads lazily on the first
+  dead/Compose key in `key` (or install it earlier with
+  `set_compose_locale`/`set_compose_from_buffer`), so plain typing
+  pays nothing; `key` then returns the composed keysym/text
+  (pending dead key: original sym, no text).
 - Layout groups: `num_layouts`, `layout_group` (effective),
   `layout_name`, `layout_index`, `set_layout_group` (preserves
   the last `update_mods` masks), and `key_repeats` per keycode.

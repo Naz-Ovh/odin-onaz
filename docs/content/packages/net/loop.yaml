@@ -29,8 +29,8 @@ api:
       One initialized Loop per thread at a stable address. Reserves
       capacity slots (default 4096) with max_ext_size inline extension
       bytes (default 64), plus the shared 512 KiB receive buffer and
-      16 KiB cork buffer. Returns .Invalid if the loop is already
-      initialized or another owner thread exists.
+      16 KiB cork buffer. Returns .Invalid if l is already initialized
+      or this thread already owns an active loop.
     example: |
       l: loop.Loop
       if err := loop.loop_init(&l); err != .None { return err }
@@ -141,7 +141,10 @@ api:
         n, err := loop.sendfile(&l, s, file, &offset, int(remaining))
         remaining -= i64(n)
         if err == .Backpressure { return } // resume in on_writable
-        if err != .None { loop.close(&l, s); return }
+        if err != .None {
+          loop.close(&l, s)
+          return
+        }
       }
   - name: "set_tcp_cork"
     sig: "set_tcp_cork :: proc(l: ^Loop, s: Socket, enabled: bool) -> Error"
@@ -193,3 +196,39 @@ example: |
     if _, err := loop.listen(&l, &ctx, ep, true); err != .None { return }
     _ = loop.loop_run(&l)
   }
+ai:
+  purpose: "Drive non-blocking TCP and AF_UNIX sockets for one owner thread with a readiness loop, timers, backpressure and minimal idle memory."
+  use_when: "Use for a single-owner event loop that owns many sockets, listeners, timeouts, sends and TCP echo/sendfile work without threads or sleep-polling."
+  not_when: "Not for multi-threaded loops or wasm, and not for simpler blocking handlers; only loop_wakeup/loop_defer may cross threads, and other platforms need a different async model."
+  memory: "Loop owns the flat slot table and lazily allocated receive/cork/queue buffers; loop_destroy frees all state on the owner thread outside dispatch. Context and user_data are borrowed until socket close; on_data slices borrow the receive buffer until the callback returns. loop_defer data stays alive until the job runs."
+  errors: "Error: None, Invalid, Unsupported, Permission_Denied, System, Capacity, Allocation, Backpressure or Closed. loop_destroy silently ignores wrong-owner or in-dispatch calls."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:net"
+    import loop "onaz:net/loop"
+
+    on_data :: proc(l: ^loop.Loop, s: loop.Socket, data: []u8) {
+    	if _, err := loop.write(l, s, data); err != .None {
+    		loop.close(l, s)
+    	}
+    }
+
+    main :: proc() {
+    	l: loop.Loop
+    	if err := loop.loop_init(&l); err != .None {
+    		return
+    	}
+    	defer loop.loop_destroy(&l)
+    	ctx := loop.Context{max_backpressure = 32 * 1024, on_data = on_data}
+    	_, lerr := loop.listen(&l, &ctx, net.Endpoint{address = net.IP4_Loopback, port = 8080})
+    	if lerr != .None {
+    		return
+    	}
+    	_ = loop.loop_run(&l)
+    }
+  mistakes:
+    - "Driving the loop from multiple threads -> only call loop_wakeup or loop_defer from other threads; all other calls belong to the owner thread."
+    - "Keeping on_data bytes after the callback -> copy them; the slice borrows the receive buffer until return."
+    - "Forgetting to destroy on the owner thread -> call loop_destroy outside dispatch; void-returning misuse is silent."

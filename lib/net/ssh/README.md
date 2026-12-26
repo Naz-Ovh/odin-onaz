@@ -4,8 +4,8 @@ Pure-Odin SSH implementation. The protocol core (transport, keys, userauth,
 channels, forwarding requests and ssh-agent codec) is OS-agnostic and
 sans-I/O: no socket, thread, clock or foreign call lives there. Bytes go in
 through `transport_feed`, bytes come out into caller-owned buffers, and
-events borrow from the receive buffer. A thin blocking driver on `core:net`
-lives in `driver_blocking.odin` and is the only file that imports `core:net`.
+events borrow from the receive buffer. Blocking and loop drivers on `core:net`
+live in `driver_blocking.odin`, `driver_loop.odin` and `driver_loop_server.odin`.
 
 ## Transport API
 

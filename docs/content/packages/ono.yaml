@@ -395,5 +395,46 @@ example: |
       defer ono.app_destroy(&app)
       ono.use(&app, ono.timing, ono.cors)
       ono.get(&app, "/items/:id", get_item)
-      _ = ono.listen(&app, "127.0.0.1", 8080)
+      if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+          return
+      }
   }
+ai:
+  purpose: "Embedded HTTP framework over onaz:net/http/server and onaz:net/loop with typed App(State)/Ctx(State), trie router, onion middleware, extractors, static files, streaming and SSE."
+  use_when: "Use to build native embedded HTTP services with typed per-app state and request contexts, route params and queries, JSON/protobuf binders, middleware, static files, streams or SSE."
+  not_when: "Not a reverse proxy, TLS terminator, template engine or WASM-safe package; use onaz:net/http/server for lower-level HTTP or a separate proxy/TLS stack as needed."
+  memory: "app_init allocates route, group and router tables owned by App and released by app_destroy. Each worker loop owns a reusable request arena; per-request Ctx and bind_json allocations reset after response flush, so arena-bound strings and slices live only until then. start and stop own worker threads, and stop joins and frees them; Running_Server holds worker/thread slices until stop."
+  errors: "Res is a union of Body, Streamed and Http_Error; nil means success or no error. Extractors return (value, Res) for or_return; bind_json returns 400 on empty or invalid JSON; guard returns the chosen status. start returns loop.Error values such as Invalid, Unsupported, Capacity or Allocation."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ono"
+
+    State :: struct {}
+
+    Echo :: struct {
+    	name: string,
+    }
+
+    echo :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+    	req := ono.bind_json(c, Echo) or_return
+    	ono.guard(len(req.name) > 0, 400, "name required") or_return
+    	return ono.json(c, 200, req)
+    }
+
+    main :: proc() {
+    	app := ono.app_init(State, State{})
+    	defer ono.app_destroy(&app)
+    	ono.post(&app, "/echo", echo)
+    	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    }
+  mistakes:
+    - "Using Ctx or bind_json values after response flush -> the request arena resets after flush; copy into app or host state to keep them."
+    - "Using start and returning from main at once -> defer stop shuts the server down; listen keeps serving in the foreground, while start/stop is for tests and a host-owned shutdown path; keep handlers non-blocking and always defer stop."
+    - "Registering routes or middleware after start -> app_compile happens at start; register everything before start."
+    - "Returning nil Res from a handler expecting an error -> nil means success/no error; return Http_Error or Body to send a failure response."

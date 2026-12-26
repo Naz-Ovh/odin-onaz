@@ -37,8 +37,9 @@ blockchain package; see `browser/README.md`.
   COSE/CBOR key import (only the registration P-256 credential key is parsed),
   X.509, non-ES256 algorithms and authenticator extensions (the `ED` flag is
   rejected). Unknown bounded clientDataJSON fields are strictly parsed and
-  ignored. The assertion verifier rejects `crossOrigin`/`topOrigin`; the
-  registration verifier accepts them only when `allow_cross_origin = true`.
+  ignored. The assertion verifier accepts `crossOrigin: false` and rejects
+  `crossOrigin: true` or any `topOrigin`; the registration verifier accepts
+  cross-origin fields only when `allow_cross_origin = true`.
 - A passkey assertion authenticates WebAuthn for the RP. It is not an Ethereum
   secp256k1 signature, key or signing authorization. Use a separate EVM signer
   or smart-account ERC-1271/ERC-6492 verification for Ethereum signing.

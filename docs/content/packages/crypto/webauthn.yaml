@@ -1,0 +1,102 @@
+import: "onaz:crypto/webauthn"
+name: "webauthn"
+path: "lib/crypto/webauthn"
+brief: "Pinned-trust WebAuthn ES256 assertion verification and none-attested registration verification."
+details: >-
+  Opt-in, defensive WebAuthn ES256 (P-256/SHA-256) assertion verification and
+  none-attested registration verification. Assertion_Options pins a
+  caller-owned core:crypto/ecdsa SECP256R1 public key, rp_id_hash, origin,
+  challenge, credential_id, previous signature count, counter_policy and
+  user_verification; Assertion_Response borrows credential_id,
+  authenticator_data, client_data_json and signature. Registration verifies
+  clientDataJSON plus attested credential data and returns the canonical
+  65-byte uncompressed P-256 key. Assertion_Error is the single error enum
+  for both verifiers and parse_p256_spki decodes a canonical 91-byte DER
+  SubjectPublicKeyInfo key. The package stores no keys, counters or
+  challenges, allocates nothing and grants no signing or EVM authority.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "crypto"
+highlights:
+  - "ES256 assertion verification against caller-pinned key, RP ID hash, origin, challenge and credential ID."
+  - "Explicit counter policy and user-verification policy with strict clientDataJSON parsing."
+  - "None-attested registration verification returning the canonical P-256 public key."
+  - "Stateless, allocation-free verifiers that store no keys and grant no EVM signing authority."
+api:
+  - name: "rp_id_hash"
+    sig: "rp_id_hash :: proc(rp_id: string) -> [32]u8"
+    brief: "Returns SHA-256(rp_id) for pinning the RP ID hash."
+  - name: "verify_assertion_es256"
+    sig: "verify_assertion_es256 :: proc(options: Assertion_Options, response: Assertion_Response) -> (Assertion_Result, Assertion_Error)"
+    brief: "Verifies one ES256 assertion against caller-pinned trust data."
+    details: >-
+      Checks option ranges and public-key curve, credential ID match, strict
+      clientDataJSON type/challenge/origin, authenticator flags, RP ID hash,
+      user presence and verification policy, signature counter policy and
+      the P-256 signature. Returns verified flags and sign_count on success;
+      callers persist sign_count after success.
+  - name: "verify_assertion"
+    sig: "verify_assertion :: proc(options: Assertion_Options, response: Assertion_Response) -> (Assertion_Result, Assertion_Error)"
+    brief: "Package-default alias for verify_assertion_es256."
+  - name: "verify_registration_none"
+    sig: "verify_registration_none :: proc(options: Registration_Options, response: Registration_Response) -> (Registration_Result, Assertion_Error)"
+    brief: "Verifies one none-attested registration and returns its P-256 key."
+    details: >-
+      Validates options, strict clientDataJSON type 'webauthn.create',
+      challenge, origin, cross-origin policy and authenticator data flags;
+      parses the attested credential COSE key and returns credential_id
+      borrowed from authenticator_data plus the 65-byte public key.
+  - name: "verify_registration"
+    sig: "verify_registration :: proc(options: Registration_Options, response: Registration_Response) -> (Registration_Result, Assertion_Error)"
+    brief: "Package-default alias for verify_registration_none."
+  - name: "parse_p256_spki"
+    sig: "parse_p256_spki :: proc(der: []u8) -> (public_key: [65]u8, ok: bool)"
+    brief: "Decodes a canonical 91-byte DER SPKI P-256 key without allocation."
+    details: >-
+      Returns the uncompressed 0x04 || X || Y key and true only for a
+      canonical 91-byte SubjectPublicKeyInfo whose point is on SECP256R1;
+      any failure returns a zero key and false.
+ai:
+  purpose: "Verify one WebAuthn ES256 passkey assertion or one none-attested registration against caller-pinned trust data."
+  use_when: "Use on the server when the caller already stores and atomically consumes the challenge, pins the credential ID/key and RP/origin, and owns the signature counter."
+  not_when: "Not for non-ES256 algorithms, attestation other than none, key storage, signing or EVM/secp256k1 authentication; clientDataJSON fields never establish trust."
+  memory: "No proc allocates and the package stores nothing. Options and responses borrow caller buffers; keep them alive while using returned evidence. Registration_Result.public_key is copied by value while credential_id borrows the authenticator data."
+  errors: "Assertion_Error covers Invalid_Params, Invalid_Public_Key, Invalid_Authenticator_Data, Invalid_Flags, Unsupported_Extension, Rp_Id_Mismatch, User_Presence_Required, User_Verification_Required, Counter_Rollback, Invalid_Client_Data, Duplicate_Field, Unsupported_Field, Field_Too_Long, Client_Type_Mismatch, Challenge_Mismatch, Origin_Mismatch, Cross_Origin, Credential_Mismatch and Invalid_Signature."
+  example_runs: true
+  example: |
+    package main
+    import "core:crypto/ecdsa"
+    import "core:encoding/hex"
+    import "core:fmt"
+    import "onaz:crypto/webauthn"
+    main :: proc() {
+    	pub_bytes: [65]u8 // Test vector public key and assertion material, not production secrets.
+    	sig: [80]u8
+    	auth_data: [37]u8
+    	challenge := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16} // Published test vector: example only.
+    	_ = hex.decode_into_buffer(transmute([]u8)string("043f7062eb0f7a522fb49d0ad356c29ace98b8ba952f1a1c8c62075cf045fa6083c17700f011be0b82a353ca3ab3ee7d8741beb24bb57cf3018e24179daad98a0f"), pub_bytes[:])
+    	decoded_sig := hex.decode_into_buffer(transmute([]u8)string("304402201f2e0d6b27851bc279649a1e9255b9920eb2f2a29ce98808c9ce384a18be4a4b022024f266d9859f3ad345abdd6be81c446d990dda8805d1241f6f33e3b355d095e6"), sig[:])
+    	_ = hex.decode_into_buffer(transmute([]u8)string("a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce19471d0000002a"), auth_data[:])
+    	pub: ecdsa.Public_Key
+    	if !ecdsa.public_key_set_bytes(&pub, .SECP256R1, pub_bytes[:]) { panic("bad vector key") }
+    	opts := webauthn.Assertion_Options{
+    		public_key = &pub, rp_id_hash = webauthn.rp_id_hash("example.com"),
+    		origin = "https://example.com", challenge = challenge[:],
+    		credential_id = transmute([]u8)string("cred-01"), previous_sign_count = 10,
+    		counter_policy = .Reject_Rollback, user_verification = .Required,
+    	}
+    	resp := webauthn.Assertion_Response{
+    		credential_id = transmute([]u8)string("cred-01"), authenticator_data = auth_data[:],
+    		client_data_json = transmute([]u8)string(`{"type":"webauthn.get","challenge":"AQIDBAUGBwgJCgsMDQ4PEA","origin":"https://example.com","crossOrigin":false}`),
+    		signature = decoded_sig,
+    	}
+    	res, err := webauthn.verify_assertion_es256(opts, resp)
+    	if err != .None || res.sign_count != 42 { panic("assertion vector failed") }
+    	fmt.printfln("verified assertion, sign_count=%d", res.sign_count)
+    }
+  mistakes:
+    - "Updating the stored sign_count before verification succeeds -> verify first, then persist result.sign_count in the post-success update."
+    - "Trusting the response key, origin or challenge fields -> pin public_key, rp_id_hash, origin and credential_id in options and consume challenges once."
+    - "Defaulting user_verification to Optional -> keep Required unless there is an explicit opt-out; user presence is always required."

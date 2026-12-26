@@ -1,0 +1,85 @@
+import: "onaz:chain/wallet/browser"
+name: "wallet_browser"
+path: "lib/chain/wallet/browser"
+brief: "js_wasm32 IndexedDB host adapter for opaque encrypted wallet blobs with revision CAS."
+details: >-
+  Optional js_wasm32 browser host adapter for durable opaque wallet blobs in
+  IndexedDB. The Odin package builds only for js_wasm32 and requires the
+  JavaScript host bridge lib/chain/wallet/browser/host.js loaded after Odin's
+  core/sys/wasm/js/odin.js; it installs the onaz_wallet_bridge import module.
+  The adapter treats bytes as opaque: it never encodes or decodes wallet
+  formats, derives keys, decrypts or exposes plaintext. One adapter stores one
+  bounded byte slice per isolated database/slot with strict durability and
+  optimistic revision CAS. Load returns borrowed callback bytes; Save copies
+  the blob synchronously and completes from the IndexedDB transaction
+  oncomplete event. All statuses are explicit and asynchronous events carry
+  operation, status, revision and callback-only bytes.
+platforms: ["js_wasm32"]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "chain-wallet"
+highlights:
+  - "One opaque blob per isolated IndexedDB database and slot, bounded to 1 MiB."
+  - "Optimistic revision CAS with strict durability and explicit conflict status."
+  - "Borrowed validation of UTF-8 names and bounded transfer buffers across JS."
+  - "No wallet codec, passwords, key derivation, logging or network access."
+api:
+  - name: "wallet_storage_init"
+    sig: "wallet_storage_init :: proc(options := Wallet_Storage_Options{}, allocator := context.allocator) -> (Wallet_Storage, Status)"
+    brief: "Validates options, allocates state and opens one IndexedDB channel."
+  - name: "wallet_storage_destroy"
+    sig: "wallet_storage_destroy :: proc(a: ^Wallet_Storage)"
+    brief: "Unregisters the channel, aborts pending work and releases state."
+  - name: "wallet_storage_pending"
+    sig: "wallet_storage_pending :: proc(a: ^Wallet_Storage) -> bool"
+    brief: "Reports whether one asynchronous load or save is in flight."
+  - name: "wallet_storage_load"
+    sig: "wallet_storage_load :: proc(a: ^Wallet_Storage) -> (u64, Status)"
+    brief: "Starts one asynchronous IndexedDB load and returns status."
+  - name: "wallet_storage_save"
+    sig: "wallet_storage_save :: proc(a: ^Wallet_Storage, blob: []u8, expected_revision: u64) -> (u64, Status)"
+    brief: "Starts one compare-and-swap save of opaque bytes."
+ai:
+  purpose: "Persist and load one bounded opaque encrypted wallet blob in browser IndexedDB with strict durability and optimistic revision CAS on js_wasm32."
+  use_when: "Use in browser or extension builds with lib/chain/wallet/browser/host.js loaded after Odin's core/sys/wasm/js/odin.js when the application already encodes the wallet blob with onaz:chain/wallet."
+  not_when: "Not for wallet encoding, password handling, signing or key derivation; not for native builds or Node without host.js and IndexedDB."
+  memory: "The adapter allocates heap state on init and must be released with wallet_storage_destroy. Wallet_Storage_Event.bytes is borrowed for the callback only; copy it before returning. Browser, JS and IndexedDB memory outside Odin transfer buffers is outside adapter bounds."
+  errors: "Status is an explicit enum: Ok, NotFound, Conflict, Too_Large, Corrupt, Io_Failed, Blocked, Not_Configured, Busy, Closed, Unsupported_Durability, Version_Changed, Invalid_Params, Revision_Overflow, Overflow, Allocation_Failed and Internal."
+  example_runs: false
+  example: |
+    package main
+
+    // Host bridge: load lib/chain/wallet/browser/host.js after core/sys/wasm/js/odin.js.
+    import "core:fmt"
+    import wallet_browser "onaz:chain/wallet/browser"
+
+    adapter: wallet_browser.Wallet_Storage
+
+    on_event :: proc(user: rawptr, event: wallet_browser.Wallet_Storage_Event) {
+    	_ = user
+    	if event.status == .Ok {
+    		fmt.printfln("loaded revision %d, %d bytes", event.revision, len(event.bytes))
+    	} else {
+    		fmt.printfln("load failed: %v", event.status)
+    	}
+    	wallet_browser.wallet_storage_destroy(&adapter)
+    }
+
+    main :: proc() {
+    	initialized, status := wallet_browser.wallet_storage_init({
+    		database = "wallet",
+    		slot = "wallet.owal",
+    		on_event = on_event,
+    	})
+    	if status != .Ok { return }
+    	adapter = initialized
+    	if _, load_status := wallet_browser.wallet_storage_load(&adapter); load_status != .Ok {
+    		wallet_browser.wallet_storage_destroy(&adapter)
+    	}
+    }
+  mistakes:
+    - "Storing passwords or key material as the blob -> pass only encrypted OWAL bytes produced by onaz:chain/wallet and keep secrets out of JS storage."
+    - "Ignoring the expected_revision -> save with the revision from the last successful load or save; a mismatch returns Conflict without writing."
+    - "Retaining event.bytes after the callback -> bytes are borrowed callback-only; decode or clone inside the callback before returning."
+    - "Destroying the adapter at the end of main before the callback runs -> keep the adapter alive in package state and destroy it in the callback when the app is done."

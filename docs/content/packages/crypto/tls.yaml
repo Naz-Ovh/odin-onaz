@@ -11,8 +11,14 @@ details: >-
   key exchange including HelloRetryRequest cookies; Ed25519, ECDSA and
   RSA-PSS CertificateVerify; SNI/ALPN and x509 chain/hostname/validity/EKU
   verification via core:crypto/cert_store unless a custom verifier is
-  supplied. Handshake hot path is caller-buffered; verification may allocate
-  on the cold path; client_reset zeroes all keys and secrets.
+  supplied. Setting Client_Config.hybrid to a caller-owned
+  X25519MLKEM768_State offers X25519MLKEM768 key exchange; clients release
+  and wipe it after the handshake or on client_reset, and
+  client_negotiated_group reports the selected Named_Group. Use
+  client_hybrid_state_alloc and client_hybrid_state_free to allocate,
+  attach, detach and wipe that state around one handshake. Handshake hot
+  path is caller-buffered; verification may allocate on the cold path;
+  client_reset zeroes all keys and secrets.
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
@@ -22,6 +28,7 @@ highlights:
   - "TLS 1.3 handshake, key schedule, record framing, AEAD, certificate verification, ALPN, and channel binding."
   - "Sans-I/O client_feed state machine with no sockets, threads, or OS handles."
   - "Package name onaz_tls avoids collision with stdlib core:crypto/tls; includes RFC vectors and optional OpenSSL interop."
+  - "Optional X25519MLKEM768 hybrid key exchange through Client_Config.hybrid; client_hybrid_state_alloc and client_hybrid_state_free manage the handshake state, and Named_Group/client_negotiated_group report the selected group."
 api:
   - name: "client_init"
     sig: "client_init :: proc(c: ^Client, cfg: Client_Config) -> Error"
@@ -73,7 +80,8 @@ api:
         recv_len -= consumed
       }
       if written > 0 { write_all(transport, send_buf[:written]) }
-      _ = event; _ = ferr
+      _ = event
+      _ = ferr
   - name: "client_encrypt"
     sig: "client_encrypt :: proc(c: ^Client, dst: []u8, plaintext: []u8) -> (written: int, err: Error)"
     brief: "Encrypts one ApplicationData record."
@@ -89,10 +97,12 @@ api:
     brief: "Writes an encrypted close_notify alert."
     details: >-
       Emits the close_notify alert record and moves toward Closing; flush
-      the returned bytes to the peer before closing the transport.
+      the returned bytes to the peer before closing the transport. It is
+      idempotent after Closing or Closed.
     example: |
       n, err := tls.client_close_notify(&client, send_buf[:])
-      _ = n; _ = err
+      _ = n
+      _ = err
   - name: "client_state"
     sig: "client_state :: proc(c: ^Client) -> State"
     brief: "Returns the current TLS connection state."
@@ -109,12 +119,59 @@ api:
     brief: "Derives an RFC 9266 channel binding exporter."
     details: >-
       Writes the tls-exporter channel binding value into dst for the
-      negotiated connection; requires a completed handshake and sufficient
-      destination length.
+      negotiated connection; requires a handshake that reached Connected or
+      Closing and sufficient destination length.
     example: |
       binding: [32]u8
       err := tls.client_channel_binding_exporter(&client, binding[:])
       _ = err
+  - name: "client_negotiated_cipher"
+    sig: "client_negotiated_cipher :: proc(c: ^Client) -> Cipher_Suite"
+    brief: "Returns the negotiated TLS 1.3 cipher suite, or zero on nil client or before negotiation."
+  - name: "client_negotiated_alpn"
+    sig: "client_negotiated_alpn :: proc(c: ^Client) -> string"
+    brief: "Returns the negotiated ALPN protocol, or an empty string when none was selected."
+  - name: "Named_Group"
+    sig: "Named_Group :: enum u16"
+    brief: "TLS 1.3 key exchange group: None, X25519MLKEM768, X25519 or SECP256R1."
+    details: "Returned by client_negotiated_group after the handshake; None means a nil client or no group negotiated yet."
+  - name: "Client_Config"
+    sig: "Client_Config :: struct"
+    brief: "Client settings for client_init, including an optional hybrid key exchange state."
+    details: >-
+      hybrid is an optional caller-owned ^X25519MLKEM768_State: nil keeps
+      the default X25519 ClientHello, while non-nil offers
+      X25519MLKEM768. Allocate it with
+      client_hybrid_state_alloc(allocator) and release it with
+      client_hybrid_state_free(client, state, allocator), which detaches
+      and wipes the state; x25519mlkem768_clear is the lower-level wipe.
+      The state must stay valid until the handshake finishes or fails, or
+      until client_reset.
+    example: |
+      state: tls.X25519MLKEM768_State
+      defer tls.x25519mlkem768_clear(&state)
+      cfg := tls.Client_Config{server_name = "example.com", hybrid = &state}
+  - name: "client_negotiated_group"
+    sig: "client_negotiated_group :: proc(c: ^Client) -> Named_Group"
+    brief: "Returns the key exchange group used by the handshake."
+    details: "Returns .None on a nil client or before negotiation; otherwise the selected Named_Group, including X25519MLKEM768 when the hybrid offer was chosen."
+    example: |
+      group := tls.client_negotiated_group(&client)
+  - name: "client_hybrid_state_alloc"
+    sig: "client_hybrid_state_alloc :: proc(allocator := context.allocator) -> (state: ^X25519MLKEM768_State, err: runtime.Allocator_Error)"
+    brief: "Allocates one zeroed hybrid state for Client_Config.hybrid."
+    details: "The caller owns the state (about 6 KB) and releases it with client_hybrid_state_free after the handshake."
+    example: |
+      state, aerr := tls.client_hybrid_state_alloc()
+      if aerr != nil { return }
+      cfg := tls.Client_Config{server_name = "example.com", hybrid = state}
+  - name: "client_hybrid_state_free"
+    sig: "client_hybrid_state_free :: proc(c: ^Client, state: ^X25519MLKEM768_State, allocator := context.allocator)"
+    brief: "Detaches the hybrid state from the client, wipes it and frees it."
+    details: "Accepts a nil client or a nil state. Call it on success and on failure of the handshake, with the allocator that made the state."
+    example: |
+      defer tls.client_hybrid_state_free(&client, state)
+
 example: |
   import tls "onaz:crypto/tls"
 
@@ -124,4 +181,38 @@ example: |
   defer tls.client_reset(&client)
   send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
   n, err := tls.client_start_handshake(&client, send_buf[:])
-  _ = n; _ = err
+  _ = n
+  _ = err
+ai:
+  purpose: "Run a TLS 1.3 client handshake and encrypt/decrypt records over caller-owned byte buffers."
+  use_when: "Use when an existing blocking or async transport owns sockets and you need a pure-Odin sans-I/O TLS 1.3 client state machine."
+  not_when: "Not for TLS 1.2, server-side TLS or client certificates; use onaz:crypto/tls12 for old servers or a socket TLS library when you do not need sans-I/O control."
+  memory: "Client is caller-owned; its zero value is valid, client_init wipes it first and client_reset zeroes all keys and secrets. Caller owns recv/send buffers; Event.data borrows recv_buf until the next client_feed. Certificate verification may allocate with context.allocator."
+  errors: "Error: None, Need_More_Data, Output_Too_Small, Invalid_State, Handshake_Failed, Bad_Record, Record_Overflow, Bad_MAC, Unsupported_Version, Unsupported_Cipher, Unsupported_Group, Unsupported_Signature, Certificate_Verify_Failed, Alert_Received, Close_Notify, Protocol_Violation or Invalid_Argument."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import tls "onaz:crypto/tls"
+
+    main :: proc() {
+    	client: tls.Client
+    	cfg := tls.Client_Config{server_name = "example.com"}
+    	if err := tls.client_init(&client, cfg); err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	defer tls.client_reset(&client)
+    	send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+    	n, err := tls.client_start_handshake(&client, send_buf[:])
+    	if err != .None {
+    		fmt.eprintln(err)
+    		return
+    	}
+    	fmt.println(n)
+    }
+  mistakes:
+    - "Treating Need_More_Data as fatal -> feed more received bytes and keep recv_buf compacted after consumed bytes."
+    - "Using Event.data after the next client_feed -> copy the payload first; it borrows recv_buf."
+    - "Leaving insecure_skip_verify enabled in production -> keep verification on or supply a real verify_cert policy, and call client_reset on teardown."

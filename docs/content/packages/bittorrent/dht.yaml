@@ -29,7 +29,7 @@ api:
     example: |
       node: dht.Node
       bound, ok := dht.node_init(&node, id, dht.loopback_address(0), 3 * time.Second)
-      if ok { defer dht.node_close(&node) }
+      defer if ok { dht.node_close(&node) }
   - name: "node_close"
     sig: "node_close :: proc(node: ^Node)"
     brief: "Closes sockets and frees node state."
@@ -40,7 +40,8 @@ api:
     brief: "Runs bootstrap resolution and initial routing-table fill."
     example: |
       good, ok := dht.node_bootstrap(&node, dht.Bootstrap_Options{min_good = 8})
-      _ = good; _ = ok
+      _ = good
+      _ = ok
   - name: "node_handle_packet"
     sig: "node_handle_packet :: proc(node: ^Node, packet: []u8, from: Address) -> bool"
     brief: "Feeds one received KRPC packet to the node."
@@ -57,13 +58,14 @@ api:
     example: |
       peers: []dht.Address
       ok := dht.node_get_peers(&node, hash, seeds, 30 * time.Second, &peers)
-      if ok { defer delete(peers, node.allocator) }
+      defer if ok { delete(peers, node.allocator) }
   - name: "node_announce"
     sig: "node_announce :: proc(node: ^Node, hash: Node_Id, port: u16, seeds: []Contact, timeout: time.Duration) -> (acknowledged: int, ok: bool)"
     brief: "Announces a torrent port to the closest DHT nodes."
     example: |
       ack, ok := dht.node_announce(&node, hash, 6881, seeds, 30 * time.Second)
-      _ = ack; _ = ok
+      _ = ack
+      _ = ok
   - name: "node_find_closest"
     sig: "node_find_closest :: proc(node: ^Node, target: Node_Id, seeds: []Contact, timeout: time.Duration) -> bool"
     brief: "Runs an iterative find_node lookup for a target id."
@@ -78,3 +80,30 @@ example: |
   if !ok { return }
   defer dht.node_close(&node)
   _ = bound
+ai:
+  purpose: "Run a BEP-5/BEP-32 Kademlia DHT node with KRPC codec, routing tables, tokens, bootstrap, BEP-44 item storage, persistence and rate limiting."
+  use_when: "Use for a local BitTorrent DHT node: bind IPv4 or dual-stack IPv6 sockets, answer KRPC packets, run iterative find_node/get_peers/announce lookups and store BEP-44 items."
+  not_when: "Not for HTTP tracker announces, bencode-only parsing or non-BitTorrent network services; use onaz:bittorrent/tracker, onaz:bittorrent/bencode or onaz:net/loop for those."
+  memory: "node_init/node_init_with_options allocate routing tables, stores, sockets and buffers owned by Node; release them with node_close. node_get_peers returns caller-owned peers in out_peers freed with delete(peers, node.allocator); node_get_item fills an owned Stored_Item freed with item_destroy. KRPC responses own strings/bytes released with response_data_destroy."
+  errors: "Error is an enum: Invalid, Closed, Busy, Network, Random. Most node operations report success as bool instead; codec and option errors use Error values."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:time"
+    import dht "onaz:bittorrent/dht"
+
+    main :: proc() {
+    	node: dht.Node
+    	id: dht.Node_Id
+    	bound, ok := dht.node_init(&node, id, dht.loopback_address(0), 3 * time.Second)
+    	if !ok { return }
+    	defer dht.node_close(&node)
+    	fmt.println(bound.port)
+    }
+  mistakes:
+    - "Freeing Node tables by hand or re-initializing a live Node -> call node_close once and start from a zero Node; node_init refuses a live node."
+    - "Calling node_init_with_options with enable_ipv6 on a host without IPv6 -> init returns false; fall back to IPv4-only node_init or bind a valid IPv6 address."
+    - "Retaining KRPC Response_Data slices after the next node call -> copy the fields you need before the next operation; response storage is reused."
+    - "Expecting rate limits by default -> zero Rate_Config values mean unlimited; set outgoing/incoming per-second limits explicitly."

@@ -24,8 +24,8 @@ entries := []jsonrpc.Mock_Entry{
 c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries})
 defer jsonrpc.client_destroy(&c)
 result, err := jsonrpc.call(&c, "ping", "[]")
-if err == nil {
-	defer delete(result)
+defer if err == nil {
+	delete(result)
 	// result is `"pong"`
 } else {
 	jsonrpc.error_destroy(&err)
@@ -49,7 +49,9 @@ Use `request_begin`, `param_*`, `request_end`, `batch_begin` and `batch_end`
 to build JSON in a `strings.Builder`. `write_object_key` opens a member of
 an object. `param_raw` takes already valid JSON. `transport_send` sends the
 encoded bytes, and `parse_response` or `parse_batch_responses` parses the
-owned response. `parse_single_result` checks a response ID and extracts the
+owned response. `json_string_escaped_len(s, style)` returns the escaped
+string body length and `json_string_escape(dst, s, style)` writes it;
+`Json_Escape_Style` selects `Short_Controls` or `Unicode_Controls`. `parse_single_result` checks a response ID and extracts the
 result. `Response` aliases `Rpc_Response`; `Rpc_Error`, `Error`, and the
 transport and decode error enums describe failures.
 

@@ -13,15 +13,15 @@ Build with `-collection:onaz=<onaz root>` and
 ## Lifecycle
 
 ```odin
-br: a11y.Bridge
-a11y.attach(&br, {ctx = &ui_ctx})          // portable core
-a11y.attach_windows(plat, handle, &br)     // windows (rules below)
-// or a11y.attach_linux(&br) / a11y.attach_darwin(plat, handle, &br)
+br: a11y.A11y_Bridge
+a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx}) // portable core
+a11y.attach_windows(plat, handle, &br)         // windows (rules below)
+// or a11y.a11y_bridge_attach_linux(&br) / a11y.attach_darwin(plat, handle, &br)
 // per committed frame:
-a11y.flush_windows(&br, hwnd)              // or flush_linux / flush_darwin
+a11y.a11y_bridge_flush_windows(&br, hwnd)      // or a11y_bridge_flush_linux / a11y_bridge_flush_darwin
 // per wait batch (linux/darwin):
-a11y.poll_linux(&br)                       // or poll_darwin(view, &br)
-a11y.detach(&br)                           // (+ detach_linux on linux)
+a11y.a11y_bridge_poll_linux(&br)               // or a11y_bridge_poll_darwin(view, &br)
+a11y.a11y_bridge_detach(&br)                   // (+ a11y_bridge_detach_linux(&br) on linux)
 ```
 
 Zero cost until the OS asks: the ui snapshot is enabled
@@ -53,8 +53,8 @@ wndproc calls it with (hwnd, wparam, lparam); no HWND
 getter is needed. macOS: `attach_darwin` stores the opaque
 provider in the view's indexed ivar and installs the
 accessibility IMPs on the view class. Linux needs no
-window hook (separate bus client; `attach_linux` opens the
-session bus and watches Status).
+window hook (separate bus client; `a11y_bridge_attach_linux` opens
+the session bus and watches Status).
 
 ## Tests
 

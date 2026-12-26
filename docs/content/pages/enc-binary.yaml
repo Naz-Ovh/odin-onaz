@@ -371,7 +371,7 @@ blocks:
           encoded := base58.encode(payload)
           defer delete(encoded)
           decoded, derr := base58.decode(encoded)
-          if derr == .None { defer delete(decoded) }
+          defer if derr == .None { delete(decoded) }
 
           checked := base58.check_encode(payload)
           defer delete(checked)

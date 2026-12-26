@@ -43,7 +43,8 @@ api:
       into engine cache. Does not draw.
     example: |
       width, merr := text.measure(&e, "Hello")
-      _ = width; _ = merr
+      _ = width
+      _ = merr
   - name: "draw"
     sig: "draw :: proc(e: ^Engine, c: ^canvas.Canvas, x, baseline: i32, text: string, color: canvas.Color, max_width: i32) -> (width: i32, err: Error)"
     brief: "Shapes and rasterizes one line of text onto a canvas."
@@ -64,7 +65,7 @@ api:
       0 uses font metrics. Free with delete_paragraph_layout.
     example: |
       layout, err := text.layout_paragraph(&e, body, {max_width = 320, align = .Start})
-      if err == nil { defer text.delete_paragraph_layout(&layout) }
+      defer if err == nil { text.delete_paragraph_layout(&layout) }
   - name: "layout_paragraph_styled"
     sig: "layout_paragraph_styled :: proc(e: ^Engine, text: string, spans: []Styled_Span, opts: Paragraph_Opts, allocator := context.allocator) -> (out: Paragraph_Layout, err: Error)"
     brief: "Lays out a paragraph with per-span styles."
@@ -77,7 +78,7 @@ api:
     example: |
       spans := []text.Styled_Span{{start = 0, end = 4, style = {weight = 700}}}
       layout, err := text.layout_paragraph_styled(&e, body, spans, opts)
-      if err == nil { defer text.delete_paragraph_layout(&layout) }
+      defer if err == nil { text.delete_paragraph_layout(&layout) }
   - name: "caret_position"
     sig: "caret_position :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, offset: int, affinity: Caret_Affinity) -> (Caret_Position, Text_Error)"
     brief: "Computes the caret geometry for a byte offset."
@@ -88,7 +89,8 @@ api:
       convenience uses the clusters/advances stored by layout_paragraph.
     example: |
       pos, err := text.caret_position_in_layout(layout, byte_offset, .Downstream)
-      _ = pos; _ = err
+      _ = pos
+      _ = err
   - name: "offset_for_point"
     sig: "offset_for_point :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, x, y: i32) -> (int, Text_Error)"
     brief: "Maps a point to a text byte offset."
@@ -98,7 +100,8 @@ api:
       *_in_layout variant with stored layout clusters/advances.
     example: |
       off, err := text.offset_for_point_in_layout(layout, mouse_x, mouse_y)
-      _ = off; _ = err
+      _ = off
+      _ = err
   - name: "register_font_file"
     sig: "register_font_file :: proc(e: ^Engine, family, path: string, weight: i16 = 0, italic: bool = false, face_index: i32 = 0) -> (Font_Id, Error)"
     brief: "Registers a caller font file under a family name."
@@ -134,3 +137,32 @@ example: |
   if merr == nil {
       _, _ = text.draw(&e, &surface, 10, 24, "Hello", canvas.rgba(0, 0, 0, 255), width)
   }
+ai:
+  purpose: "Shape and rasterize text, resolve UAX #9 bidirectional levels, itemize scripts, lay out paragraphs and hit-test clusters across Linux, Windows and macOS backends."
+  use_when: "Use when rendering or measuring text with backend shaping, laying out wrapped and styled paragraphs, querying caret or selection geometry, or registering caller fonts."
+  not_when: "Not for Unicode normalization, JSON or window management; use onaz:text/unicode_norm for normalization and onaz:platform for windows. Pure cluster/run grouping without shaping needs only runs.odin."
+  memory: "Engine owns loaded libraries, fonts, glyph caches and shapes; call load once per Engine and unload to free. register_font_file copies paths; register_font_memory borrows caller bytes that must outlive unload. layout_paragraph returns owned Paragraph_Layout freed with delete_paragraph_layout; hit-test results are values."
+  errors: "Error is a union #shared_nil of Text_Error and runtime.Allocator_Error. Text_Error includes Unsupported, Library_Missing, Symbol_Missing, Face_Failed, Shape_Failed, Bad_Span, Invalid_Utf8, Bad_Advance, Bad_Options, Bad_Style and Buffer_Too_Small. load returns an error when required libraries/fonts are missing."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/text"
+
+    main :: proc() {
+    	e: text.Engine
+    	if err := text.load(&e); err != nil { return }
+    	defer text.unload(&e)
+    	width, merr := text.measure(&e, "Hello")
+    	if merr != nil { return }
+    	layout, lerr := text.layout_paragraph(&e, "Hello world", {max_width = 320})
+    	if lerr != nil { return }
+    	defer text.delete_paragraph_layout(&layout)
+    	fmt.println(width, layout.width)
+    }
+  mistakes:
+    - "Calling measure, draw or layout on an unloaded Engine -> call text.load first and text.unload on every success path."
+    - "Freeing or mutating memory-registered font bytes before unload -> register_font_memory borrows the bytes for the Engine's lifetime; use register_font_file when you want the engine to own a copy."
+    - "Forgetting delete_paragraph_layout -> Paragraph_Layout owns copied clusters, advances, lines and runs; release it after hit testing."
+    - "Assuming offsets can land inside a cluster -> hit-test helpers snap to cluster boundaries and report Bad_Range or Bad_Advance on invalid input."
