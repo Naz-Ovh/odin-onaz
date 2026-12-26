@@ -89,11 +89,6 @@ req_dyn_put_bytes :: proc(buf: ^[dynamic]u8, data: []u8) -> bool {
 }
 
 @(private)
-req_dyn_put_str :: proc(buf: ^[dynamic]u8, s: string) -> bool {
-	return req_dyn_put_bytes(buf, transmute([]u8)s)
-}
-
-@(private)
 req_dyn_put_quoted :: proc(buf: ^[dynamic]u8, s: string) -> bool {
 	digits := types.HEX_DIGITS_LOWER
 	if !req_dyn_put_byte(buf, '"') { return false }

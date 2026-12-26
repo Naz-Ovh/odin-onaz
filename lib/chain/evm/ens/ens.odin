@@ -1,7 +1,6 @@
 package ens
 
 import "base:runtime"
-import "core:strings"
 import types "onaz:chain/evm/types"
 
 // Error is the single error enum returned by this package. The
@@ -204,17 +203,4 @@ normalized_label_checked :: proc(label: string, allocator: runtime.Allocator) ->
 		return "", .Label_Too_Long
 	}
 	return normalized, .None
-}
-
-// clone_string copies a string into allocator; empty input yields "".
-@(private, require_results)
-clone_string :: proc(s: string, allocator: runtime.Allocator) -> (string, Error) {
-	if len(s) == 0 {
-		return "", .None
-	}
-	out, aerr := strings.clone(s, allocator)
-	if aerr != nil {
-		return "", .Alloc_Failed
-	}
-	return out, .None
 }

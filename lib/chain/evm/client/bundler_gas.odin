@@ -50,40 +50,6 @@ BUNDLER_GAS_FIELD_CALL :: u8(1 << 2)
 BUNDLER_GAS_FIELD_PAYMASTER_VERIFICATION :: u8(1 << 3)
 
 @(private, require_results)
-bundler_gas_depth_ok :: proc(raw: string, limit: int) -> bool {
-	depth := 0
-	in_string := false
-	escaped := false
-	for i in 0 ..< len(raw) {
-		c := raw[i]
-		if in_string {
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				in_string = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			in_string = true
-		case '{', '[':
-			depth += 1
-			if depth > limit {
-				return false
-			}
-		case '}', ']':
-			if depth > 0 {
-				depth -= 1
-			}
-		}
-	}
-	return true
-}
-
-@(private, require_results)
 bundler_gas_read_quantity :: proc(
 	cursor: ^njson.Cursor,
 	scratch: ^[dynamic]u8,
@@ -138,7 +104,7 @@ bundler_estimate_user_operation_gas_result :: proc(
 	if len(raw) == 0 || len(raw) > BUNDLER_GAS_MAX_RESULT_BYTES {
 		return {}, .Invalid_Size
 	}
-	if !bundler_gas_depth_ok(raw, BUNDLER_GAS_MAX_JSON_DEPTH) {
+	if !json_depth_ok(raw, BUNDLER_GAS_MAX_JSON_DEPTH) {
 		return {}, .Invalid_Json
 	}
 	cursor := njson.cursor_init_string(raw, u32(BUNDLER_GAS_MAX_JSON_DEPTH))

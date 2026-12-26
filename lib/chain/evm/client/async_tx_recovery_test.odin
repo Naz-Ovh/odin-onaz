@@ -1,5 +1,6 @@
 package client
 
+import "core:bytes"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
@@ -498,7 +499,7 @@ test_async_tx_recovery_destroy_reinit_stale_completion :: proc(t: ^testing.T) {
 	testing.expect(t, err2 == nil)
 	testing.expect_value(t, ev2.prepare_generation, u64(2))
 	testing.expect(t, ev2.attempt.hash == ev1.attempt.hash)
-	testing.expect(t, async_tx_recovery_bytes_equal(ev1.record, ev2.record))
+	testing.expect(t, bytes.equal(ev1.record, ev2.record))
 
 	// New save reuses old session/op_id/expected revision and identical record bytes.
 	revision, _, fill_ok := rec_test_slot_fill(&slot, ev2.record)

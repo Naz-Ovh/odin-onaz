@@ -97,23 +97,11 @@ wallet_show_calls_status_params_json :: proc(
 	return calls_status_id_params_json(id, allocator)
 }
 @(private, require_results)
-calls_status_read_string :: proc(
-	c: ^njson.Cursor,
-	scratch: ^[dynamic]u8,
-) -> (string, Error) {
-	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None { return "", calls_njson_error(kerr) }
-	if kind != .String { return "", .Wrong_Type }
-	s, _, serr := njson.cursor_read_string(c, scratch)
-	if serr.code != .None { return "", calls_njson_error(serr) }
-	return s, .None
-}
-@(private, require_results)
 calls_status_read_quantity :: proc(
 	c: ^njson.Cursor,
 	scratch: ^[dynamic]u8,
 ) -> (u64, Error) {
-	s, serr := calls_status_read_string(c, scratch)
+	s, serr := req_read_string(c, scratch)
 	if serr != .None { return 0, serr }
 	v, qerr := rpc.parse_quantity_u64(s)
 	if qerr != nil { return 0, calls_map_rpc_error(qerr) }
@@ -124,7 +112,7 @@ calls_status_read_address :: proc(
 	c: ^njson.Cursor,
 	scratch: ^[dynamic]u8,
 ) -> (types.Address, Error) {
-	s, serr := calls_status_read_string(c, scratch)
+	s, serr := req_read_string(c, scratch)
 	if serr != .None {
 		return {}, serr
 	}
@@ -139,7 +127,7 @@ calls_status_read_hash :: proc(
 	c: ^njson.Cursor,
 	scratch: ^[dynamic]u8,
 ) -> (types.Hash, Error) {
-	s, serr := calls_status_read_string(c, scratch)
+	s, serr := req_read_string(c, scratch)
 	if serr != .None {
 		return {}, serr
 	}
@@ -148,15 +136,6 @@ calls_status_read_hash :: proc(
 		return {}, calls_map_rpc_error(herr)
 	}
 	return h, .None
-}
-@(private, require_results)
-calls_status_read_bool :: proc(c: ^njson.Cursor) -> (bool, Error) {
-	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None { return false, calls_njson_error(kerr) }
-	if kind != .Bool { return false, .Wrong_Type }
-	v, berr := njson.cursor_read_bool(c)
-	if berr.code != .None { return false, calls_njson_error(berr) }
-	return v, .None
 }
 @(private, require_results)
 calls_status_read_dynamic_bytes :: proc(
@@ -543,13 +522,13 @@ calls_status_apply_field :: proc(
 ) -> Error {
 	switch key {
 	case "version":
-		s, serr := calls_status_read_string(c, scratch)
+		s, serr := req_read_string(c, scratch)
 		if serr != .None { return serr }
 		if s != EIP5792_VERSION { return .Unsupported_Version }
 		result.version = EIP5792_VERSION
 		seen^ |= 1
 	case "id":
-		s, serr := calls_status_read_string(c, scratch)
+		s, serr := req_read_string(c, scratch)
 		if serr != .None { return serr }
 		if len(s) == 0 || len(s) > CALLS_STATUS_MAX_ID_BYTES { return .Invalid_Id }
 		owned, oerr := strings.clone(s, allocator)
@@ -568,7 +547,7 @@ calls_status_apply_field :: proc(
 		result.status = code
 		seen^ |= 8
 	case "atomic":
-		v, aerr := calls_status_read_bool(c)
+		v, aerr := req_read_bool(c)
 		if aerr != .None { return aerr }
 		result.atomic = v
 		seen^ |= 16

@@ -1,5 +1,6 @@
 package client
 
+import "core:bytes"
 import tx "onaz:chain/evm/tx"
 import types "onaz:chain/evm/types"
 
@@ -101,56 +102,13 @@ Async_Tx_Recovery_State :: struct {
 
 @(private, require_results)
 async_tx_recovery_slices_overlap :: proc(a, b: []u8) -> bool {
-	return async_tx_recovery_ranges_overlap(
-		uintptr(raw_data(a)), len(a), uintptr(raw_data(b)), len(b),
-	)
+	return ranges_overlap(raw_data(a), len(a), raw_data(b), len(b))
 }
 
 @(private, require_results)
 async_tx_recovery_attempt_equal :: proc(a, b: Async_Tx_Attempt) -> bool {
 	return a.version == b.version && a.hash == b.hash && a.chain_id == b.chain_id &&
 		a.signer == b.signer && a.nonce == b.nonce && a.origin == b.origin
-}
-
-@(private, require_results)
-async_tx_recovery_bytes_equal :: proc(a, b: []u8) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-@(private, require_results)
-async_tx_recovery_check_scope :: proc(
-	c: ^Client,
-	caller: Wallet_Caller,
-	origin: string,
-	signer: types.Address,
-) -> Error {
-	if c == nil {
-		return Error(Client_Error.Null_Client)
-	}
-	if err := check_caller(caller); err != nil {
-		return err
-	}
-	if caller.origin != origin {
-		return unauthorized()
-	}
-	active, has_signer := client_signer_address(c)
-	if !has_signer || active != signer {
-		return unauthorized()
-	}
-	return require_origin_account(caller, false, signer)
-}
-
-@(private, require_results)
-async_tx_recovery_chain_error :: proc() -> Error {
-	return Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
 }
 
 @(private, require_results)
@@ -307,7 +265,7 @@ async_tx_recovery_prepare_event :: proc(
 		s.generation += 1
 		return {}, Error(Client_Error.Invalid_Params)
 	}
-	if err := async_tx_recovery_check_scope(c, caller, r.origin, r.bound_signer); err != nil {
+	if err := check_scope_basic(c, caller, r.origin, r.bound_signer); err != nil {
 		r.phase = .Unknown
 		s.generation += 1
 		return {}, err
@@ -316,7 +274,7 @@ async_tx_recovery_prepare_event :: proc(
 	if !has_chain || chain == 0 || chain != s.bound_chain {
 		r.phase = .Unknown
 		s.generation += 1
-		return {}, async_tx_recovery_chain_error()
+		return {}, chain_changed_error()
 	}
 	send, ok := &s.data.(Async_Tx_Send)
 	if !ok || len(send.raw) == 0 {
@@ -377,7 +335,7 @@ async_tx_recovery_on_reply :: proc(
 	if c == nil {
 		return {}, Error(Client_Error.Null_Client)
 	}
-	if err := async_tx_recovery_check_scope(c, caller, r.origin, r.bound_signer); err != nil {
+	if err := check_scope_basic(c, caller, r.origin, r.bound_signer); err != nil {
 		async_tx_recovery_scope_failed(r)
 		return {}, err
 	}
@@ -392,7 +350,7 @@ async_tx_recovery_on_reply :: proc(
 		}
 		if !async_tx_recovery_chain_matches(c, s, r.attempt.chain_id) {
 			r.phase = .Unknown
-			return {}, async_tx_recovery_chain_error()
+			return {}, chain_changed_error()
 		}
 	}
 	verify_nonce: u64
@@ -450,7 +408,7 @@ async_tx_recovery_register_save :: proc(
 		return Error(Client_Error.Invalid_Params)
 	}
 	s := r.tx
-	if err := async_tx_recovery_check_scope(c, caller, r.origin, r.bound_signer); err != nil {
+	if err := check_scope_basic(c, caller, r.origin, r.bound_signer); err != nil {
 		async_tx_recovery_invalidate(r)
 		return err
 	}
@@ -460,7 +418,7 @@ async_tx_recovery_register_save :: proc(
 	}
 	if !async_tx_recovery_chain_matches(c, s, r.attempt.chain_id) {
 		async_tx_recovery_invalidate(r)
-		return async_tx_recovery_chain_error()
+		return chain_changed_error()
 	}
 	decoded, derr := async_tx_attempt_decode(r.record)
 	if derr != nil || !async_tx_recovery_attempt_equal(decoded, r.attempt) {
@@ -504,10 +462,10 @@ async_tx_recovery_arm :: proc(
 		commit.prepare_generation != r.prepare_generation ||
 		commit.storage_session != r.save_session ||
 		commit.op_id != r.save_op_id || commit.revision != r.save_next_revision ||
-		!async_tx_recovery_bytes_equal(commit.record, r.record) {
+		!bytes.equal(commit.record, r.record) {
 		return {}, Error(Client_Error.Invalid_Params)
 	}
-	if err := async_tx_recovery_check_scope(c, caller, r.origin, r.bound_signer); err != nil {
+	if err := check_scope_basic(c, caller, r.origin, r.bound_signer); err != nil {
 		async_tx_recovery_invalidate(r)
 		return {}, err
 	}
@@ -522,7 +480,7 @@ async_tx_recovery_arm :: proc(
 	}
 	if !async_tx_recovery_chain_matches(c, s, r.attempt.chain_id) {
 		async_tx_recovery_invalidate(r)
-		return {}, async_tx_recovery_chain_error()
+		return {}, chain_changed_error()
 	}
 	if s.phase != .Sending || s.step != .Send_Raw || s.request_id != 0 ||
 		s.builder_used || s.generation != r.pending_generation {
@@ -556,12 +514,12 @@ async_tx_recovery_validate_attempt :: proc(
 		return {}, derr
 	}
 	if verified_chain_id != attempt.chain_id {
-		return {}, async_tx_recovery_chain_error()
+		return {}, chain_changed_error()
 	}
 	if cached, has := c.chain_id.?; has && cached != verified_chain_id {
-		return {}, async_tx_recovery_chain_error()
+		return {}, chain_changed_error()
 	}
-	if err := async_tx_recovery_check_scope(c, caller, attempt.origin, attempt.signer); err != nil {
+	if err := check_scope_basic(c, caller, attempt.origin, attempt.signer); err != nil {
 		return {}, err
 	}
 	return attempt, nil

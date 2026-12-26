@@ -203,7 +203,7 @@ async_tx_on_reply_error :: proc(
 	}
 	if step == .Fee_Probe {
 		if f, ok := &s.data.(Async_Tx_Fill); ok {
-			if _, has_kind := f.req.kind.?; !has_kind && async_tx_rpc_method_not_found(err) {
+			if _, has_kind := f.req.kind.?; !has_kind && rpc_method_unsupported(err) {
 				f.probe = Fee_Probe{probed = true}
 				return async_tx_advance(c, s, false)
 			}
@@ -374,7 +374,7 @@ async_tx_verify_reply :: proc(
 	if !ok {
 		return async_tx_fail(s, Error(Client_Error.Internal))
 	}
-	if !async_tx_maybe_u64_equal(ap.cached_chain, c.chain_id) {
+	if !optional_equal(ap.cached_chain, c.chain_id) {
 		return async_tx_fail(s, Error(Eip1193_Error{
 			code    = EIP1193_INVALID_PARAMS,
 			message = "Chain changed",
@@ -395,7 +395,7 @@ async_tx_verify_reply :: proc(
 	if serr != .None {
 		return async_tx_fail(s, Error(serr))
 	}
-	if !async_tx_maybe_u64_equal(ap.cached_chain, c.chain_id) {
+	if !optional_equal(ap.cached_chain, c.chain_id) {
 		return async_tx_fail(s, Error(Eip1193_Error{
 			code    = EIP1193_INVALID_PARAMS,
 			message = "Chain changed",

@@ -1,9 +1,9 @@
 package client
 
-// Shared byte-range overlap check for checked ABI wire encoders and decoders.
+// Shared byte-range overlap check for checked encoders, decoders and scratch buffers.
 
 @(private, require_results)
-nft_wire_ranges_overlap :: proc(a: rawptr, a_len: int, b: rawptr, b_len: int) -> bool {
+ranges_overlap :: proc(a: rawptr, a_len: int, b: rawptr, b_len: int) -> bool {
 	if a == nil || b == nil || a_len <= 0 || b_len <= 0 {
 		return false
 	}

@@ -86,11 +86,11 @@ mcbuf_calls_alias_dst :: proc(calls: []Multicall3_Call, dst: []u8) -> bool {
 		return true
 	}
 	call_bytes := len(calls) * size_of(Multicall3_Call)
-	if nft_wire_ranges_overlap(raw_data(calls), call_bytes, raw_data(dst), len(dst)) {
+	if ranges_overlap(raw_data(calls), call_bytes, raw_data(dst), len(dst)) {
 		return true
 	}
 	for call in calls {
-		if nft_wire_ranges_overlap(
+		if ranges_overlap(
 			raw_data(call.call_data),
 			len(call.call_data),
 			raw_data(dst),
@@ -248,7 +248,7 @@ multicall3_decode_aggregate3_view :: proc(
 			return nil, Error(Client_Error.Invalid_Params)
 		}
 		write_bytes := expected_results * size_of(Multicall3_Result_View)
-		if nft_wire_ranges_overlap(raw_data(data), len(data), raw_data(dst), write_bytes) {
+		if ranges_overlap(raw_data(data), len(data), raw_data(dst), write_bytes) {
 			return nil, Error(Client_Error.Invalid_Params)
 		}
 	}

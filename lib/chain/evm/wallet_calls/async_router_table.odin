@@ -114,20 +114,9 @@ async_router_table_destroy :: proc(
 	return count
 }
 
-@(private, require_results)
-async_router_table_phase_terminal :: proc(phase: Async_Router_Phase) -> bool {
-	switch phase {
-	case .Idle, .Done, .Failed, .Cancelled, .Unknown:
-		return true
-	case .Sending, .Awaiting_Reply, .Awaiting_Approval, .Awaiting_Submit, .Awaiting_Recovery, .Working:
-		return false
-	}
-	return false
-}
-
 @(private)
 async_router_table_after :: proc(t: ^Async_Router_Request_Table, h: ^Async_Router_Table_Handle, action: Async_Router_Action, err: client.Error) -> (Async_Router_Action, client.Error) {
-	if h != nil && h.slot != nil && async_router_table_phase_terminal(h.slot.state.phase) {
+	if h != nil && h.slot != nil && async_router_reusable(h.slot.state.phase) {
 		async_router_table_release_handle(t, h)
 	}
 	return action, err

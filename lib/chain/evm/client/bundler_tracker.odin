@@ -76,22 +76,6 @@ Bundler_Tracker :: struct {
 }
 
 @(private, require_results)
-bundler_tracker_now :: proc(t: ^Bundler_Tracker, now_ms: u64) -> u64 {
-	if now_ms > t.now_ms {
-		t.now_ms = now_ms
-	}
-	return t.now_ms
-}
-
-@(private, require_results)
-bundler_tracker_add_clamped :: proc(a, b: u64) -> u64 {
-	if b > max(u64) - a {
-		return max(u64)
-	}
-	return a + b
-}
-
-@(private, require_results)
 bundler_tracker_timeout :: proc(t: ^Bundler_Tracker) -> Bundler_Tracker_Action {
 	t.state = .Timed_Out
 	t.next_poll_ms = 0
@@ -138,7 +122,7 @@ bundler_tracker_schedule_after_missing :: proc(
 	if t.now_ms >= t.deadline_ms || t.polls_started >= t.max_polls {
 		return bundler_tracker_timeout(t)
 	}
-	next := bundler_tracker_add_clamped(t.now_ms, t.poll_interval_ms)
+	next := add_clamped_u64(t.now_ms, t.poll_interval_ms)
 	if next > t.deadline_ms {
 		next = t.deadline_ms
 	}
@@ -209,7 +193,7 @@ tracker_step :: proc(t: ^Bundler_Tracker, now_ms: u64) -> Bundler_Tracker_Action
 	if t.state != .Idle && t.state != .Pending {
 		return Bundler_Tracker_Action{kind = .None}
 	}
-	now := bundler_tracker_now(t, now_ms)
+	now := tracker_now(&t.now_ms, now_ms)
 	if now >= t.deadline_ms {
 		return bundler_tracker_timeout(t)
 	}
@@ -340,7 +324,7 @@ tracker_complete_poll :: proc(
 	if t == nil || id == 0 || t.outstanding_id == 0 || id != t.outstanding_id {
 		return Bundler_Tracker_Action{kind = .None}, false
 	}
-	now := bundler_tracker_now(t, now_ms)
+	now := tracker_now(&t.now_ms, now_ms)
 	if t.state != .Pending {
 		if s != nil {
 			_ = rpc.async_cancel(s, id)
@@ -384,7 +368,7 @@ tracker_decode_poll :: proc(
 	if t == nil || id == 0 || t.outstanding_id == 0 || id != t.outstanding_id {
 		return Bundler_Tracker_Action{kind = .None}, false
 	}
-	now := bundler_tracker_now(t, now_ms)
+	now := tracker_now(&t.now_ms, now_ms)
 	if t.state != .Pending {
 		t.outstanding_id = 0
 		return Bundler_Tracker_Action{kind = .None}, false
@@ -418,7 +402,7 @@ tracker_fail_poll :: proc(
 	if t == nil || id == 0 || t.outstanding_id == 0 || id != t.outstanding_id {
 		return false
 	}
-	now := bundler_tracker_now(t, now_ms)
+	now := tracker_now(&t.now_ms, now_ms)
 	if t.state != .Pending {
 		t.outstanding_id = 0
 		return false

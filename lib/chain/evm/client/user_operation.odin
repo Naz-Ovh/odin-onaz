@@ -132,21 +132,6 @@ user_op_fits_u120 :: proc(v: types.U256) -> bool {
 }
 
 @(private, require_results)
-user_op_ranges_overlap :: proc(a: rawptr, a_len: int, b: rawptr, b_len: int) -> bool {
-	if a == nil || b == nil || a_len <= 0 || b_len <= 0 {
-		return false
-	}
-	ap := uintptr(a)
-	bp := uintptr(b)
-	al := uintptr(a_len)
-	bl := uintptr(b_len)
-	if ap <= bp {
-		return bp - ap < al
-	}
-	return ap - bp < bl
-}
-
-@(private, require_results)
 user_op_pack_pair :: proc(high, low: types.U256) -> types.Hash {
 	hb := types.u256_to_be_bytes(high)
 	lb := types.u256_to_be_bytes(low)
@@ -377,9 +362,9 @@ user_operation_paymaster_and_data_buf :: proc(
 	}
 	// The written region must not overwrite the operation descriptor or
 	// borrowed paymasterData; reject before writing any byte.
-	if user_op_ranges_overlap(
+	if ranges_overlap(
 		raw_data(dst), size, rawptr(op), size_of(User_Operation),
-	) || user_op_ranges_overlap(
+	) || ranges_overlap(
 		raw_data(dst), size, raw_data(op.paymaster_data), len(op.paymaster_data),
 	) {
 		return nil, .Aliasing

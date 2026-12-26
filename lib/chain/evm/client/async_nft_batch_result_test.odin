@@ -37,21 +37,6 @@ anb_expect_result_decode_error :: proc(
 	testing.expect(t, anb_dst_is(dst, sentinel))
 }
 
-@(private)
-anb_expect_result_client_error :: proc(
-	t: ^testing.T,
-	q: ^Async_ERC1155_Balance_Of_Batch_Query,
-	raw: string,
-	dst: []types.U256,
-	sentinel: types.U256,
-	want: Client_Error,
-) {
-	anb_mask_dst(dst, sentinel)
-	got, err := async_erc1155_balance_of_batch_result(q, raw, dst)
-	anb_expect_client_error(t, err, want)
-	testing.expect(t, len(got) == 0 && anb_dst_is(dst, sentinel))
-}
-
 @(test)
 test_async_nft_batch_result_valid_sync_parity_and_zero_alloc :: proc(t: ^testing.T) {
 	token := must_addr(ANVIL1_HEX)

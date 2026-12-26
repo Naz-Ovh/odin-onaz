@@ -91,18 +91,8 @@ Nonce_Reservation :: struct {
 }
 
 @(private, require_results)
-nonce_coord_invalid :: proc() -> Error {
-	return Error(Client_Error.Invalid_Params)
-}
-
-@(private, require_results)
 nonce_coord_overflow :: proc() -> Error {
 	return Error(rpc.Decode_Error.Overflow)
-}
-
-@(private, require_results)
-nonce_coord_chain_error :: proc() -> Error {
-	return Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
 }
 
 @(private, require_results)
@@ -121,39 +111,16 @@ nonce_coord_chain_matches :: proc(c: ^Client, chain_id: u64) -> bool {
 }
 
 @(private, require_results)
-nonce_coord_scope_basic :: proc(
-	c: ^Client,
-	caller: Wallet_Caller,
-	signer: types.Address,
-	origin: string,
-) -> Error {
-	if c == nil {
-		return Error(Client_Error.Null_Client)
-	}
-	if err := check_caller(caller); err != nil {
-		return err
-	}
-	if caller.origin != origin {
-		return unauthorized()
-	}
-	active, has_signer := client_signer_address(c)
-	if !has_signer || active != signer {
-		return unauthorized()
-	}
-	return require_origin_account(caller, false, signer)
-}
-
-@(private, require_results)
 nonce_coord_scope_slot :: proc(
 	c: ^Client,
 	caller: Wallet_Caller,
 	slot: ^Nonce_Slot,
 ) -> Error {
-	if err := nonce_coord_scope_basic(c, caller, slot.signer, slot.origin); err != nil {
+	if err := check_scope_basic(c, caller, slot.origin, slot.signer); err != nil {
 		return err
 	}
 	if !nonce_coord_chain_matches(c, slot.chain_id) {
-		return nonce_coord_chain_error()
+		return chain_changed_error()
 	}
 	return nil
 }
@@ -290,12 +257,12 @@ nonce_coord_allocate_slot :: proc(
 	if floor_idx < 0 {
 		free_floor = nonce_coord_free_floor(coord)
 		if free_floor < 0 {
-			return {}, nonce_coord_invalid()
+			return {}, client_invalid_params()
 		}
 	}
 	free_slot := nonce_coord_free_slot(coord)
 	if free_slot < 0 {
-		return {}, nonce_coord_invalid()
+		return {}, client_invalid_params()
 	}
 	if coord.next_generation == 0 {
 		return {}, nonce_coord_overflow()
@@ -341,10 +308,10 @@ nonce_coord_init :: proc(
 ) -> Error {
 	if coord == nil || len(slots) == 0 || len(accounts) == 0 ||
 		raw_data(slots) == nil || raw_data(accounts) == nil {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if u64(len(slots)) > u64(max(u32)) {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	for &slot in slots {
 		slot = {}
@@ -375,7 +342,7 @@ nonce_coord_reserve :: proc(
 	verified_pending_nonce: u64,
 ) -> (Nonce_Reservation, Error) {
 	if !nonce_coord_ready(coord) {
-		return {}, nonce_coord_invalid()
+		return {}, client_invalid_params()
 	}
 	if c == nil {
 		return {}, Error(Client_Error.Null_Client)
@@ -391,7 +358,7 @@ nonce_coord_reserve :: proc(
 		return {}, err
 	}
 	if verified_chain_id == 0 || !nonce_coord_chain_matches(c, verified_chain_id) {
-		return {}, nonce_coord_chain_error()
+		return {}, chain_changed_error()
 	}
 	if verified_pending_nonce > NONCE_COORD_MAX_NONCE {
 		return {}, nonce_coord_overflow()
@@ -435,37 +402,37 @@ nonce_coord_bind :: proc(
 	attempt: Async_Tx_Attempt,
 ) -> Error {
 	if !nonce_coord_ready(coord) {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	slot, slot_ok := nonce_coord_lookup_ref(coord, ref)
 	if !slot_ok {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if err := nonce_coord_scope_slot(c, caller, slot); err != nil {
 		return err
 	}
 	floor_idx := nonce_coord_find_floor(coord, slot.chain_id, slot.signer)
 	if floor_idx >= 0 && slot.nonce < coord.accounts[floor_idx].finalized_nonce {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if !async_tx_attempt_is_valid(attempt) {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if attempt.nonce > NONCE_COORD_MAX_NONCE {
 		return nonce_coord_overflow()
 	}
 	if attempt.chain_id != slot.chain_id || attempt.signer != slot.signer ||
 		attempt.nonce != slot.nonce || attempt.origin != slot.origin {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if slot.state == .Bound {
 		if slot.hash == attempt.hash && slot.version == attempt.version {
 			return nil
 		}
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if slot.state != .Reserved {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	slot.state = .Bound
 	slot.hash = attempt.hash
@@ -487,17 +454,17 @@ nonce_coord_release :: proc(
 	ref: Nonce_Ref,
 ) -> Error {
 	if !nonce_coord_ready(coord) {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	slot, slot_ok := nonce_coord_lookup_ref(coord, ref)
 	if !slot_ok {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if err := nonce_coord_scope_slot(c, caller, slot); err != nil {
 		return err
 	}
 	if slot.state != .Reserved {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	chain_id := slot.chain_id
 	signer := slot.signer
@@ -534,21 +501,21 @@ nonce_coord_retire :: proc(
 	verified_finalized_nonce: u64,
 ) -> Error {
 	if !nonce_coord_ready(coord) {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	slot, slot_ok := nonce_coord_lookup_ref(coord, ref)
 	if !slot_ok {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if err := nonce_coord_scope_slot(c, caller, slot); err != nil {
 		return err
 	}
 	if verified_finalized_nonce <= slot.nonce {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	floor_idx := nonce_coord_find_floor(coord, slot.chain_id, slot.signer)
 	if floor_idx < 0 {
-		return nonce_coord_invalid()
+		return client_invalid_params()
 	}
 	if verified_finalized_nonce > coord.accounts[floor_idx].finalized_nonce {
 		coord.accounts[floor_idx].finalized_nonce = verified_finalized_nonce
@@ -572,7 +539,7 @@ nonce_coord_import_unknown :: proc(
 	record: []u8,
 ) -> (Nonce_Reservation, Error) {
 	if !nonce_coord_ready(coord) {
-		return {}, nonce_coord_invalid()
+		return {}, client_invalid_params()
 	}
 	if c == nil {
 		return {}, Error(Client_Error.Null_Client)
@@ -584,11 +551,11 @@ nonce_coord_import_unknown :: proc(
 	if attempt.chain_id != verified_chain_id || attempt.origin != caller.origin {
 		return {}, unauthorized()
 	}
-	if err := nonce_coord_scope_basic(c, caller, attempt.signer, caller.origin); err != nil {
+	if err := check_scope_basic(c, caller, caller.origin, attempt.signer); err != nil {
 		return {}, err
 	}
 	if !nonce_coord_chain_matches(c, attempt.chain_id) {
-		return {}, nonce_coord_chain_error()
+		return {}, chain_changed_error()
 	}
 	if attempt.nonce > NONCE_COORD_MAX_NONCE {
 		return {}, nonce_coord_overflow()
@@ -596,7 +563,7 @@ nonce_coord_import_unknown :: proc(
 
 	floor_idx := nonce_coord_find_floor(coord, attempt.chain_id, attempt.signer)
 	if floor_idx >= 0 && attempt.nonce < coord.accounts[floor_idx].finalized_nonce {
-		return {}, nonce_coord_invalid()
+		return {}, client_invalid_params()
 	}
 	existing := nonce_coord_find_nonce(coord, attempt.chain_id, attempt.signer, attempt.nonce)
 	if existing >= 0 {
@@ -610,7 +577,7 @@ nonce_coord_import_unknown :: proc(
 				nonce = slot.nonce,
 			}, nil
 		}
-		return {}, nonce_coord_invalid()
+		return {}, client_invalid_params()
 	}
 	return nonce_coord_allocate_slot(
 		coord,

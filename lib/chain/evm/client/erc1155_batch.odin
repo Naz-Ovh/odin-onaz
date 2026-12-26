@@ -94,7 +94,7 @@ e1155b_batch_aliases_dst :: proc(
 		if raw_data(ids) == nil {
 			return true
 		}
-		if nft_wire_ranges_overlap(
+		if ranges_overlap(
 			raw_data(ids),
 			len(ids) * size_of(types.U256),
 			raw_data(dst),
@@ -110,7 +110,7 @@ e1155b_batch_aliases_dst :: proc(
 		if raw_data(amounts) == nil {
 			return true
 		}
-		if nft_wire_ranges_overlap(
+		if ranges_overlap(
 			raw_data(amounts),
 			len(amounts) * size_of(types.U256),
 			raw_data(dst),
@@ -123,7 +123,7 @@ e1155b_batch_aliases_dst :: proc(
 		if raw_data(data) == nil {
 			return true
 		}
-		if nft_wire_ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
+		if ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
 			return true
 		}
 	}

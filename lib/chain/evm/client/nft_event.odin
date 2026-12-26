@@ -453,18 +453,18 @@ nft_event_batch_outputs_alias :: proc(
 	ids_ptr, values_ptr: rawptr,
 	write_bytes, topic_bytes: int,
 ) -> bool {
-	if nft_wire_ranges_overlap(ids_ptr, write_bytes, values_ptr, write_bytes) {
+	if ranges_overlap(ids_ptr, write_bytes, values_ptr, write_bytes) {
 		return true
 	}
 	data_ptr := raw_data(log.data)
 	data_len := len(log.data)
-	if nft_wire_ranges_overlap(ids_ptr, write_bytes, data_ptr, data_len) ||
-		nft_wire_ranges_overlap(values_ptr, write_bytes, data_ptr, data_len) {
+	if ranges_overlap(ids_ptr, write_bytes, data_ptr, data_len) ||
+		ranges_overlap(values_ptr, write_bytes, data_ptr, data_len) {
 		return true
 	}
 	topics_ptr := raw_data(log.topics)
-	if nft_wire_ranges_overlap(ids_ptr, write_bytes, topics_ptr, topic_bytes) ||
-		nft_wire_ranges_overlap(values_ptr, write_bytes, topics_ptr, topic_bytes) {
+	if ranges_overlap(ids_ptr, write_bytes, topics_ptr, topic_bytes) ||
+		ranges_overlap(values_ptr, write_bytes, topics_ptr, topic_bytes) {
 		return true
 	}
 	return false

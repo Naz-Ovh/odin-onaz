@@ -1,5 +1,6 @@
 package client
 
+import "core:bytes"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
@@ -46,49 +47,6 @@ tx_replacement_scope_ok :: proc(
 }
 
 @(private, require_results)
-tx_replacement_same_optional_address :: proc(a, b: Maybe(types.Address)) -> bool {
-	av, aok := a.?
-	bv, bok := b.?
-	if aok != bok {
-		return false
-	}
-	return !aok || av == bv
-}
-
-@(private, require_results)
-tx_replacement_same_optional_u64 :: proc(a, b: Maybe(u64)) -> bool {
-	av, aok := a.?
-	bv, bok := b.?
-	if aok != bok {
-		return false
-	}
-	return !aok || av == bv
-}
-
-@(private, require_results)
-tx_replacement_same_optional_hash :: proc(a, b: Maybe(types.Hash)) -> bool {
-	av, aok := a.?
-	bv, bok := b.?
-	if aok != bok {
-		return false
-	}
-	return !aok || av == bv
-}
-
-@(private, require_results)
-tx_replacement_bytes_equal :: proc(a, b: []u8) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-@(private, require_results)
 tx_replacement_receipt_matches :: proc(
 	receipt: ^rpc.Receipt,
 	tx: ^rpc.Transaction_Info,
@@ -105,7 +63,7 @@ tx_replacement_receipt_matches :: proc(
 	if !has_hash || !has_number || r_hash != block_hash || r_number != block_number {
 		return false, false
 	}
-	if !tx_replacement_same_optional_address(receipt.to, tx.to) {
+	if !optional_equal(receipt.to, tx.to) {
 		return false, false
 	}
 	status, has_status := receipt.status.?
@@ -126,14 +84,14 @@ tx_replacement_block_member_matches :: proc(
 	tx: ^rpc.Transaction_Info,
 ) -> bool {
 	if member.hash != tx.hash || member.from != tx.from || member.nonce != tx.nonce ||
-		!tx_replacement_same_optional_u64(member.chain_id, tx.chain_id) ||
-		!tx_replacement_same_optional_u64(member.block_number, tx.block_number) ||
-		!tx_replacement_same_optional_hash(member.block_hash, tx.block_hash) ||
-		!tx_replacement_same_optional_u64(member.transaction_index, tx.transaction_index) ||
-		!tx_replacement_same_optional_address(member.to, tx.to) ||
-		!tx_replacement_same_optional_u64(member.tx_type, tx.tx_type) ||
+		!optional_equal(member.chain_id, tx.chain_id) ||
+		!optional_equal(member.block_number, tx.block_number) ||
+		!optional_equal(member.block_hash, tx.block_hash) ||
+		!optional_equal(member.transaction_index, tx.transaction_index) ||
+		!optional_equal(member.to, tx.to) ||
+		!optional_equal(member.tx_type, tx.tx_type) ||
 		!types.u256_eq(member.value, tx.value) ||
-		!tx_replacement_bytes_equal(member.input, tx.input) {
+		!bytes.equal(member.input, tx.input) {
 		return false
 	}
 	return true

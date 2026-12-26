@@ -132,7 +132,7 @@ erc721_safe_transfer_from_data_calldata_buf :: proc(
 		return nil, lerr
 	}
 	w := abi.word_writer_init(dst, total) or_return
-	if nft_wire_ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
+	if ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
 	abi.word_put_selector(&w, ERC721_STF_DATA_SELECTOR)

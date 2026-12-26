@@ -25,22 +25,6 @@ Async_Tx_Attempt :: struct {
 }
 
 @(private, require_results)
-async_tx_recovery_ranges_overlap :: proc(
-	a0: uintptr,
-	a_len: int,
-	b0: uintptr,
-	b_len: int,
-) -> bool {
-	if a_len <= 0 || b_len <= 0 {
-		return false
-	}
-	if a0 <= b0 {
-		return b0 - a0 < uintptr(a_len)
-	}
-	return a0 - b0 < uintptr(b_len)
-}
-
-@(private, require_results)
 async_tx_attempt_is_valid :: proc(a: Async_Tx_Attempt) -> bool {
 	if a.version != ASYNC_TX_ATTEMPT_VERSION || a.chain_id == 0 {
 		return false
@@ -63,8 +47,8 @@ async_tx_attempt_encode :: proc(a: Async_Tx_Attempt, dst: []u8) -> ([]u8, Error)
 	if len(dst) < need {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
-	if async_tx_recovery_ranges_overlap(
-		uintptr(raw_data(a.origin)), len(a.origin), uintptr(raw_data(dst)), len(dst),
+	if ranges_overlap(
+		raw_data(a.origin), len(a.origin), raw_data(dst), len(dst),
 	) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}

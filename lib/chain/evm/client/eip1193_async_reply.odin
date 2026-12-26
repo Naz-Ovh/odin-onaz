@@ -4,11 +4,6 @@ import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
 @(private, require_results)
-async_wallet_chain_changed :: proc() -> Error {
-	return Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
-}
-
-@(private, require_results)
 async_wallet_reply_raw_unknown :: proc(
 	s: ^Async_Wallet_State,
 	host_id: u64,
@@ -266,7 +261,7 @@ async_wallet_on_reply :: proc(
 				return async_wallet_reply_raw_unknown(s, host_id, nil)
 			}
 		}
-		return async_wallet_fail(s, async_wallet_chain_changed())
+		return async_wallet_fail(s, chain_changed_error())
 	}
 	if step == .Tx_Embedded {
 		return async_wallet_reply_tx(c, s, reply, host_id)

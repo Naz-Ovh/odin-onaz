@@ -49,26 +49,6 @@ Simulation_Revert :: struct {
 }
 
 @(private, require_results)
-simulation_revert_ranges_overlap :: proc(
-	a: rawptr,
-	a_len: int,
-	b: rawptr,
-	b_len: int,
-) -> bool {
-	if a == nil || b == nil || a_len <= 0 || b_len <= 0 {
-		return false
-	}
-	ap := uintptr(a)
-	bp := uintptr(b)
-	al := uintptr(a_len)
-	bl := uintptr(b_len)
-	if ap <= bp {
-		return bp - ap < al
-	}
-	return ap - bp < bl
-}
-
-@(private, require_results)
 simulation_revert_is_reverted_rpc :: proc(err: rpc.Rpc_Error) -> bool {
 	return err.code == 3 || (err.code == -32000 && err.message == "execution reverted")
 }
@@ -124,9 +104,9 @@ simulation_revert_interpret_rpc_error :: proc(
 	allocator := context.allocator,
 ) -> (Simulation_Revert, Simulation_Revert_Status) {
 	scratch_ptr := rawptr(raw_data(scratch))
-	if simulation_revert_ranges_overlap(
+	if ranges_overlap(
 		scratch_ptr, len(scratch), rawptr(raw_data(err.data)), len(err.data),
-	) || simulation_revert_ranges_overlap(
+	) || ranges_overlap(
 		scratch_ptr, len(scratch), rawptr(raw_data(err.message)), len(err.message),
 	) {
 		return Simulation_Revert{}, .Scratch_Aliasing

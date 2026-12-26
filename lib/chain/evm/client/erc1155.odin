@@ -76,9 +76,9 @@ erc1155_balance_of_batch_calldata_buf :: proc(
 		return nil, terr
 	}
 	write_bytes := len(accounts) * size_of(types.U256)
-	if nft_wire_ranges_overlap(
+	if ranges_overlap(
 		raw_data(accounts), write_bytes, raw_data(dst), len(dst),
-	) || nft_wire_ranges_overlap(
+	) || ranges_overlap(
 		raw_data(ids), write_bytes, raw_data(dst), len(dst),
 	) {
 		return nil, Error(Client_Error.Invalid_Params)
@@ -119,7 +119,7 @@ erc1155_safe_transfer_from_calldata_buf :: proc(
 	if terr != nil {
 		return nil, terr
 	}
-	if nft_wire_ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
+	if ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
 	w := abi.word_writer_init(dst, total) or_return

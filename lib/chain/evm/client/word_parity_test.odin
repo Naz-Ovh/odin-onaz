@@ -49,11 +49,6 @@ wp_expect_abi_error :: proc(t: ^testing.T, got: Error, want: abi.Error) {
 }
 
 @(private)
-wp_expect_abi_error_raw :: proc(t: ^testing.T, got: abi.Error, want: abi.Error) {
-	testing.expect_value(t, got, want)
-}
-
-@(private)
 wp_expect_same_bytes :: proc(t: ^testing.T, got, want: []u8) {
 	testing.expect_value(t, len(got), len(want))
 	for i in 0 ..< min(len(got), len(want)) {

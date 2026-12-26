@@ -10,11 +10,6 @@ import types "onaz:chain/evm/types"
 FEE_BPS_DENOMINATOR :: u64(10_000)
 
 @(private, require_results)
-fee_invalid_params :: proc() -> Error {
-	return Error(Client_Error.Invalid_Params)
-}
-
-@(private, require_results)
 fee_overflow :: proc() -> Error {
 	return Error(Client_Error.Fee_Overflow)
 }
@@ -113,7 +108,7 @@ eip1559_next_base_fee :: proc(
 ) -> (types.U256, Error) {
 	target := parent_gas_limit / 2
 	if target == 0 || parent_gas_used > parent_gas_limit {
-		return {}, fee_invalid_params()
+		return {}, client_invalid_params()
 	}
 	if parent_gas_used == target {
 		return parent_base_fee, nil
@@ -152,7 +147,7 @@ eip1559_validate_fee_caps :: proc(
 	max_priority_fee_per_gas: types.U256,
 ) -> Error {
 	if types.u256_lt(max_fee_per_gas, max_priority_fee_per_gas) {
-		return fee_invalid_params()
+		return client_invalid_params()
 	}
 	return nil
 }
@@ -171,7 +166,7 @@ eip1559_effective_gas_price :: proc(
 		return {}, err
 	}
 	if types.u256_lt(max_fee_per_gas, base_fee) {
-		return {}, fee_invalid_params()
+		return {}, client_invalid_params()
 	}
 	headroom, sub_err := types.u256_checked_sub(max_fee_per_gas, base_fee)
 	if sub_err != .None {
@@ -195,7 +190,7 @@ fee_replacement_bump_ceil :: proc(
 	bump_bps: u32,
 ) -> (types.U256, Error) {
 	if bump_bps == 0 {
-		return {}, fee_invalid_params()
+		return {}, client_invalid_params()
 	}
 	q, rem := fee_mul_div_limbs(old_fee, u64(bump_bps), FEE_BPS_DENOMINATOR)
 	if q[4] != 0 {

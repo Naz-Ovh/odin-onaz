@@ -125,14 +125,6 @@ receipt_tracker_make_deadline :: proc(now_ms, timeout_ms: u64) -> (deadline_ms: 
 }
 
 @(private)
-receipt_add_clamped :: proc(a, b: u64) -> u64 {
-	if b > max(u64) - a {
-		return max(u64)
-	}
-	return a + b
-}
-
-@(private)
 receipt_depth_ok :: proc(head, block, confirmations: u64) -> bool {
 	if head < block {
 		return false
@@ -150,15 +142,6 @@ receipt_tracker_terminal :: proc(state: Receipt_Tracker_State) -> bool {
 		return false
 	}
 	return true
-}
-
-// receipt_tracker_now clamps caller timestamps to stay monotonic.
-@(private)
-receipt_tracker_now :: proc(t: ^Receipt_Tracker, now_ms: u64) -> u64 {
-	if now_ms > t.now_ms {
-		t.now_ms = now_ms
-	}
-	return t.now_ms
 }
 
 @(private)
@@ -234,7 +217,7 @@ receipt_schedule_poll :: proc(t: ^Receipt_Tracker) -> Receipt_Action {
 	if t.now_ms >= t.deadline_ms {
 		return receipt_finish_timeout(t)
 	}
-	next := receipt_add_clamped(t.now_ms, t.poll_interval_ms)
+	next := add_clamped_u64(t.now_ms, t.poll_interval_ms)
 	if next > t.deadline_ms {
 		next = t.deadline_ms
 	}
@@ -390,7 +373,7 @@ receipt_tracker_on_receipt :: proc(t: ^Receipt_Tracker, event: Receipt_Event) ->
 	if t == nil || receipt_tracker_terminal(t.state) {
 		return {}
 	}
-	now := receipt_tracker_now(t, event.now_ms)
+	now := tracker_now(&t.now_ms, event.now_ms)
 	if now >= t.deadline_ms {
 		return receipt_finish_timeout(t)
 	}
@@ -450,7 +433,7 @@ receipt_tracker_on_new_head :: proc(t: ^Receipt_Tracker, event: Head_Event) -> R
 	if t == nil || receipt_tracker_terminal(t.state) {
 		return {}
 	}
-	now := receipt_tracker_now(t, event.now_ms)
+	now := tracker_now(&t.now_ms, event.now_ms)
 	if now >= t.deadline_ms {
 		return receipt_finish_timeout(t)
 	}
@@ -473,7 +456,7 @@ receipt_tracker_on_tick :: proc(t: ^Receipt_Tracker, now_ms: u64) -> Receipt_Act
 	if t == nil || receipt_tracker_terminal(t.state) {
 		return {}
 	}
-	now := receipt_tracker_now(t, now_ms)
+	now := tracker_now(&t.now_ms, now_ms)
 	if now >= t.deadline_ms {
 		return receipt_finish_timeout(t)
 	}

@@ -525,9 +525,6 @@ fuzz_provider :: proc(user: rawptr, chain_id: u64) -> (rpc.Client, bool) {
 	return {}, false
 }
 @(private)
-fuzz_noop_approval :: proc(user: rawptr, req: Approval_Request) -> bool { return false }
-
-@(private)
 fuzz_expect :: proc(e: ^Fuzz_Env, cond: bool, loc := #caller_location) {
 	if !cond {
 		if e.fail_line == 0 {

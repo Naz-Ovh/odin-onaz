@@ -148,21 +148,6 @@ bundler_size_bytes_field :: proc(state: ^Bundler_Size_State, prefix: string, n: 
 }
 
 @(private, require_results)
-bundler_ranges_overlap :: proc(a: rawptr, a_len: int, b: rawptr, b_len: int) -> bool {
-	if a == nil || b == nil || a_len <= 0 || b_len <= 0 {
-		return false
-	}
-	ap := uintptr(a)
-	bp := uintptr(b)
-	al := uintptr(a_len)
-	bl := uintptr(b_len)
-	if ap <= bp {
-		return bp - ap < al
-	}
-	return ap - bp < bl
-}
-
-@(private, require_results)
 bundler_layout_aliases_dst :: proc(
 	op: ^User_Operation,
 	signature: []u8,
@@ -170,17 +155,17 @@ bundler_layout_aliases_dst :: proc(
 	size: int,
 ) -> bool {
 	written := raw_data(dst)
-	if bundler_ranges_overlap(written, size, rawptr(op), size_of(User_Operation)) {
+	if ranges_overlap(written, size, rawptr(op), size_of(User_Operation)) {
 		return true
 	}
-	if bundler_ranges_overlap(written, size, raw_data(op.init_code), len(op.init_code)) ||
-		bundler_ranges_overlap(written, size, raw_data(op.call_data), len(op.call_data)) ||
-		bundler_ranges_overlap(written, size, raw_data(op.paymaster_data), len(op.paymaster_data)) ||
-		bundler_ranges_overlap(written, size, raw_data(signature), len(signature)) {
+	if ranges_overlap(written, size, raw_data(op.init_code), len(op.init_code)) ||
+		ranges_overlap(written, size, raw_data(op.call_data), len(op.call_data)) ||
+		ranges_overlap(written, size, raw_data(op.paymaster_data), len(op.paymaster_data)) ||
+		ranges_overlap(written, size, raw_data(signature), len(signature)) {
 		return true
 	}
 	if auth := op.eip7702_auth; auth != nil {
-		if bundler_ranges_overlap(
+		if ranges_overlap(
 			written, size, rawptr(auth), size_of(Bundler_7702_Authorization),
 		) {
 			return true

@@ -216,10 +216,10 @@ async_nft_batch_result_aliases :: proc(
 ) -> bool {
 	write_bytes := len(q.accounts) * size_of(types.U256)
 	dst_ptr := raw_data(dst)
-	if nft_wire_ranges_overlap(dst_ptr, write_bytes, rawptr(raw_data(result)), len(result)) {
+	if ranges_overlap(dst_ptr, write_bytes, rawptr(raw_data(result)), len(result)) {
 		return true
 	}
-	if nft_wire_ranges_overlap(
+	if ranges_overlap(
 		dst_ptr,
 		write_bytes,
 		raw_data(q.accounts),
@@ -227,7 +227,7 @@ async_nft_batch_result_aliases :: proc(
 	) {
 		return true
 	}
-	return nft_wire_ranges_overlap(
+	return ranges_overlap(
 		dst_ptr,
 		write_bytes,
 		raw_data(q.ids),

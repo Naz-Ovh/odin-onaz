@@ -222,25 +222,3 @@ async_tx_release_sent_transients :: proc(s: ^Async_Tx_State) {
 		}
 	}
 }
-
-
-@(private, require_results)
-async_tx_maybe_u64_equal :: proc(a, b: Maybe(u64)) -> bool {
-	if av, aok := a.?; aok {
-		bv, bok := b.?
-		return bok && av == bv
-	}
-	_, bok := b.?
-	return !bok
-}
-
-@(private, require_results)
-async_tx_rpc_method_not_found :: proc(err: rpc.Error) -> bool {
-	switch v in err {
-	case rpc.Rpc_Error:
-		return v.code == -32601
-	case rpc.Transport_Error, rpc.Decode_Error:
-		return false
-	}
-	return false
-}

@@ -55,23 +55,18 @@ Wallet_Capabilities_Result :: struct {
 }
 
 @(private, require_results)
-wc_invalid :: proc() -> Error {
-	return Error(Client_Error.Invalid_Params)
-}
-
-@(private, require_results)
 wc_validate_request :: proc(req: Wallet_Capabilities_Request) -> Error {
 	if types.address_is_zero(req.address) || len(req.chain_ids) == 0 ||
 		len(req.chain_ids) > WALLET_CAPABILITIES_MAX_CHAIN_FILTERS {
-		return wc_invalid()
+		return client_invalid_params()
 	}
 	for chain_id, i in req.chain_ids {
 		if chain_id == 0 {
-			return wc_invalid()
+			return client_invalid_params()
 		}
 		for j in 0 ..< i {
 			if req.chain_ids[j] == chain_id {
-				return wc_invalid()
+				return client_invalid_params()
 			}
 		}
 	}
@@ -96,18 +91,18 @@ wc_params_length :: proc(req: Wallet_Capabilities_Request) -> (int, Error) {
 	for chain_id, i in req.chain_ids {
 		if i > 0 {
 			if total > limit - 1 {
-				return 0, wc_invalid()
+				return 0, client_invalid_params()
 			}
 			total += 1
 		}
 		elem := u64(4 + wc_hex_digits_len(chain_id))
 		if total > limit - elem {
-			return 0, wc_invalid()
+			return 0, client_invalid_params()
 		}
 		total += elem
 	}
 	if total > limit {
-		return 0, wc_invalid()
+		return 0, client_invalid_params()
 	}
 	return int(total), nil
 }
@@ -143,7 +138,7 @@ wallet_get_capabilities_params_json :: proc(
 	address := req.address
 	if _, herr := types.hex_encode_buf(address[:], out[pos:pos + 40]); herr != .None {
 		delete(out, allocator)
-		return "", wc_invalid()
+		return "", client_invalid_params()
 	}
 	pos += 40
 	out[pos] = '"'
@@ -203,60 +198,26 @@ wallet_capabilities_result_destroy :: proc(
 }
 
 @(private, require_results)
-wc_json_depth_ok :: proc(raw: string, limit: int) -> bool {
-	depth := 0
-	in_string := false
-	escaped := false
-	for i in 0 ..< len(raw) {
-		c := raw[i]
-		if in_string {
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				in_string = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			in_string = true
-		case '{', '[':
-			depth += 1
-			if depth > limit {
-				return false
-			}
-		case '}', ']':
-			if depth > 0 {
-				depth -= 1
-			}
-		}
-	}
-	return true
-}
-
-@(private, require_results)
 wc_result_bounds_ok :: proc(raw: string) -> bool {
 	if len(raw) == 0 || len(raw) > WALLET_CAPABILITIES_MAX_RESULT_BYTES {
 		return false
 	}
-	return wc_json_depth_ok(raw, WALLET_CAPABILITIES_MAX_JSON_DEPTH)
+	return json_depth_ok(raw, WALLET_CAPABILITIES_MAX_JSON_DEPTH)
 }
 
 @(private, require_results)
 wc_parse_atomic :: proc(v: json.Value) -> (Wallet_Capability_Atomic, Error) {
 	obj, ok := v.(json.Object)
 	if !ok || len(obj) != 1 {
-		return .Absent, wc_invalid()
+		return .Absent, client_invalid_params()
 	}
 	status_v, has_status := obj["status"]
 	if !has_status {
-		return .Absent, wc_invalid()
+		return .Absent, client_invalid_params()
 	}
 	status, sok := status_v.(json.String)
 	if !sok {
-		return .Absent, wc_invalid()
+		return .Absent, client_invalid_params()
 	}
 	switch string(status) {
 	case "supported":
@@ -266,13 +227,13 @@ wc_parse_atomic :: proc(v: json.Value) -> (Wallet_Capability_Atomic, Error) {
 	case "unsupported":
 		return .Unsupported, nil
 	}
-	return .Absent, wc_invalid()
+	return .Absent, client_invalid_params()
 }
 
 @(private, require_results)
 wc_object_counts :: proc(obj: json.Object) -> (count: int, bytes: int, err: Error) {
 	if len(obj) > WALLET_CAPABILITIES_MAX_CAPABILITIES {
-		return 0, 0, wc_invalid()
+		return 0, 0, client_invalid_params()
 	}
 	if atomic_v, has := obj["atomic"]; has {
 		if _, aerr := wc_parse_atomic(atomic_v); aerr != nil {
@@ -284,7 +245,7 @@ wc_object_counts :: proc(obj: json.Object) -> (count: int, bytes: int, err: Erro
 			continue
 		}
 		if len(key) == 0 || len(key) > max(int) - bytes {
-			return 0, 0, wc_invalid()
+			return 0, 0, client_invalid_params()
 		}
 		count += 1
 		bytes += len(key)
@@ -318,12 +279,12 @@ wc_fill_set :: proc(
 	}
 	start := names_pos^
 	if start < 0 || start > len(result.names) || count > len(result.names) - start {
-		return {}, wc_invalid()
+		return {}, client_invalid_params()
 	}
 	names := result.names[start:start + count]
 	cursor := bytes_pos^
 	if cursor < 0 || cursor > len(result.name_bytes) {
-		return {}, wc_invalid()
+		return {}, client_invalid_params()
 	}
 	filled := 0
 	for key in obj {
@@ -331,7 +292,7 @@ wc_fill_set :: proc(
 			continue
 		}
 		if len(key) == 0 || len(key) > len(result.name_bytes) - cursor {
-			return {}, wc_invalid()
+			return {}, client_invalid_params()
 		}
 		copy(result.name_bytes[cursor:cursor + len(key)], transmute([]u8)key)
 		names[filled] = string(result.name_bytes[cursor:cursor + len(key)])
@@ -339,7 +300,7 @@ wc_fill_set :: proc(
 		filled += 1
 	}
 	if filled != count {
-		return {}, wc_invalid()
+		return {}, client_invalid_params()
 	}
 	slice.sort(names)
 	names_pos^ = start + count
@@ -351,15 +312,15 @@ wc_fill_set :: proc(
 @(private, require_results)
 wc_parse_chain_key :: proc(key: string) -> (u64, Error) {
 	if len(key) < 3 || key[0] != '0' || key[1] != 'x' {
-		return 0, wc_invalid()
+		return 0, client_invalid_params()
 	}
 	digits := key[2:]
 	if len(digits) > 1 && digits[0] == '0' {
-		return 0, wc_invalid()
+		return 0, client_invalid_params()
 	}
 	value, qerr := rpc.parse_quantity_u64(key)
 	if qerr != nil {
-		return 0, wc_invalid()
+		return 0, client_invalid_params()
 	}
 	return value, nil
 }
@@ -469,7 +430,7 @@ wc_parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json
 		if jerr == .Out_Of_Memory || jerr == .Invalid_Allocator {
 			return nil, Error(Client_Error.Alloc_Failed)
 		}
-		return nil, wc_invalid()
+		return nil, client_invalid_params()
 	}
 	return root, nil
 }
@@ -483,7 +444,7 @@ wc_prepare_result :: proc(
 	if global_v, has := obj["0x0"]; has {
 		gobj, gok := global_v.(json.Object)
 		if !gok {
-			return false, global_obj, 0, 0, wc_invalid()
+			return false, global_obj, 0, 0, client_invalid_params()
 		}
 		count, bytes, cerr := wc_object_counts(gobj)
 		if cerr != nil {
@@ -499,7 +460,7 @@ wc_prepare_result :: proc(
 		entry_count -= 1
 	}
 	if entry_count > WALLET_CAPABILITIES_MAX_CHAINS {
-		return false, global_obj, 0, 0, wc_invalid()
+		return false, global_obj, 0, 0, client_invalid_params()
 	}
 	if entry_count > 0 {
 		chains, aerr := make([]Wallet_Chain_Capabilities, entry_count, allocator)
@@ -519,30 +480,30 @@ wc_prepare_result :: proc(
 		}
 		chain_obj, cok := val.(json.Object)
 		if !cok {
-			return false, global_obj, 0, 0, wc_invalid()
+			return false, global_obj, 0, 0, client_invalid_params()
 		}
 		count, bytes, cerr := wc_object_counts(chain_obj)
 		if cerr != nil {
 			return false, global_obj, 0, 0, cerr
 		}
 		if count > max(int) - total_names || bytes > max(int) - total_bytes {
-			return false, global_obj, 0, 0, wc_invalid()
+			return false, global_obj, 0, 0, client_invalid_params()
 		}
 		total_names += count
 		total_bytes += bytes
 		if idx >= len(result.chains) {
-			return false, global_obj, 0, 0, wc_invalid()
+			return false, global_obj, 0, 0, client_invalid_params()
 		}
 		result.chains[idx].chain_id = chain_id
 		idx += 1
 	}
 	if idx != len(result.chains) {
-		return false, global_obj, 0, 0, wc_invalid()
+		return false, global_obj, 0, 0, client_invalid_params()
 	}
 	slice.sort_by(result.chains, wc_chain_less)
 	for i in 1 ..< len(result.chains) {
 		if result.chains[i - 1].chain_id == result.chains[i].chain_id {
-			return false, global_obj, 0, 0, wc_invalid()
+			return false, global_obj, 0, 0, client_invalid_params()
 		}
 	}
 	if total_names > 0 {
@@ -590,23 +551,23 @@ wc_fill_result_sets :: proc(
 		}
 		chain_index, found := wc_chain_index(result.chains, chain_id)
 		if !found {
-			return wc_invalid()
+			return client_invalid_params()
 		}
 		chain_obj, cok := val.(json.Object)
 		if !cok {
-			return wc_invalid()
+			return client_invalid_params()
 		}
 		chain_set, serr := wc_fill_set(chain_obj, result, &names_pos, &bytes_pos)
 		if serr != nil {
 			return serr
 		}
 		if has_global && wc_global_conflict(global_obj, chain_obj, result.global, chain_set) {
-			return wc_invalid()
+			return client_invalid_params()
 		}
 		result.chains[chain_index].capabilities = chain_set
 	}
 	if names_pos != total_names || bytes_pos != total_bytes {
-		return wc_invalid()
+		return client_invalid_params()
 	}
 	return nil
 }
@@ -622,7 +583,7 @@ wallet_get_capabilities_result :: proc(
 	allocator := context.allocator,
 ) -> (Wallet_Capabilities_Result, Error) {
 	if !wc_result_bounds_ok(raw) {
-		return {}, wc_invalid()
+		return {}, client_invalid_params()
 	}
 	root, perr := wc_parse_result_json(raw, allocator)
 	if perr != nil {
@@ -631,7 +592,7 @@ wallet_get_capabilities_result :: proc(
 	defer json.destroy_value(root, allocator)
 	obj, ok := root.(json.Object)
 	if !ok {
-		return {}, wc_invalid()
+		return {}, client_invalid_params()
 	}
 	result: Wallet_Capabilities_Result
 	keep := false

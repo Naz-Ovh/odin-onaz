@@ -22,15 +22,9 @@ CF_BAL_INPUTS := [1]abi.Abi_Param{{name = "owner", type = abi.Type_Address{}}}
 CF_BAL_OUTPUTS := [1]abi.Abi_Param{{name = "", type = abi.Type_Uint{bits = 256}}}
 
 @(private)
-CF_RESULT_HEX :: "0x000000000000000000000000000000000000000000000000000000000000002a"
-@(private)
 CF_RESULT_JSON :: `"0x000000000000000000000000000000000000000000000000000000000000002a"`
 @(private)
 CF_ENVELOPE_1_OK :: `{"jsonrpc":"2.0","id":1,"result":"0x000000000000000000000000000000000000000000000000000000000000002a"}`
-@(private)
-CF_ENVELOPE_1_ERR :: `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"execution failed"}}`
-@(private)
-CF_ENVELOPE_2_BAD :: `{"jsonrpc":"2.0","id":2,"result":"0x12"}`
 
 @(private)
 cf_balance_function :: proc() -> abi.Abi_Function {

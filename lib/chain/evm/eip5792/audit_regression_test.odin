@@ -8,13 +8,6 @@ import types "onaz:chain/evm/types"
 @(private)
 AR_ORIGIN :: "https://a.example"
 
-@(private)
-ar_addr :: proc(hex: string) -> types.Address {
-	a, err := types.address_from_hex(hex)
-	if err != types.Error.None { panic("bad test address") }
-	return a
-}
-
 @(test)
 test_batch_approval_sha256_collision_proof :: proc(t: ^testing.T) {
 	track: mem.Tracking_Allocator
