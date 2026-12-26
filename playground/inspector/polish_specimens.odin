@@ -11,6 +11,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import toast "onaz:ui/toast"
 import ui "onaz:ui"
 
@@ -151,20 +152,10 @@ attach_clipboard :: proc(s: ^State, clip: ui.Clipboard_Iface) {
 }
 
 // painted_damage returns the rects the last draw changed in
-// the canvas, for a partial present: the painted ui damage,
-// or one full-surface rect when a post-frame stamp was active
-// (toast, overlay, dialog, color popover or tooltip — those
-// stamps paint after the ui damage is settled, and their
-// frames already repaint in full). Call between draw and ack;
-// after ack the ui damage is cleared and the result is empty
-// (callers treat empty as full damage).
+// the canvas, for a partial present. Call between draw and ack.
 painted_damage :: proc(s: ^State) -> []canvas.Rect {
 	if s == nil || !s.initialized {
 		return nil
-	}
-	if s.stamp_full {
-		s.full_dmg[0] = {0, 0, s.last_w, s.last_h}
-		return s.full_dmg[:]
 	}
 	return ui.context_damage_rects(&s.ctx)
 }
@@ -220,24 +211,14 @@ push_toast :: proc(s: ^State, kind: toast.Kind) {
 	_ = toast.push(&s.polish.toast, kind, msg, tooltip_now_ms(s), 0, "Open")
 }
 
-// update_toast_before_frame ticks toast expiry against the
-// specimen clock before a frame (mirrors the tooltip pass): it
-// forces full damage while any toast is live (the base must
-// repaint under the stamp, and again where an expired toast
-// was) and reports an expiry so draw can repaint readouts.
+// update_toast_before_frame ticks toast expiry against the specimen clock.
 update_toast_before_frame :: proc(s: ^State) -> bool {
-	changed := toast.tick(&s.polish.toast, tooltip_now_ms(s))
-	if changed || toast.count(&s.polish.toast) > 0 {
-		_ = ui.context_damage_all(&s.ctx)
-	}
-	return changed
+	return toast.tick(&s.polish.toast, tooltip_now_ms(s))
 }
 
-// paint_toast_stamp draws the live toast stack over the base
-// UI but below any open modal overlay (inspector.draw calls
-// this before the overlay stamp, after the chrome).
-paint_toast_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
-	_ = toast.draw(&s.polish.toast, c^, s.ctx.text, s.th)
+// record_toast_stamp records the live toast stack into l.
+record_toast_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
+	_ = toast.record(&s.polish.toast, l, width, height, s.ctx.text, s.th)
 }
 
 // on_toast_result reports a handled toast-button activation

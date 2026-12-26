@@ -184,6 +184,9 @@ Clipboard_Iface :: struct {
 	set: proc(ctx: rawptr, text: string) -> bool,
 }
 
+// Overlay_Record_Fn records host-side overlays into list after base UI nodes.
+Overlay_Record_Fn :: proc(user: rawptr, list: ^dl.List, width, height: i32)
+
 // Config binds caller storage. nodes/strings/damage are never grown
 // or freed by the core; theme must outlive the context.
 Config :: struct {
@@ -265,6 +268,8 @@ Context :: struct {
 	dl_force_full: bool,
 	dl_paint_ok:   bool,
 	ui_dirty:      bool,
+	overlay_record: Overlay_Record_Fn,
+	overlay_user:   rawptr,
 	canvas_view_ver:   u64,
 	canvas_view_dirty: bool,
 	// Text measurement cache bindings (perf_cache.odin):
@@ -471,25 +476,13 @@ dmg_ready :: proc(ctx: ^Context) -> bool {
 	return ctx.dmg_w > 0 && ctx.dmg_h > 0
 }
 
-// context_damage_rect marks one device-pixel rect dirty for the
-// next paint (used by host-side post-frame stamps such as the
-// playground color picker so their backdrop is cleared first).
-@(require_results)
-context_damage_rect :: proc(ctx: ^Context, r: canvas.Rect) -> Error {
+// context_set_overlay_recorder registers a callback recorded after base UI nodes.
+context_set_overlay_recorder :: proc(ctx: ^Context, fn: Overlay_Record_Fn, user: rawptr) {
 	if ctx == nil || !ctx.initialized {
-		return Ui_Error.Bad_Config
+		return
 	}
-	if !dmg_ready(ctx) {
-		return Ui_Error.Bad_Input
-	}
-	ctx.ui_dirty = true
-	add_damage(ctx, r)
-	if ctx.latched != nil {
-		e := ctx.latched
-		ctx.latched = nil
-		return e
-	}
-	return nil
+	ctx.overlay_record = fn
+	ctx.overlay_user = user
 }
 
 // context_damage_all marks the whole surface dirty. A host that
@@ -626,6 +619,7 @@ context_reset :: proc(ctx: ^Context) {
 	pc := ctx.pcache
 	dmg_store := ctx.dmg_store
 	dl_ptr := ctx.dl
+	ov_rec, ov_user := ctx.overlay_record, ctx.overlay_user
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	anims := ctx.anims
 	anim_reduced := ctx.reduced_motion
@@ -644,6 +638,7 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.pcache = pc
 	ctx.dmg_store = dmg_store
 	ctx.dl = dl_ptr
+	ctx.overlay_record, ctx.overlay_user = ov_rec, ov_user
 	ctx.dl_force_full = true
 	ctx.ui_dirty = true
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist

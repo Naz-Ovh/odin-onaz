@@ -26,6 +26,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import color_picker "onaz:ui/color_picker"
 import ui "onaz:ui"
 
@@ -666,16 +667,13 @@ wave3_color_input :: proc(s: ^State, ev: ui.Event) -> bool {
 		return false
 	}
 	if color_picker.is_popover_open(&s.w3.picker) {
-		res, closed := color_picker.input_popover(&s.w3.picker, ev, wave3_color_config(s))
+		res, _ := color_picker.input_popover(&s.w3.picker, ev, wave3_color_config(s))
 		if res.changed {
 			buf: [10]u8
 			fb_clear(s)
 			fb_add(s, "Color changed: ")
 			fb_add(s, wave3_color_hex(color_picker.color(&s.w3.picker), buf[:]))
 			commit_event(s)
-		}
-		if res.changed || closed {
-			_ = ui.context_damage_all(&s.ctx)
 		}
 		return true
 	}
@@ -689,7 +687,6 @@ wave3_color_input :: proc(s: ^State, ev: ui.Event) -> bool {
 		fb_add(s, "Color changed: ")
 		fb_add(s, wave3_color_hex(color_picker.color(&s.w3.picker), buf[:]))
 		commit_event(s)
-		_ = ui.context_damage_all(&s.ctx)
 	}
 	return res.handled
 }
@@ -715,28 +712,19 @@ wave3_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 	return ck, ck == .Pointer
 }
 
-// paint_color_button_chip stamps the live rounded color
-// swatch inside the Color Preview Button: a border-ringed
-// disc at the button's left pad, filled with the current
-// color (composited, so translucent colors blend over the
-// button face).
-paint_color_button_chip :: proc(s: ^State, c: ^canvas.Canvas, btn: canvas.Rect) {
+// record_color_button_chip records the swatch disc inside the Color Preview Button.
+record_color_button_chip :: proc(s: ^State, l: ^dl.List, btn: canvas.Rect) {
 	if btn.w <= 24 || btn.h <= 4 {
 		return
 	}
 	cx := f32(btn.x) + 17
 	cy := f32(btn.y) + f32(btn.h) / 2
-	canvas.fill_circle(c, cx, cy, 8, s.th.border)
-	canvas.fill_circle(c, cx, cy, 7, color_picker.color(&s.w3.picker))
+	dl.fill_circle(l, cx, cy, 8, s.th.border)
+	dl.fill_circle(l, cx, cy, 7, color_picker.color(&s.w3.picker))
 }
 
-// paint_color_stamp stamps the picker over the base paint
-// (inspector.draw calls this after the dialog stamp). Inline
-// draws over the anchor spacer rect (bounds stored for input
-// routing, recomputed from the committed anchor every frame);
-// popover mode stamps the button chip and, while open, the
-// floating popover anchored at the button rect.
-paint_color_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_color_stamp records the color picker or popover button chip into l.
+record_color_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	if s.comp != .Color_Picker {
 		return
 	}
@@ -749,7 +737,7 @@ paint_color_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
 			x = anchor.x, y = anchor.y,
 			w = min(anchor.w, W3_COLOR_W), h = anchor.h,
 		}
-		_ = color_picker.draw(&s.w3.picker, c^, wave3_color_config(s), s.ctx.text, s.th)
+		_ = color_picker.record(&s.w3.picker, l, wave3_color_config(s), s.ctx.text, s.th)
 		return
 	}
 	btn, ok := rect_of(s, "spec-color-button")
@@ -758,9 +746,9 @@ paint_color_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
 		return
 	}
 	s.w3.color_bounds = btn
-	paint_color_button_chip(s, c, btn)
+	record_color_button_chip(s, l, btn)
 	if color_picker.is_popover_open(&s.w3.picker) {
-		_ = color_picker.draw_popover(&s.w3.picker, c^, btn, wave3_color_config(s), s.ctx.text, s.th)
+		_ = color_picker.record_popover(&s.w3.picker, l, width, height, btn, wave3_color_config(s), s.ctx.text, s.th)
 	}
 }
 

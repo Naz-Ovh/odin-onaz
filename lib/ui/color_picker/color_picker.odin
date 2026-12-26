@@ -198,6 +198,7 @@ State :: struct {
 	ptr_valid: bool,
 	pop_open: bool,
 	pop_rect: canvas.Rect,
+	dl_custom: Dl_Custom_State,
 }
 
 clamp01 :: proc(v: f32) -> f32 {

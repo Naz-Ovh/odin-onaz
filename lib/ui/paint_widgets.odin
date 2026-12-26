@@ -142,11 +142,12 @@ unpack_text_style :: proc(font: u64) -> Text_Style {
 	}
 }
 
-draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> Error {
-	if len(text) == 0 || max_w <= 0 {
-		return nil
+// record_text records text into l with Bangla-safe vertical padding.
+record_text :: proc(l: ^dl.List, text_iface: Text_Iface, x: i32, baseline: i32, str: string, style: Text_Style, color: canvas.Color, max_w: i32) {
+	if l == nil || len(str) == 0 || max_w <= 0 || text_iface.metrics == nil {
+		return
 	}
-	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	ascent, descent, line_h := text_iface.metrics(text_iface.ctx, style)
 	pad_y := max(max(ascent / 2, line_h / 2), 4)
 	bounds := canvas.Rect{
 		sat_i32(i64(x) - 2),
@@ -154,7 +155,11 @@ draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Tex
 		sat_add(max_w, 4),
 		sat_i32(i64(ascent) + i64(descent) + i64(pad_y) * 2),
 	}
-	dl.text(ctx.dl, bounds, x, baseline, text, color, max_w, pack_text_style(style))
+	dl.text(l, bounds, x, baseline, str, color, max_w, pack_text_style(style))
+}
+
+draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> Error {
+	record_text(ctx.dl, ctx.text, x, baseline, text, style, color, max_w)
 	return nil
 }
 

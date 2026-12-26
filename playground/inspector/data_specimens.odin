@@ -12,29 +12,22 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import dialog "onaz:ui/dialog"
 import ui "onaz:ui"
 
-// paint_separators draws 1px theme-border hairlines (below the
-// header, right of the nav, above the status strip) from the
-// committed layout rects, after the ui paint. It runs on every
-// committed draw, so partial repaints that erase a line are
-// followed by a redraw here, and buffer switches (full repaint)
-// get the lines too. The caller's clip is saved and restored.
-paint_separators :: proc(s: ^State, c: ^canvas.Canvas) {
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
+// record_separators records 1px theme-border hairlines into l.
+record_separators :: proc(s: ^State, l: ^dl.List) {
 	col := s.th.border
 	if top, ok := rect_of(s, "top"); ok {
-		canvas.fill_rect(c, {top.x, top.y + top.h - 1, top.w, 1}, col)
+		dl.fill_rect(l, {top.x, top.y + top.h - 1, top.w, 1}, col)
 	}
 	if nav, ok := rect_of(s, "nav"); ok {
-		canvas.fill_rect(c, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
+		dl.fill_rect(l, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
 	}
 	if st, ok := rect_of(s, "status"); ok {
-		canvas.fill_rect(c, {st.x, st.y, st.w, 1}, col)
+		dl.fill_rect(l, {st.x, st.y, st.w, 1}, col)
 	}
-	c.clip = saved
 }
 
 // --- state ---
@@ -473,7 +466,6 @@ on_dialog_result :: proc(s: ^State, res: dialog.Result) {
 	fb_add(s, "Dialog closed: ")
 	fb_add(s, data_action_name(res.action))
 	commit_event(s)
-	_ = ui.context_damage_all(&s.ctx)
 }
 
 // data_input_dialog routes one event to the open dialog. It
@@ -550,22 +542,19 @@ data_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 	return .Default, false
 }
 
-// paint_dialog_stamp draws the open dialog over the base UI
-// (inspector.draw calls this after the base paint) and paints
-// the specimen's readable content lines inside the returned
-// content rect.
-paint_dialog_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_dialog_stamp records the open dialog and its content lines into l.
+record_dialog_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	if !dialog.is_open(&s.data.dialog) {
 		return
 	}
-	content, ok := dialog.draw_frame(&s.data.dialog, c^, data_dialog_config(s), s.ctx.text, s.th)
+	content, ok := dialog.record_frame(&s.data.dialog, l, width, height, data_dialog_config(s), s.ctx.text, s.th)
 	if !ok {
 		return
 	}
-	paint_dialog_content(s, c, content)
+	record_dialog_content(s, l, content)
 }
 
-paint_dialog_content :: proc(s: ^State, c: ^canvas.Canvas, content: canvas.Rect) {
+record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 	if content.w <= 0 || content.h <= 0 {
 		return
 	}
@@ -575,26 +564,24 @@ paint_dialog_content :: proc(s: ^State, c: ^canvas.Canvas, content: canvas.Rect)
 		"Verify checksums after each download.",
 		"Press Download, or Cancel to dismiss.",
 	}
-	fs := s.th.font_size
-	if fs <= 0 {
-		fs = 13
-	}
+	fs := s.th.font_size if s.th.font_size > 0 else 13
 	style := ui.Text_Style{size_px = fs}
 	ascent, _, line_h := s.ctx.text.metrics(s.ctx.text.ctx, style)
 	if line_h <= 0 {
 		line_h = fs * 6 / 5
 	}
-	saved := c.clip
-	canvas.set_clip(c, content)
+	if !dl.push_clip(l, content) {
+		return
+	}
 	baseline := content.y + ascent + 2
 	for line in lines {
 		if baseline > content.y + content.h {
 			break
 		}
-		_, _ = s.ctx.text.draw(s.ctx.text.ctx, c, content.x + 2, baseline, line, style, s.th.text, content.w - 4)
+		ui.record_text(l, s.ctx.text, content.x + 2, baseline, line, style, s.th.text, content.w - 4)
 		baseline += line_h + 4
 	}
-	c.clip = saved
+	_ = dl.pop_clip(l)
 }
 
 // --- dispatch (one call from build.odin per switch) ---

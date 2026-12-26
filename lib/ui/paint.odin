@@ -172,7 +172,7 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	if ctx.dl == nil {
 		return Ui_Error.Bad_Config
 	}
-	if !ctx.ui_dirty && !ctx.dl_force_full && ctx.dl.has_previous && len(canvas.damage_rects(&ctx.damage)) == 0 {
+	if ctx.overlay_record == nil && !ctx.ui_dirty && !ctx.dl_force_full && ctx.dl.has_previous && len(canvas.damage_rects(&ctx.damage)) == 0 {
 		ctx.dl_paint_ok = true
 		ctx.needs_ack = false
 		return nil
@@ -183,6 +183,9 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	first := paint_node(ctx, 0)
 	paint_focus_outline(ctx)
 	paint_combo_popups(ctx)
+	if ctx.overlay_record != nil {
+		ctx.overlay_record(ctx.overlay_user, ctx.dl, ctx.dmg_w, ctx.dmg_h)
+	}
 	if ctx.dl_force_full {
 		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
 		ctx.dl_force_full = false

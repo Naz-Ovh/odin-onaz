@@ -280,14 +280,8 @@ State :: struct {
 	last_w:       i32,
 	last_h:       i32,
 	last_stride:  i32,
-	// Post-frame stamps active at the last draw (toast,
-	// overlay, dialog, color popover, tooltip): those frames
-	// already repaint in full, and painted_damage reports the
-	// full surface for them so a partial pool copy can never
-	// drop a stamp drawn after the ui paint. See
-	// polish_specimens.odin painted_damage.
-	stamp_full:   bool,
-	full_dmg:     [1]canvas.Rect,
+	// Overlay record result captured during paint_frame.
+	ov_record_ok: bool,
 
 	btn_label:      [TEXT_MAX]u8,
 	btn_label_len:  int,

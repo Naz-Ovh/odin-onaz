@@ -8,7 +8,7 @@
 package inspector
 
 import "core:time"
-import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import toast "onaz:ui/toast"
 import tooltip "onaz:ui/tooltip"
@@ -258,7 +258,6 @@ try_context_menu_right_click :: proc(s: ^State, pd: ui.Pointer_Down) -> bool {
 	s.ctx_anchor = {pd.x, pd.y, 0, 0}
 	s.ctx_anchor_set = true
 	overlay.open(&s.ov, overlay_config(s))
-	_ = ui.context_damage_all(&s.ctx)
 	fb_clear(s)
 	fb_add(s, "Context menu opened")
 	commit_event(s)
@@ -343,7 +342,6 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 	if s.comp != .Tooltip {
 		if tooltip.hide(&s.tt) {
 			changed = true
-			_ = ui.context_damage_all(&s.ctx)
 		}
 		return changed
 	}
@@ -351,7 +349,6 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 	if idx < 0 {
 		if tooltip.hide(&s.tt) {
 			changed = true
-			_ = ui.context_damage_all(&s.ctx)
 		}
 		return changed
 	}
@@ -361,7 +358,6 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 	if !hovered && !focused {
 		if tooltip.hide(&s.tt) {
 			changed = true
-			_ = ui.context_damage_all(&s.ctx)
 		}
 		return changed
 	}
@@ -371,9 +367,6 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 	tick_at: u64 = now + 1 if s.tt_instant else now
 	if tooltip.tick(&s.tt, tick_at) {
 		changed = true
-	}
-	if tooltip.is_visible(&s.tt) {
-		_ = ui.context_damage_all(&s.ctx)
 	}
 	return changed
 }
@@ -462,17 +455,15 @@ tick_timers :: proc(s: ^State) -> (redraw: bool) {
 	return tt || to || w3
 }
 
-// paint_tooltip_stamp draws the tooltip last, after the ui
-// paint, window chrome and any overlay, at the trigger rect
-// from this committed frame.
-paint_tooltip_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_tooltip_stamp records the visible tooltip into l.
+record_tooltip_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	if !tooltip.is_visible(&s.tt) {
 		return
 	}
 	anchor, _ := rect_of(s, "spec-tooltip-trigger")
 	delay: u32 = 1 if s.tt_instant else tooltip.DEFAULT_DELAY_MS
 	cfg := tooltip.Config{text = TT_TEXT, anchor = anchor, side = tooltip_side_of(s), delay_ms = delay, max_width = 0}
-	_ = tooltip.draw(&s.tt, c^, cfg, s.ctx.text, s.th)
+	_ = tooltip.record(&s.tt, l, width, height, cfg, s.ctx.text, s.th)
 }
 
 specimen_tooltip :: proc(s: ^State) {

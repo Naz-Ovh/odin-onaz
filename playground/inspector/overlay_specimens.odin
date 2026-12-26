@@ -8,6 +8,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 
@@ -147,7 +148,6 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 		fb_add(s, "Overlay dismissed")
 	}
 	commit_event(s)
-	_ = ui.context_damage_all(&s.ctx)
 }
 
 // --- specimens ---
@@ -237,12 +237,8 @@ props_popup :: proc(s: ^State) {
 
 // --- trigger chevron (dropdown/select trailing strip) ---
 
-// paint_trigger_chevrons stamps a down chevron (up while its
-// overlay is open) in the reserved trailing strip of the current
-// dropdown/select trigger. The strip is reset to a uniform
-// surface first, so repeated stamps are pixel-stable. Runs after
-// the header chrome and before the overlay paints over it.
-paint_trigger_chevrons :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_trigger_chevrons records the dropdown/select trailing chevron into l.
+record_trigger_chevrons :: proc(s: ^State, l: ^dl.List) {
 	if s.comp != .Dropdown && s.comp != .Select {
 		return
 	}
@@ -255,10 +251,8 @@ paint_trigger_chevrons :: proc(s: ^State, c: ^canvas.Canvas) {
 	if r.w < 24 || r.h <= 2 {
 		return
 	}
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
 	strip := canvas.Rect{r.x + r.w - 18, r.y + 1, 17, r.h - 2}
-	canvas.fill_rect(c, strip, s.th.surface)
+	dl.fill_rect(l, strip, s.th.surface)
 	bg := s.th.surface
 	if n.c_disabled {
 		bg = s.th.disabled
@@ -268,19 +262,12 @@ paint_trigger_chevrons :: proc(s: ^State, c: ^canvas.Canvas) {
 		bg = s.th.hover
 	}
 	if bg != s.th.surface {
-		canvas.fill_rect(c, strip, bg)
+		dl.fill_rect(l, strip, bg)
 	}
-	col := s.th.text
-	if n.c_disabled {
-		col = s.th.disabled
-	}
+	col := s.th.disabled if n.c_disabled else s.th.text
 	cx := f32(strip.x + strip.w / 2)
 	cy := f32(r.y + r.h / 2)
-	dir: f32 = 1
-	if overlay.is_open(&s.ov) {
-		dir = -1
-	}
-	canvas.stroke_line(c, cx - 4, cy - 2 * dir, cx, cy + 2 * dir, f32(3) / 2, col)
-	canvas.stroke_line(c, cx, cy + 2 * dir, cx + 4, cy - 2 * dir, f32(3) / 2, col)
-	c.clip = saved
+	dir: f32 = -1 if overlay.is_open(&s.ov) else 1
+	dl.stroke_line(l, cx - 4, cy - 2 * dir, cx, cy + 2 * dir, f32(3) / 2, col)
+	dl.stroke_line(l, cx, cy + 2 * dir, cx + 4, cy - 2 * dir, f32(3) / 2, col)
 }

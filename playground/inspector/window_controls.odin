@@ -9,6 +9,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 
 // Window_Action is a committed caption-button request, delivered
@@ -118,30 +119,23 @@ node_index_of :: proc(s: ^State, id: string) -> int {
 	return -1
 }
 
-// paint_window_chrome draws caption glyphs over the ghost window
-// buttons and the resize grip, after the ui paint, on every
-// committed draw (so partial repaints are followed by a redraw).
-// The caller's clip is saved and restored. Nothing is drawn in
-// native mode: the host's own title bar owns the chrome there.
-paint_window_chrome :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_window_chrome records caption glyphs and the resize grip into l.
+record_window_chrome :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	cfg := applied_window_config(s)
 	if !cfg.custom {
 		return
 	}
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
-	paint_caption(s, c, "window-minimize", .Minimize)
+	record_caption(s, l, "window-minimize", .Minimize)
 	if cfg.resizable {
-		paint_caption(s, c, "window-maximize", .Maximize_Button)
+		record_caption(s, l, "window-maximize", .Maximize_Button)
 	}
-	paint_caption(s, c, "window-close", .Close_Button)
+	record_caption(s, l, "window-close", .Close_Button)
 	if cfg.resizable && !cfg.maximized {
-		paint_resize_grip(c, s.th.muted, s.th.surface)
+		record_resize_grip(l, width, height, s.th.muted, s.th.surface)
 	}
-	c.clip = saved
 }
 
-paint_caption :: proc(s: ^State, c: ^canvas.Canvas, id: string, kind: Glyph_Kind) {
+record_caption :: proc(s: ^State, l: ^dl.List, id: string, kind: Glyph_Kind) {
 	idx := node_index_of(s, id)
 	if idx < 0 {
 		return
@@ -151,107 +145,95 @@ paint_caption :: proc(s: ^State, c: ^canvas.Canvas, id: string, kind: Glyph_Kind
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
-	// Uniform opaque background first, inset 1px so the existing
-	// 1px focused border row is never painted over (focus paint
-	// belongs to the ui core; no re-stamp here). Antialiased glyph
-	// strokes then blend over the same pixels every frame, so
-	// idle redraws are pixel-stable instead of accumulating.
 	bg := s.th.surface
 	col: canvas.Color = s.th.text
 	inner := canvas.Rect{r.x + 1, r.y + 1, max(0, r.w - 2), max(0, r.h - 2)}
-	canvas.fill_rect(c, inner, s.th.surface)
+	dl.fill_rect(l, inner, s.th.surface)
 	if kind == .Close_Button && (n.hovered || n.pressed) {
 		bg = close_hover_color()
-		canvas.fill_rect(c, inner, bg)
+		dl.fill_rect(l, inner, bg)
 		col = canvas.rgba(255, 255, 255, 255)
 	} else if n.pressed {
 		bg = s.th.pressed
-		canvas.fill_rect(c, inner, bg)
+		dl.fill_rect(l, inner, bg)
 	} else if n.hovered {
 		bg = s.th.hover
-		canvas.fill_rect(c, inner, bg)
+		dl.fill_rect(l, inner, bg)
 	}
 	switch kind {
 	case .Minimize:
-		paint_min_glyph(c, r, col)
+		record_min_glyph(l, r, col)
 	case .Maximize_Button:
-		paint_max_glyph(c, r, col, bg, applied_window_config(s).maximized)
+		record_max_glyph(l, r, col, bg, applied_window_config(s).maximized)
 	case .Close_Button:
-		paint_close_glyph(c, r, col)
+		record_close_glyph(l, r, col)
 	}
-
 }
 
 glyph_unit :: proc(r: canvas.Rect) -> i32 {
 	return max(1, min(r.w, r.h) / 28)
 }
 
-glyph_bar :: proc(c: ^canvas.Canvas, x: i32, y: i32, w: i32, h: i32, col: canvas.Color) {
+glyph_bar :: proc(l: ^dl.List, x: i32, y: i32, w: i32, h: i32, col: canvas.Color) {
 	if w > 0 && h > 0 {
-		canvas.fill_rect(c, {x, y, w, h}, col)
+		dl.fill_rect(l, {x, y, w, h}, col)
 	}
 }
 
-paint_min_glyph :: proc(c: ^canvas.Canvas, r: canvas.Rect, col: canvas.Color) {
+record_min_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color) {
 	k := glyph_unit(r)
 	cx := r.x + r.w / 2
 	cy := r.y + r.h / 2
 	w := 11 * k
 	t := max(1, k)
-	glyph_bar(c, cx - w / 2, cy + 4 * k - t / 2, w, t, col)
+	glyph_bar(l, cx - w / 2, cy + 4 * k - t / 2, w, t, col)
 }
 
-glyph_box :: proc(c: ^canvas.Canvas, x0: i32, y0: i32, side: i32, t: i32, col: canvas.Color) {
-	glyph_bar(c, x0, y0, side, t, col)
-	glyph_bar(c, x0, y0 + side - t, side, t, col)
-	glyph_bar(c, x0, y0, t, side, col)
-	glyph_bar(c, x0 + side - t, y0, t, side, col)
+glyph_box :: proc(l: ^dl.List, x0: i32, y0: i32, side: i32, t: i32, col: canvas.Color) {
+	glyph_bar(l, x0, y0, side, t, col)
+	glyph_bar(l, x0, y0 + side - t, side, t, col)
+	glyph_bar(l, x0, y0, t, side, col)
+	glyph_bar(l, x0 + side - t, y0, t, side, col)
 }
 
-paint_max_glyph :: proc(c: ^canvas.Canvas, r: canvas.Rect, col: canvas.Color, bg: canvas.Color, restored: bool) {
+record_max_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, bg: canvas.Color, restored: bool) {
 	k := glyph_unit(r)
 	t := max(1, k)
 	cx := r.x + r.w / 2
 	cy := r.y + r.h / 2
 	if !restored {
 		side := 10 * k
-		glyph_box(c, cx - side / 2, cy - side / 2, side, t, col)
+		glyph_box(l, cx - side / 2, cy - side / 2, side, t, col)
 		return
 	}
 	side := 9 * k
 	d := 3 * k
-	// Back window, upper right; front window occludes its corner.
-	glyph_box(c, cx - side / 2 + d, cy - side / 2 - d, side, t, col)
+	glyph_box(l, cx - side / 2 + d, cy - side / 2 - d, side, t, col)
 	fx := cx - side / 2 - d
 	fy := cy - side / 2 + d
-	glyph_bar(c, fx, fy, side, side, bg)
-	glyph_box(c, fx, fy, side, t, col)
+	glyph_bar(l, fx, fy, side, side, bg)
+	glyph_box(l, fx, fy, side, t, col)
 }
 
-paint_close_glyph :: proc(c: ^canvas.Canvas, r: canvas.Rect, col: canvas.Color) {
+record_close_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color) {
 	k := glyph_unit(r)
 	cx := f32(r.x + r.w / 2)
 	cy := f32(r.y + r.h / 2)
 	m := f32(5 * k)
 	wdt := f32(3) / 2 * f32(k)
-	canvas.stroke_line(c, cx - m, cy - m, cx + m, cy + m, wdt, col)
-	canvas.stroke_line(c, cx - m, cy + m, cx + m, cy - m, wdt, col)
+	dl.stroke_line(l, cx - m, cy - m, cx + m, cy + m, wdt, col)
+	dl.stroke_line(l, cx - m, cy + m, cx + m, cy - m, wdt, col)
 }
 
-// paint_resize_grip draws three short diagonal ticks stepping away
-// from the bottom-right corner. It sits in the corner's empty
-// status area; no widget lives in the 8px edge band it hints at.
-paint_resize_grip :: proc(c: ^canvas.Canvas, col: canvas.Color, bg: canvas.Color) {
-	// Reset the stamp box to uniform opaque surface first so the
-	// antialiased ticks blend identically on every redraw.
-	box := canvas.Rect{max(0, c.width - 22), max(0, c.height - 22), 22, 22}
-	canvas.fill_rect(c, box, bg)
+record_resize_grip :: proc(l: ^dl.List, width, height: i32, col: canvas.Color, bg: canvas.Color) {
+	box := canvas.Rect{max(0, width - 22), max(0, height - 22), 22, 22}
+	dl.fill_rect(l, box, bg)
 	for i in 0..<3 {
 		inset := i32(5 + i * 4)
-		x1 := f32(c.width - inset - 6)
-		y1 := f32(c.height - inset)
-		x2 := f32(c.width - inset)
-		y2 := f32(c.height - inset - 6)
-		canvas.stroke_line(c, x1, y1, x2, y2, f32(3) / 2, col)
+		x1 := f32(width - inset - 6)
+		y1 := f32(height - inset)
+		x2 := f32(width - inset)
+		y2 := f32(height - inset - 6)
+		dl.stroke_line(l, x1, y1, x2, y2, f32(3) / 2, col)
 	}
 }
