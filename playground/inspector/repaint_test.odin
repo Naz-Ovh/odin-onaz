@@ -199,9 +199,10 @@ repaint_run :: proc(t: ^testing.T, component: string, input_kind: Repaint_Input,
 	full := rig_make(t, component)
 	defer rig_free(full)
 	rigs := [2]^Rig{part, full}
-	for r in rigs {
-		r.s.tt_clock_set = true
-		r.s.tt_now_ms = 1000
+	// With a pool, fades and opening panels are caught in mid-animation.
+	anims: [2][64]ui.Anim_Entry
+	for r, i in rigs {
+		rig_animate(t, r, component, anims[i][:])
 	}
 	rng := Repaint_Rng{state = seed}
 	pointer: Repaint_Pointer

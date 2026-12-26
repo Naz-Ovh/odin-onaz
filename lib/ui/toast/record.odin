@@ -4,10 +4,25 @@ package toast
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
+// OPEN_DROP is how far below its place a toast starts, in px.
+OPEN_DROP :: 10
+
+// opening reports that the last record was not the final one, so the
+// host must draw another frame.
+opening :: proc(s: ^State) -> bool {
+	for i in 0 ..< live_count(s) {
+		if s.slots[i].appear.phase == .Running {
+			return true
+		}
+	}
+	return false
+}
+
 // record records every live toast into l and stores hit rects.
-record :: proc(s: ^State, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme) -> bool {
+record :: proc(s: ^State, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool {
 	if s == nil || l == nil || !l.active {
 		return false
 	}
@@ -46,7 +61,11 @@ record :: proc(s: ^State, l: ^dl.List, width, height: i32, text: ui.Text_Iface, 
 		}
 		x = clamp_axis(x, lay.w, width, margin_x)
 		y = clamp_axis(y, lay.h, height, margin_y)
-		record_toast(l, s, &s.slots[i], lay, canvas.Rect{x, y, lay.w, lay.h}, text, th)
+		rect := canvas.Rect{x, y, lay.w, lay.h}
+		slot := &s.slots[i]
+		group := ui.panel_begin(l, rect, motion.appear_step(&slot.appear, th.motion.slow, motion.SLOW_MS, OPEN_DROP, now_ns))
+		record_toast(l, s, slot, lay, rect, text, th)
+		ui.panel_end(l, group)
 	}
 	s.geom_valid = true
 	return true

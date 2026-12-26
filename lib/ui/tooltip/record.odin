@@ -4,10 +4,20 @@ package tooltip
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
+// OPEN_RISE is how far above its place a tooltip starts, in px.
+OPEN_RISE :: 4
+
+// opening reports that the last record was not the final one, so the
+// host must draw another frame.
+opening :: proc(s: ^State) -> bool {
+	return s != nil && s.visible && s.appear.phase == .Running
+}
+
 // record records the visible tooltip into l and stores its bounds.
-record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool {
+record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool {
 	if s == nil || !s.visible || l == nil || !l.active {
 		return false
 	}
@@ -24,6 +34,8 @@ record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui
 	s.bounds_rect = rect
 	s.geom_valid = true
 	s.placed_side = placed
+	group := ui.panel_begin(l, rect, motion.appear_step(&s.appear, th.motion.mid, motion.MID_MS, -OPEN_RISE, now_ns))
+	defer ui.panel_end(l, group)
 	dl.fill_rounded_rect(l, rect, lay.radius, th.surface)
 	record_tooltip_text(l, cfg, text, th, lay, rect)
 	record_panel_border(l, rect, lay.radius, th.border, border_bottom_of(th))

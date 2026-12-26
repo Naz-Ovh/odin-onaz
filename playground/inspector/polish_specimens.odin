@@ -218,7 +218,7 @@ update_toast_before_frame :: proc(s: ^State) -> bool {
 
 // record_toast_stamp records the live toast stack into l.
 record_toast_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
-	_ = toast.record(&s.polish.toast, l, width, height, s.ctx.text, s.th)
+	_ = toast.record(&s.polish.toast, l, width, height, s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 }
 
 // on_toast_result reports a handled toast-button activation

@@ -228,14 +228,6 @@ open_submenu :: proc(s: ^State) -> bool {
 	return true
 }
 
-// open_submenu_at truncates to depth, highlights idx there, and
-// opens its submenu.
-open_submenu_at :: proc(s: ^State, depth: int, idx: int) {
-	truncate_submenus(s, depth)
-	frame_set_highlight(s, depth, idx)
-	open_submenu(s)
-}
-
 // schedule_switch arms a hover open (idx >= 0, at depth) or a
 // close-deeper-levels switch (idx -1) for SUBMENU_DELAY_MS out.
 schedule_switch :: proc(s: ^State, depth: int, idx: int) {

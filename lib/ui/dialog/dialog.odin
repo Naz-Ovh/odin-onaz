@@ -21,6 +21,7 @@ package dialog
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 
 // DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when
 // Config.width/height are <= 0 (clamped to the canvas minus the
@@ -123,6 +124,9 @@ State :: struct {
 	root:        ui.Node_Handle,
 	bound:       bool,
 	pushed:      bool,
+	// Opening transition and the pose of the last record.
+	appear:      motion.Appear,
+	pose:        motion.Pose,
 }
 
 // open resets s for cfg and marks it open. Keyboard focus starts

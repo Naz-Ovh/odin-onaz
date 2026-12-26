@@ -12,6 +12,7 @@ package overlay
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 
 // Kind selects the overlay behaviour and painting.
 Kind :: enum {
@@ -162,26 +163,6 @@ Arm :: enum {
 	Action,
 }
 
-// Sub_Frame is one open submenu level (U9): its items, keyboard
-// highlight, scroll window, last-drawn geometry, and press arm.
-Sub_Frame :: struct {
-	items:      []Menu_Item,
-	parent_idx: int, // highlighted index in the parent frame
-	highlight:  int,
-	hover:      int,
-	scroll_off: int,
-	visible_n:  int,
-	bounds:     canvas.Rect,
-	row0:       canvas.Rect,
-	geom_valid: bool,
-	row_h:      i32,
-	sep_h:      i32,
-	armed:      bool,
-	arm_idx:    int,
-	arm_button: i32,
-	arm_clicks: i32,
-}
-
 // State is the retained overlay state. The zero value is a valid
 // closed state; open() resets it for reuse.
 State :: struct {
@@ -240,6 +221,8 @@ State :: struct {
 	pend_idx:     int,
 	pend_due:     u64,
 	last_tick_ms: u64,
+	// The root panel's opening, restarted by open().
+	appear:       motion.Appear,
 }
 
 // open resets s for cfg and marks it open. The initial highlight

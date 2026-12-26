@@ -15,6 +15,10 @@ ANIM_FRAME_MS :: 16
 NS_PER_MS :: u64(1_000_000)
 ANIM_FRAME_NS :: u64(ANIM_FRAME_MS) * NS_PER_MS
 
+// ANIM_UNSHOWN is the start of a combo list fade that waits for its
+// first paint; until then it rests on its first frame.
+ANIM_UNSHOWN :: max(u64)
+
 // Anim_Channel is one scalar transition of a node. Value is the
 // switch knob, the checkbox/radio fill or the progress fraction.
 Anim_Channel :: enum u8 {
@@ -93,6 +97,8 @@ anim_value_target :: proc(n: ^Node) -> f32 {
 		return 1 if n.c_value else 0
 	case .Checkbox:
 		return 1 if n.c_value || n.c_indet else 0
+	case .Combo_Box:
+		return 1 if n.c_value else 0
 	case .Progress:
 		return n.c_frac
 	case:
@@ -108,7 +114,7 @@ anim_channel_motion :: proc(ctx: ^Context, kind: Kind, ch: Anim_Channel) -> (m: 
 	}
 	if ch == .Value {
 		#partial switch kind {
-		case .Toggle, .Toggle_Switch:
+		case .Toggle, .Toggle_Switch, .Combo_Box:
 			return set.mid, motion.duration_ns(set.mid, motion.MID_MS)
 		case .Progress:
 			return set.slow, motion.duration_ns(set.slow, motion.SLOW_MS)
@@ -155,7 +161,7 @@ anim_retarget :: proc(ctx: ^Context, kind: Kind, e: ^Anim_Entry, ch: Anim_Channe
 		return
 	}
 	e.from[ch] = e.val[ch]
-	e.start[ch] = ctx.anim_now_ns
+	e.start[ch] = ANIM_UNSHOWN if kind == .Combo_Box && ch == .Value else ctx.anim_now_ns
 }
 
 anim_color_kind :: proc(kind: Kind) -> bool {
@@ -211,7 +217,8 @@ anim_sync_node :: proc(ctx: ^Context, idx: i32) {
 	anim_retarget(ctx, kind, e, .Press, press_to)
 	anim_retarget(ctx, kind, e, .Focus, focus_to)
 	value_to := anim_value_target(n)
-	if n.c_disabled || (kind == .Progress && n.c_prog_indet) {
+	// A combo list closes at once.
+	if n.c_disabled || (kind == .Progress && n.c_prog_indet) || (kind == .Combo_Box && (!n.c_value || !n.c_visible)) {
 		e.from[.Value], e.to[.Value], e.val[.Value] = value_to, value_to, value_to
 	} else {
 		anim_retarget(ctx, kind, e, .Value, value_to)

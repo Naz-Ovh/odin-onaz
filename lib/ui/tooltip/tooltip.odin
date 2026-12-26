@@ -11,6 +11,7 @@
 package tooltip
 
 import "onaz:gfx/canvas"
+import "onaz:ui/motion"
 
 // Side selects which edge of the anchor the tooltip attaches
 // to. Auto prefers Top and falls back to Bottom when the top
@@ -64,6 +65,7 @@ State :: struct {
 	bounds_rect: canvas.Rect,
 	geom_valid:  bool,
 	placed_side: Side,
+	appear:      motion.Appear,
 }
 
 effective_delay :: proc(delay_ms: u32) -> u32 {
@@ -125,6 +127,7 @@ tick :: proc(s: ^State, now_ms: u64) -> (visible_changed: bool) {
 	if now_ms - s.armed_ms >= u64(s.delay_ms) {
 		s.visible = true
 		s.armed = false
+		s.appear = {}
 		return true
 	}
 	return false

@@ -27,6 +27,9 @@ To see it, open [final-style.html](final-style.html) in a browser.
 The easing for all of them is `cubic-bezier(0.2, 0.8, 0.2, 1)`. When the system asks for
 reduced motion, all times are 0.
 
+Menus, dropdowns, tooltips and dialogs open with a fade and a 4px move down in whole
+pixels, and never grow. Toasts fade in and rise 10px. All of them close at once.
+
 ## Colours
 
 Values with 8 digits end with the opacity.

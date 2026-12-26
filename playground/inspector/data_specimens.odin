@@ -547,11 +547,13 @@ record_dialog_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	if !dialog.is_open(&s.data.dialog) {
 		return
 	}
-	content, ok := dialog.record_frame(&s.data.dialog, l, width, height, data_dialog_config(s), s.ctx.text, s.th)
+	content, ok := dialog.record_frame(&s.data.dialog, l, width, height, data_dialog_config(s), s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 	if !ok {
 		return
 	}
+	group := dialog.content_begin(&s.data.dialog, l)
 	record_dialog_content(s, l, content)
+	dialog.content_end(l, group)
 }
 
 record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
@@ -573,6 +575,8 @@ record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 	if !dl.push_clip(l, content) {
 		return
 	}
+	// The dialog leaves its content area to the app.
+	dl.fill_rect(l, content, s.th.surface)
 	baseline := content.y + ascent + 2
 	for line in lines {
 		if baseline > content.y + content.h {

@@ -15,6 +15,7 @@ package toast
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 
 // MAX_TOASTS bounds the live stack; pushing past it evicts
 // the oldest toast.
@@ -81,6 +82,7 @@ Slot :: struct {
 	rect:         canvas.Rect,
 	action_rect:  canvas.Rect,
 	dismiss_rect: canvas.Rect,
+	appear:       motion.Appear,
 }
 
 // State is the retained toast stack. The zero value is a

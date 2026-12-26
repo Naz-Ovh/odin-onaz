@@ -5,10 +5,11 @@ package overlay
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
 @(private="package")
-record_menu :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool {
+record_menu :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64) -> bool {
 	sc := s.scale
 	if sc <= 0 {
 		sc = cfg_scale(cfg)
@@ -51,6 +52,7 @@ record_menu :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text
 	s.bounds_rect = rect
 	s.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, sat_sub(sat_sub(rect.w, 2), lane_w)), row_h}
 	s.geom_valid = true
+	group := ui.panel_begin(l, rect, motion.appear_step(&s.appear, th.motion.mid, motion.MID_MS, -spx(sc, OPEN_RISE), now_ns))
 	dl.fill_rounded_rect(l, rect, radius, th.surface)
 	record_menu_rows(s, l, vis, th)
 	if s.kind == .Select && cfg.selected >= 0 && cfg.selected < s.item_count {
@@ -66,7 +68,8 @@ record_menu :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text
 	thc := th
 	panel_outline := theme.control_outline_of(&thc)
 	record_panel_border(l, rect, radius, panel_outline, panel_outline)
-	record_submenus(s, l, c, cfg, text, th)
+	ui.panel_end(l, group)
+	record_submenus(s, l, c, cfg, text, th, now_ns)
 	return true
 }
 
@@ -260,7 +263,7 @@ record_menu_item_row :: proc(s: ^State, l: ^dl.List, bounds_x: i32, row0: canvas
 }
 
 @(private="file")
-record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
+record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64) {
 	if s.sub_depth <= 0 {
 		return
 	}
@@ -322,6 +325,7 @@ record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, 
 		f.bounds = rect
 		f.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, sat_sub(sat_sub(rect.w, 2), lane_w)), row_h}
 		f.geom_valid = true
+		group := ui.panel_begin(l, rect, motion.appear_step(&f.appear, th.motion.mid, motion.MID_MS, -spx(sc, OPEN_RISE), now_ns))
 		dl.fill_rounded_rect(l, rect, radius, th.surface)
 		record_sub_rows(f, l, th)
 		cy := f.row0.y
@@ -340,6 +344,7 @@ record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, 
 		thc := th
 		panel_outline := theme.control_outline_of(&thc)
 		record_panel_border(l, rect, radius, panel_outline, panel_outline)
+		ui.panel_end(l, group)
 	}
 }
 

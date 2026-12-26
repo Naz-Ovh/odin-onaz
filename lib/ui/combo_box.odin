@@ -195,8 +195,10 @@ combo_open_set :: proc(ctx: ^Context, n: ^Node, open: bool) {
 	if n.c_value == open {
 		return
 	}
-	n.c_value = open
-	if !open {
+	if open {
+		combo_show(ctx, n)
+	} else {
+		n.c_value = false
 		n.c_active = -1
 	}
 }
@@ -210,7 +212,7 @@ combo_after_text_edit :: proc(ctx: ^Context, n: ^Node) {
 	query := committed_text(ctx, n)
 	buf: [COMBO_FILTER_CAP]i32
 	count := combo_filter_committed(ctx, n, query, buf[:])
-	n.c_value = true
+	combo_show(ctx, n)
 	if count > 0 {
 		n.c_active = 0
 	} else {
@@ -255,7 +257,7 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		buf: [COMBO_FILTER_CAP]i32
 		count := combo_filter_committed(ctx, n, query, buf[:])
 		if !n.c_value {
-			n.c_value = true
+			combo_show(ctx, n)
 			exact := combo_exact_index(Combo_Item_Fn(n.c_get_row), n.c_user, n.c_cols, query)
 			hl: i32 = 0
 			if exact >= 0 {
@@ -322,7 +324,7 @@ combo_key_down_open :: proc(ctx: ^Context, n: ^Node) -> bool {
 	query := committed_text(ctx, n)
 	buf: [COMBO_FILTER_CAP]i32
 	count := combo_filter_committed(ctx, n, query, buf[:])
-	n.c_value = true
+	combo_show(ctx, n)
 	n.c_active = count - 1 if count > 0 else -1
 	return true
 }

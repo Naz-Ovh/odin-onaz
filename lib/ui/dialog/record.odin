@@ -4,10 +4,38 @@ package dialog
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
+// OPEN_RISE is how far above its place a dialog starts, in px.
+OPEN_RISE :: 4
+
+// opening reports that the last record was not the final one, so the
+// host must draw another frame.
+opening :: proc(s: ^State) -> bool {
+	return s != nil && s.open_flag && s.appear.phase == .Running
+}
+
+// opacity is what the last record drew the panel with, for content that
+// the app records itself.
+opacity :: proc(s: ^State) -> u8 {
+	return s.pose.opacity if opening(s) else 255
+}
+
+// content_begin wraps the app's content records, up to content_end, in
+// the panel's opacity and offset.
+content_begin :: proc(s: ^State, l: ^dl.List) -> ui.Panel_Group {
+	pose := s.pose if opening(s) else motion.SETTLED_POSE
+	return ui.panel_begin(l, s.content_r, pose)
+}
+
+// content_end closes the group of the matching content_begin.
+content_end :: proc(l: ^dl.List, group: ui.Panel_Group) {
+	ui.panel_end(l, group)
+}
+
 // record_frame records the open dialog into l, stores hit geometry, and returns content.
-record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool) {
+record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> (content: canvas.Rect, ok: bool) {
 	if s == nil || !s.open_flag || l == nil || !l.active {
 		return {}, false
 	}
@@ -18,9 +46,15 @@ record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, te
 		return {}, false
 	}
 	compute_geometry(s, cfg, width, height, text, th)
+	s.pose = motion.appear_step(&s.appear, th.motion.slow, motion.SLOW_MS, -OPEN_RISE, now_ns)
 	if cfg.modal {
-		record_surface_excluding(l, {0, 0, width, height}, s.bounds_rect, 0, backdrop_color(th), false)
+		// The backdrop appears at once; a panel still fading in needs
+		// it behind itself too.
+		hole := s.bounds_rect if s.pose == motion.SETTLED_POSE else canvas.Rect{}
+		record_surface_excluding(l, {0, 0, width, height}, hole, 0, backdrop_color(th), false)
 	}
+	group := ui.panel_begin(l, s.bounds_rect, s.pose)
+	defer ui.panel_end(l, group)
 	rad := radius_for(s.bounds_rect, th)
 	record_surface_excluding(l, s.bounds_rect, s.content_r, rad, th.surface, true)
 	record_header(s, l, cfg, text, th, rad)

@@ -4,6 +4,7 @@ package ui
 
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
 // ---- combo box ----
@@ -133,6 +134,10 @@ paint_combo_popups :: proc(ctx: ^Context) {
 			continue
 		}
 		style := committed_style(ctx, n, false)
+		// The fade starts with the first paint of the list.
+		if e := anim_entry_for_node(ctx, n); e != nil && e.start[.Value] == ANIM_UNSHOWN {
+			e.start[.Value] = ctx.anim_now_ns
+		}
 		_ = paint_combo_dropdown(ctx, n, style)
 	}
 }
@@ -162,6 +167,8 @@ paint_combo_dropdown :: proc(ctx: ^Context, n: ^Node, style: Text_Style) -> Erro
 		return nil
 	}
 	panel := combo_dropdown_rect(ctx, n, shown)
+	group := panel_begin(ctx.dl, panel, motion.pose_of(anim_value_t(ctx, n), -scale_px(ctx, 4)))
+	defer panel_end(ctx.dl, group)
 	rad := scale_px(ctx, theme.radius_s_of(ctx.theme))
 	dl.fill_rounded_rect(ctx.dl, panel, rad, ctx.theme.surface)
 	main := theme.line_strong_of(ctx.theme)
@@ -348,4 +355,46 @@ paint_collapsing_header :: proc(ctx: ^Context, idx: i32) -> Error {
 	tx := sat_add(chev.x + chev.w, scale_px(ctx, TREE_GAP))
 	base := baseline_for(ctx, strip, style)
 	return draw_text(ctx, tx, base, n.c_text, style, ink, max(0, rect.x + rect.w - pad - tx))
+}
+
+// ---- opening panels ----
+
+// PANEL_LAYER_KEY names the layers of moving panels.
+@(private = "file")
+PANEL_LAYER_KEY :: u64(0x9a9e_1000_0000_0001)
+
+// Panel_Group is what panel_begin pushed and panel_end has to pop.
+Panel_Group :: struct {
+	layers: u8,
+	faded:  bool,
+}
+
+// panel_begin draws what follows, up to panel_end, in pose. rect is the
+// panel's final rect. A settled pose pushes nothing.
+panel_begin :: proc(l: ^dl.List, rect: canvas.Rect, pose: motion.Pose) -> (g: Panel_Group) {
+	if pose.dy != 0 {
+		moved := rect_union(rect, {rect.x, sat_add(rect.y, pose.dy), rect.w, rect.h})
+		// Two layers: a moving layer at the top level would be taken
+		// for a scrolled area and blitted.
+		if dl.push_layer(l, PANEL_LAYER_KEY, moved, {}) {
+			g.layers = 1
+			if dl.push_layer(l, PANEL_LAYER_KEY, moved, {0, pose.dy}) {
+				g.layers = 2
+			}
+		}
+	}
+	if pose.opacity != 255 {
+		g.faded = dl.push_opacity(l, pose.opacity)
+	}
+	return g
+}
+
+// panel_end closes the group of the matching panel_begin.
+panel_end :: proc(l: ^dl.List, g: Panel_Group) {
+	if g.faded {
+		_ = dl.pop_opacity(l)
+	}
+	for _ in 0 ..< g.layers {
+		_ = dl.pop_layer(l)
+	}
 }

@@ -326,10 +326,10 @@ record_inspector_overlays :: proc(user: rawptr, l: ^dl.List, width, height: i32)
 	record_color_stamp(s, l, width, height)
 	ov_ok := true
 	if overlay.is_open(&s.ov) {
-		ov_ok = overlay.record(&s.ov, l, width, height, overlay_config(s), s.ctx.text, s.th)
+		ov_ok = overlay.record(&s.ov, l, width, height, overlay_config(s), s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 	}
 	if overlay.select_dropdown_is_open(&s.refresh.sel_dd) {
-		if !overlay.select_dropdown_record(&s.refresh.sel_dd, l, width, height, s.ctx.text, s.th) {
+		if !overlay.select_dropdown_record(&s.refresh.sel_dd, l, width, height, s.ctx.text, s.th, ui.motion_clock(&s.ctx)) {
 			ov_ok = false
 		}
 	}

@@ -5,10 +5,11 @@ package overlay
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
 // record records the open overlay into l and updates hit geometry.
-record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool {
+record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool {
 	if s == nil || !s.open || l == nil || !l.active {
 		return false
 	}
@@ -29,17 +30,17 @@ record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui
 		s.item_count = len(cfg.items)
 	}
 	if is_list_kind(s.kind) {
-		return record_menu(s, l, &cc, cfg, text, th)
+		return record_menu(s, l, &cc, cfg, text, th, now_ns)
 	}
-	return record_info_panel(s, l, &cc, cfg, text, th)
+	return record_info_panel(s, l, &cc, cfg, text, th, now_ns)
 }
 
 // select_dropdown_record records the open select list into l.
-select_dropdown_record :: proc(s: ^Select_Dropdown, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme) -> bool {
+select_dropdown_record :: proc(s: ^Select_Dropdown, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool {
 	if s == nil {
 		return false
 	}
-	return record(&s.ov, l, width, height, select_dropdown_config(s), text, th)
+	return record(&s.ov, l, width, height, select_dropdown_config(s), text, th, now_ns)
 }
 
 @(private="package")
@@ -178,7 +179,7 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 }
 
 @(private="file")
-record_info_panel :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool {
+record_info_panel :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64) -> bool {
 	lay := info_layout(s, c, cfg, text, th)
 	x, y: i32
 	if lay.is_popup {
@@ -193,6 +194,13 @@ record_info_panel :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config
 	s.bounds_rect = rect
 	s.geom_valid = true
 	place_info_buttons(s, rect, lay)
+	// A popup is a dialog; its backdrop above appears at once.
+	speed, default_ms := th.motion.mid, motion.MID_MS
+	if lay.is_popup {
+		speed, default_ms = th.motion.slow, motion.SLOW_MS
+	}
+	group := ui.panel_begin(l, rect, motion.appear_step(&s.appear, speed, default_ms, -spx(s.scale, OPEN_RISE), now_ns))
+	defer ui.panel_end(l, group)
 	dl.fill_rounded_rect(l, rect, lay.radius, th.surface)
 	record_info_text(s, l, cfg, text, th, lay, rect)
 	record_action_button(l, s.btn0, lay.label0, false, s.focus_act == 0, s.arm == .Action && s.arm_index == 0, s.hover_act == 0, th, text, s.scale)

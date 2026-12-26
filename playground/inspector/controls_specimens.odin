@@ -12,6 +12,7 @@ import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import toast "onaz:ui/toast"
 import tooltip "onaz:ui/tooltip"
+import dialog "onaz:ui/dialog"
 import ui "onaz:ui"
 
 // --- defaults and pending application ---
@@ -422,15 +423,22 @@ now_ms :: proc(s: ^State) -> u64 {
 	return tooltip_now_ms(s)
 }
 
+// panels_opening reports a panel that was last drawn on its way in.
+panels_opening :: proc(s: ^State) -> bool {
+	return overlay.opening(&s.ov) || overlay.opening(&s.refresh.sel_dd.ov) ||
+	       dialog.opening(&s.data.dialog) || toast.opening(&s.polish.toast) || tooltip.opening(&s.tt)
+}
+
 // tick_animation ticks the ui animation clock to now and
-// reports whether a transition or scroll flight is still in
-// flight (the host must keep asking for frames). Idle is
+// reports whether a transition, scroll flight or panel opening is
+// still in flight (the host must keep asking for frames). Idle is
 // false: no timers, no wakeups.
 tick_animation :: proc(s: ^State) -> bool {
 	if s == nil || !s.initialized {
 		return false
 	}
-	return ui.context_tick(&s.ctx, tooltip_now_ms(s))
+	moving := ui.context_tick(&s.ctx, tooltip_now_ms(s))
+	return panels_opening(s) || moving
 }
 
 // animation_next_frame_at forwards the ui wake contract:
@@ -442,7 +450,12 @@ animation_next_frame_at :: proc(s: ^State) -> (u64, bool) {
 	if s == nil || !s.initialized {
 		return 0, false
 	}
-	return ui.context_next_frame_at(&s.ctx)
+	at, active := ui.context_next_frame_at(&s.ctx)
+	if panels_opening(s) {
+		next := tooltip_now_ms(s) + ui.ANIM_FRAME_MS
+		return min(at, next) if active else next, true
+	}
+	return at, active
 }
 
 tick_timers :: proc(s: ^State) -> (redraw: bool) {
@@ -463,7 +476,7 @@ record_tooltip_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	anchor, _ := rect_of(s, "spec-tooltip-trigger")
 	delay: u32 = 1 if s.tt_instant else tooltip.DEFAULT_DELAY_MS
 	cfg := tooltip.Config{text = TT_TEXT, anchor = anchor, side = tooltip_side_of(s), delay_ms = delay, max_width = 0}
-	_ = tooltip.record(&s.tt, l, width, height, cfg, s.ctx.text, s.th)
+	_ = tooltip.record(&s.tt, l, width, height, cfg, s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 }
 
 specimen_tooltip :: proc(s: ^State) {
