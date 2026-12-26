@@ -1,5 +1,6 @@
 package evm_rpc
 
+import "base:intrinsics"
 import "core:strconv"
 import "core:strings"
 import "onaz:net/jsonrpc"
@@ -19,73 +20,151 @@ param_string :: jsonrpc.param_string
 
 // param_quantity_u64 writes a QUANTITY (quoted minimal hex, 0x0 for zero).
 param_quantity_u64 :: proc(b: ^strings.Builder, v: u64) {
-	write_param_sep(b)
-	if v == 0 {
-		strings.write_string(b, "\"0x0\"")
+	w: jsonrpc.Request_Writer
+	jsonrpc.request_writer_init(&w, b)
+	if !jsonrpc.request_writer_param_sep(&w) {
 		return
 	}
-	buf: [24]u8
-	hex, _ := strconv.write_uint(buf[:], v, 16)
-	strings.write_string(b, "\"0x")
-	strings.write_string(b, hex)
-	strings.write_byte(b, '"')
+	if v == 0 {
+		if !jsonrpc.request_writer_write_string(&w, `"0x0"`) {
+			return
+		}
+		jsonrpc.request_writer_flush(&w)
+		return
+	}
+	digits := (64 - int(intrinsics.count_leading_zeros(v)) + 3) / 4
+	if !jsonrpc.request_writer_ensure(&w, digits + 4) {
+		return
+	}
+	// #no_bounds_check proof: ensure reserved digits+4 bytes for quote, 0x,
+	// digits, and the closing quote at pos.
+	pos := w.pos
+	w.data[pos] = '"'
+	w.data[pos + 1] = '0'
+	w.data[pos + 2] = 'x'
+	i := pos + 3 + digits
+	x := v
+	table := types.HEX_DIGITS_LOWER
+	for x > 0 {
+		i -= 1
+		w.data[i] = table[int(x & 0x0F)]
+		x >>= 4
+	}
+	w.data[i + digits] = '"'
+	w.pos = pos + 3 + digits + 1
+	jsonrpc.request_writer_flush(&w)
 }
 
 // param_quantity_u256 writes a QUANTITY from a 256-bit unsigned integer.
 param_quantity_u256 :: proc(b: ^strings.Builder, v: types.U256) {
-	write_param_sep(b)
-	buf: [66]u8
-	s, err := types.u256_to_quantity_hex_buf(v, buf[:])
-	if err != .None {
-		strings.write_string(b, "\"0x0\"")
+	w: jsonrpc.Request_Writer
+	jsonrpc.request_writer_init(&w, b)
+	if !jsonrpc.request_writer_param_sep(&w) {
 		return
 	}
-	strings.write_byte(b, '"')
-	strings.write_string(b, s)
-	strings.write_byte(b, '"')
+	trimmed := types.u256_be_trimmed_len(v)
+	contents := 3
+	if trimmed > 0 {
+		top_bit := u32((trimmed - 1) * 8)
+		top_byte := u8(v.limbs[top_bit >> 6] >> (top_bit & 63))
+		contents = 2 + 2 * trimmed
+		if top_byte >> 4 == 0 {
+			contents -= 1
+		}
+	}
+	if !jsonrpc.request_writer_ensure(&w, contents + 2) {
+		return
+	}
+	// #no_bounds_check proof: ensure reserved contents+2 bytes, and
+	// u256_to_quantity_hex_buf receives exactly contents bytes for its output.
+	start := w.pos
+	w.data[start] = '"'
+	s, err := types.u256_to_quantity_hex_buf(v, w.data[start + 1:start + 1 + contents])
+	if err != .None {
+		return
+	}
+	close := start + 1 + len(s)
+	w.data[close] = '"'
+	w.pos = close + 1
+	jsonrpc.request_writer_flush(&w)
 }
 
 // param_address writes a 20-byte address as a quoted 0x DATA hex string.
 param_address :: proc(b: ^strings.Builder, addr: types.Address) {
-	write_param_sep(b)
-	a := addr
-	hex: [40]u8
-	_, err := types.hex_encode_buf(a[:], hex[:])
-	if err != .None {
-		strings.write_string(b, "null")
+	w: jsonrpc.Request_Writer
+	jsonrpc.request_writer_init(&w, b)
+	if !jsonrpc.request_writer_param_sep(&w) || !jsonrpc.request_writer_ensure(&w, 44) {
 		return
 	}
-	strings.write_string(b, "\"0x")
-	strings.write_string(b, string(hex[:]))
-	strings.write_byte(b, '"')
+	// #no_bounds_check proof: ensure reserved 44 bytes for `"0x`, 40 hex
+	// digits, and the closing quote.
+	start := w.pos
+	w.data[start] = '"'
+	w.data[start + 1] = '0'
+	w.data[start + 2] = 'x'
+	a := addr
+	_, err := types.hex_encode_buf(a[:], w.data[start + 3:start + 43])
+	if err != .None {
+		if !jsonrpc.request_writer_write_string(&w, "null") {
+			return
+		}
+	} else {
+		w.data[start + 43] = '"'
+		w.pos = start + 44
+	}
+	jsonrpc.request_writer_flush(&w)
 }
 
 // param_hash writes a 32-byte hash as a quoted 0x DATA hex string.
 param_hash :: proc(b: ^strings.Builder, h: types.Hash) {
-	write_param_sep(b)
-	hh := h
-	hex: [64]u8
-	_, err := types.hex_encode_buf(hh[:], hex[:])
-	if err != .None {
-		strings.write_string(b, "null")
+	w: jsonrpc.Request_Writer
+	jsonrpc.request_writer_init(&w, b)
+	if !jsonrpc.request_writer_param_sep(&w) || !jsonrpc.request_writer_ensure(&w, 68) {
 		return
 	}
-	strings.write_string(b, "\"0x")
-	strings.write_string(b, string(hex[:]))
-	strings.write_byte(b, '"')
+	// #no_bounds_check proof: ensure reserved 68 bytes for `"0x`, 64 hex
+	// digits, and the closing quote.
+	start := w.pos
+	w.data[start] = '"'
+	w.data[start + 1] = '0'
+	w.data[start + 2] = 'x'
+	hh := h
+	_, err := types.hex_encode_buf(hh[:], w.data[start + 3:start + 67])
+	if err != .None {
+		if !jsonrpc.request_writer_write_string(&w, "null") {
+			return
+		}
+	} else {
+		w.data[start + 67] = '"'
+		w.pos = start + 68
+	}
+	jsonrpc.request_writer_flush(&w)
 }
 
 // param_bytes writes arbitrary bytes as a quoted 0x DATA hex string.
 param_bytes :: proc(b: ^strings.Builder, data: []u8) {
-	write_param_sep(b)
-	digits := types.HEX_DIGITS_LOWER
-	strings.write_string(b, "\"0x")
-	for i in 0 ..< len(data) {
-		c := data[i]
-		strings.write_byte(b, digits[c >> 4])
-		strings.write_byte(b, digits[c & 0x0f])
+	w: jsonrpc.Request_Writer
+	jsonrpc.request_writer_init(&w, b)
+	if !jsonrpc.request_writer_param_sep(&w) {
+		return
 	}
-	strings.write_byte(b, '"')
+	n := len(data)
+	if n > (max(int) - 4) / 2 || !jsonrpc.request_writer_ensure(&w, 2 * n + 4) {
+		return
+	}
+	// #no_bounds_check proof: ensure reserved 2*n+4 bytes for `"0x`, the
+	// 2*n hex digits and the closing quote, so the exact 2*n window fits.
+	start := w.pos
+	w.data[start] = '"'
+	w.data[start + 1] = '0'
+	w.data[start + 2] = 'x'
+	enc_n, err := types.hex_encode_buf(data, w.data[start + 3:start + 3 + 2 * n])
+	if err != .None {
+		return
+	}
+	w.data[start + 3 + enc_n] = '"'
+	w.pos = start + 4 + enc_n
+	jsonrpc.request_writer_flush(&w)
 }
 
 block_tag_name_string :: proc(name: Block_Tag_Name) -> string {
@@ -110,15 +189,35 @@ param_block_tag :: proc(b: ^strings.Builder, tag: Block_Tag) {
 	case u64:
 		param_quantity_u64(b, t)
 	case Block_Tag_Name:
-		param_string(b, block_tag_name_string(t))
+		w: jsonrpc.Request_Writer
+		jsonrpc.request_writer_init(&w, b)
+		if !jsonrpc.request_writer_param_sep(&w) {
+			return
+		}
+		ok := false
+		switch t {
+		case .Latest:
+			ok = jsonrpc.request_writer_write_string(&w, `"latest"`)
+		case .Pending:
+			ok = jsonrpc.request_writer_write_string(&w, `"pending"`)
+		case .Safe:
+			ok = jsonrpc.request_writer_write_string(&w, `"safe"`)
+		case .Finalized:
+			ok = jsonrpc.request_writer_write_string(&w, `"finalized"`)
+		case .Earliest:
+			ok = jsonrpc.request_writer_write_string(&w, `"earliest"`)
+		}
+		if !ok {
+			return
+		}
+		jsonrpc.request_writer_flush(&w)
 	}
 }
 
 // param_call_object writes an eth_call / eth_estimateGas call object.
 // Absent Maybe fields are omitted.
 param_call_object :: proc(b: ^strings.Builder, call: Call_Request) {
-	write_param_sep(b)
-	strings.write_byte(b, '{')
+	jsonrpc.param_object_begin(b)
 	if v, ok := call.from.?; ok {
 		write_object_key(b, "from")
 		param_address(b, v)
@@ -211,8 +310,7 @@ param_call_object :: proc(b: ^strings.Builder, call: Call_Request) {
 
 // param_log_filter writes an eth_getLogs filter object.
 param_log_filter :: proc(b: ^strings.Builder, filter: Log_Filter) {
-	write_param_sep(b)
-	strings.write_byte(b, '{')
+	jsonrpc.param_object_begin(b)
 	if tag, ok := filter.from_block.?; ok {
 		write_object_key(b, "fromBlock")
 		param_block_tag(b, tag)

@@ -6,6 +6,10 @@ import "core:strings"
 // Initial capacity fits ordinary JSON-RPC requests without a grow allocation.
 REQUEST_BUILDER_INITIAL_CAPACITY :: 160
 
+// First request_begin reservation fits eth_getBalance and eth_chainId on an
+// empty plain builder without exceeding today's doubling capacity.
+REQUEST_BEGIN_INITIAL_CAPACITY :: 115
+
 // Request_Builder owns a strings.Builder and tracks any allocator failure so
 // request writers can stay silent while callers still reject truncated requests.
 Request_Builder :: struct {

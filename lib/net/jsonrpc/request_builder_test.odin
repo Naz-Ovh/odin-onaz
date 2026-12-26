@@ -3,6 +3,7 @@ package jsonrpc
 
 import "base:runtime"
 import "core:mem"
+import "core:strings"
 import "core:testing"
 
 @(private)
@@ -250,4 +251,21 @@ test_subscription_request_allocation_failure_sends_nothing :: proc(t: ^testing.T
 		testing.expect_value(t, len(track2.bad_free_array), 0)
 		mem.tracking_allocator_destroy(&track2)
 	}
+}
+
+@(test)
+test_request_begin_skips_reservation_with_existing_capacity :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	state := Rb_Alloc_State{track = &track, fail_at = -1}
+	alloc := rb_alloc(&state)
+	b := strings.builder_make_len_cap(0, 64, alloc)
+	defer strings.builder_destroy(&b)
+	state.calls = 0
+	request_begin(&b, 1, "eth_chainId")
+	request_end(&b)
+	testing.expect_value(t, state.calls, 0)
+	testing.expect_value(t, cap(b.buf), 64)
+	testing.expect_value(t, strings.to_string(b), `{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}`)
 }

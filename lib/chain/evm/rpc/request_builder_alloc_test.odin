@@ -3,7 +3,9 @@ package evm_rpc
 
 import "base:runtime"
 import "core:mem"
+import "core:strings"
 import "core:testing"
+import "onaz:net/jsonrpc"
 import types "onaz:chain/evm/types"
 
 @(private)
@@ -168,6 +170,80 @@ test_async_begin_allocation_failure_sweep :: proc(t: ^testing.T) {
 		testing.expect_value(t, bad_id, u64(0))
 		testing.expect_value(t, len(bad_req), 0)
 		testing.expect_value(t, async_session_len(&session), 0)
+		testing.expect_value(t, len(track2.allocation_map), 0)
+		testing.expect_value(t, len(track2.bad_free_array), 0)
+		mem.tracking_allocator_destroy(&track2)
+	}
+}
+
+@(private)
+build_balance_request_into :: proc(b: ^strings.Builder, addr: types.Address) {
+	jsonrpc.request_begin(b, 7, "eth_getBalance")
+	param_address(b, addr)
+	param_block_tag(b, Block_Tag_Name.Latest)
+	jsonrpc.request_end(b)
+}
+
+@(test)
+test_balance_request_plain_builder_allocates_once :: proc(t: ^testing.T) {
+	addr, aerr := types.address_from_hex("0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266")
+	testing.expect_value(t, aerr, .None)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	state := Rpc_Alloc_State{track = &track, fail_at = -1}
+	alloc := rpc_alloc(&state)
+	b := strings.builder_make(alloc)
+	build_balance_request_into(&b, addr)
+	testing.expect_value(t, state.calls, 1)
+	testing.expect_value(t, cap(b.buf), int(jsonrpc.REQUEST_BEGIN_INITIAL_CAPACITY))
+	testing.expect_value(t, strings.to_string(b), `{"jsonrpc":"2.0","id":7,"method":"eth_getBalance","params":["0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266","latest"]}`)
+	strings.builder_destroy(&b)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
+}
+
+@(test)
+test_balance_request_growth_fails_at_each_step :: proc(t: ^testing.T) {
+	addr, aerr := types.address_from_hex("0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266")
+	testing.expect_value(t, aerr, .None)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	state := Rpc_Alloc_State{track = &track, fail_at = -1}
+	alloc := rpc_alloc(&state)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, alloc, 32)
+	b := jsonrpc.request_builder_builder(&rb)
+	build_balance_request_into(b, addr)
+	build_calls := state.calls
+	text, err := jsonrpc.request_builder_finish(&rb)
+	testing.expect(t, err == nil)
+	testing.expect(t, len(text) > 0)
+	delete(text, alloc)
+	jsonrpc.request_builder_destroy(&rb)
+	total := state.calls
+	testing.expect(t, build_calls > 1)
+	testing.expect(t, total >= build_calls)
+	testing.expect_value(t, len(track.allocation_map), 0)
+
+	for fail_idx in 0 ..< total {
+		track2: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track2, context.allocator)
+		state2 := Rpc_Alloc_State{track = &track2, fail_at = fail_idx}
+		alloc2 := rpc_alloc(&state2)
+		rb2: jsonrpc.Request_Builder
+		jsonrpc.request_builder_init(&rb2, alloc2, 32)
+		b2 := jsonrpc.request_builder_builder(&rb2)
+		build_balance_request_into(b2, addr)
+		if fail_idx < build_calls {
+			testing.expect(t, jsonrpc.request_builder_failed(&rb2))
+		}
+		bad, ferr := jsonrpc.request_builder_finish(&rb2)
+		testing.expect(t, jsonrpc.request_builder_failed(&rb2))
+		testing.expect_value(t, Error(generic_error(ferr)), Error(Decode_Error.Allocation_Failed))
+		testing.expect_value(t, len(bad), 0)
+		jsonrpc.request_builder_destroy(&rb2)
 		testing.expect_value(t, len(track2.allocation_map), 0)
 		testing.expect_value(t, len(track2.bad_free_array), 0)
 		mem.tracking_allocator_destroy(&track2)

@@ -103,6 +103,7 @@ type-checks this package and the EVM packages built on it.
 | --- | --- |
 | `client.odin` | Client, calls, response limit and batch ID validation |
 | `json_write.odin` | JSON request and batch writers with SIMD string escaping |
+| `request_writer.odin` | `Request_Writer`: checked room once, then direct writes into the request buffer |
 | `json_parse.odin`, `reader.odin`, `types.odin` | njson-backed envelope scanning, one-pass response reader and errors |
 | `transport.odin`, `ws_transport.odin` | Portable mock/custom transports and WebSocket frame-source core |
 | `transport_http.odin`, `ws_socket.odin` | Native socket HTTP and WebSocket transports (`!js`) |
