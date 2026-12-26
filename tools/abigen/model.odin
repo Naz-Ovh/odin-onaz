@@ -88,6 +88,8 @@ G_Event :: struct {
 	topic0:       [32]u8,
 	fields:       []G_Field,
 	input_types:  []string,
+	input_abi:    []abi.Abi_Type,
+	input_dec:    []int,
 }
 
 G_Error :: struct {
@@ -99,6 +101,8 @@ G_Error :: struct {
 	selector_con: string,
 	fields:       []G_Field,
 	input_types:  []string,
+	input_abi:    []abi.Abi_Type,
+	input_dec:    []int,
 }
 
 Generator :: struct {

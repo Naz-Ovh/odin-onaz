@@ -54,6 +54,8 @@ check_golden :: proc(t: ^testing.T, abi_name, golden_name, package_name: string)
 	want := string(want_bytes)
 	testing.expect_value(t, len(got), len(want))
 	testing.expect(t, got == want, "generated output differs from golden file")
+	testing.expect(t, !strings.contains(got, "Abi_Value"))
+	testing.expect(t, !strings.contains(got, "parse_types"))
 }
 
 @(test)
@@ -173,6 +175,32 @@ test_decode_all_golden :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_events_all_golden :: proc(t: ^testing.T) {
+	raw, ok := read_fixture("events_all.abi.json")
+	testing.expect(t, ok, "fixture not found")
+	if !ok {
+		return
+	}
+	defer delete(raw)
+	got, gerr := generate_odin(raw, "staticgen", "Ev", context.allocator)
+	testing.expect_value(t, gerr, abi.Error.None)
+	if gerr != .None {
+		return
+	}
+	defer delete(got)
+	want_bytes, found := read_fixture("events_gen.odin.golden")
+	testing.expect(t, found, "golden fixture not found")
+	if !found {
+		return
+	}
+	defer delete(want_bytes)
+	testing.expect(t, got == string(want_bytes), "generated output differs from golden file")
+	testing.expect(t, !strings.contains(got, "Abi_Value"))
+	testing.expect(t, !strings.contains(got, "parse_types"))
+	testing.expect(t, strings.contains(got, "abi.word_reader_"))
+}
+
+@(test)
 test_deterministic_output :: proc(t: ^testing.T) {
 	first, ok1 := generate_fixture(t, "tricky.abi.json", "tricky")
 	if !ok1 {
@@ -230,7 +258,9 @@ test_prefix_names :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(got, "Token_transfer_encode :: proc("))
 	testing.expect(t, strings.contains(got, "Token_Transfer_Event :: struct"))
 	testing.expect(t, strings.contains(got, "Token_Transfer_decode :: proc("))
-	testing.expect(t, strings.contains(got, "token_abigen_parse_types :: proc("))
+	testing.expect(t, strings.contains(got, "token_abigen_destroy_"))
+	testing.expect(t, !strings.contains(got, "parse_types"))
+	testing.expect(t, !strings.contains(got, "Abi_Value"))
 }
 
 @(test)

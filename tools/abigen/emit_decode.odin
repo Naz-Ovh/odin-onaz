@@ -17,6 +17,32 @@ register_decode_types :: proc(g: ^Generator) -> abi.Error {
 			fn.output_dec[j] = nid
 		}
 	}
+	for idx in 0 ..< len(g.events) {
+		ev := &g.events[idx]
+		ev.input_dec = make([]int, len(ev.ev.inputs), g.alloc)
+		for j in 0 ..< len(ev.ev.inputs) {
+			ev.input_dec[j] = -1
+			if ev.ev.inputs[j].indexed && is_hashed_topic(ev.input_abi[j]) {
+				continue
+			}
+			nid, nerr := build_dec_node(g, ev.fields[j].desc, ev.input_abi[j])
+			if nerr != .None {
+				return nerr
+			}
+			ev.input_dec[j] = nid
+		}
+	}
+	for idx in 0 ..< len(g.errs) {
+		er := &g.errs[idx]
+		er.input_dec = make([]int, len(er.fields), g.alloc)
+		for j in 0 ..< len(er.fields) {
+			nid, nerr := build_dec_node(g, er.fields[j].desc, er.input_abi[j])
+			if nerr != .None {
+				return nerr
+			}
+			er.input_dec[j] = nid
+		}
+	}
 	return .None
 }
 

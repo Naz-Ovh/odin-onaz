@@ -46,7 +46,7 @@ Static_Static_Tuple_Order_Tuple :: struct {
 	meta: Static_Static_Tuple_Order_Meta_Tuple,
 }
 Static_Static_Tuple_Result :: struct {}
-Static_Tuple_Array_Items_2_Tuple :: struct {
+Static_Tuple_Array_Items_Tuple :: struct {
 	ok: bool,
 	level: types.U256,
 }
@@ -213,7 +213,7 @@ Static_widths_decode_result :: proc(data: []u8, allocator := context.allocator) 
 }
 
 @(require_results)
-Static_atoms_encode :: proc(who: types.Address, ok_2: bool, b1: [1]u8, b4: [4]u8, b20: [20]u8, b31: [31]u8, b32: [32]u8, allocator := context.allocator) -> ([]u8, abi.Error) {
+Static_atoms_encode :: proc(who: types.Address, ok: bool, b1: [1]u8, b4: [4]u8, b20: [20]u8, b31: [31]u8, b32: [32]u8, allocator := context.allocator) -> ([]u8, abi.Error) {
 	out, oerr := make([]u8, 228, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
@@ -225,7 +225,7 @@ Static_atoms_encode :: proc(who: types.Address, ok_2: bool, b1: [1]u8, b4: [4]u8
 	}
 	abi.word_put_selector(&w, Static_ATOMS_SELECTOR)
 	abi.word_put_address(&w, who)
-	abi.word_put_bool(&w, ok_2)
+	abi.word_put_bool(&w, ok)
 	{
 		fb := b1
 		abi.word_put_fixed_bytes(&w, fb[:])
@@ -355,9 +355,9 @@ Static_static_tuple_decode_result :: proc(data: []u8, allocator := context.alloc
 }
 
 @(require_results)
-Static_tuple_array_encode :: proc(items_2: [2]Static_Tuple_Array_Items_2_Tuple, allocator := context.allocator) -> ([]u8, abi.Error) {
+Static_tuple_array_encode :: proc(items: [2]Static_Tuple_Array_Items_Tuple, allocator := context.allocator) -> ([]u8, abi.Error) {
 	for Loop_0 in 0 ..< 2 {
-		if types.u256_bit_len(items_2[Loop_0].level) > 8 {
+		if types.u256_bit_len(items[Loop_0].level) > 8 {
 			return nil, abi.Error.Out_Of_Range
 		}
 	}
@@ -372,8 +372,8 @@ Static_tuple_array_encode :: proc(items_2: [2]Static_Tuple_Array_Items_2_Tuple, 
 	}
 	abi.word_put_selector(&w, Static_TUPLE_ARRAY_SELECTOR)
 	for Loop_1 in 0 ..< 2 {
-		abi.word_put_bool(&w, items_2[Loop_1].ok)
-		abi.word_put_u256(&w, items_2[Loop_1].level)
+		abi.word_put_bool(&w, items[Loop_1].ok)
+		abi.word_put_u256(&w, items[Loop_1].level)
 	}
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -389,10 +389,10 @@ Static_tuple_array_decode_result :: proc(data: []u8, allocator := context.alloca
 }
 
 @(require_results)
-Static_mixed_dynamic_encode :: proc(to: types.Address, payload: []u8, allocator := context.allocator) -> ([]u8, abi.Error) {
+Static_mixed_dynamic_encode :: proc(to: types.Address, payload_2: []u8, allocator := context.allocator) -> ([]u8, abi.Error) {
 	total := 68
 	{
-		sz, serr := static_abigen_enc_size_26(payload)
+		sz, serr := static_abigen_enc_size_26(payload_2)
 		if serr != .None {
 			return nil, serr
 		}
@@ -419,7 +419,7 @@ Static_mixed_dynamic_encode :: proc(to: types.Address, payload: []u8, allocator 
 	{
 		next_head := w.pos
 		w.pos = tail_pos
-		static_abigen_enc_write_26(&w, payload)
+		static_abigen_enc_write_26(&w, payload_2)
 		tail_pos = w.pos
 		w.pos = next_head
 	}

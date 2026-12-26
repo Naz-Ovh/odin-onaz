@@ -6,26 +6,6 @@ import abi "onaz:chain/evm/abi"
 // Emit the public typed encode/decode wrappers.
 
 @(private)
-emit_string_array_line :: proc(g: ^Generator, var_name: string, items: []string, indent: string) {
-	gf(g, "%s%s := [%d]string{", indent, var_name, len(items))
-	for i := 0; i < len(items); i += 1 {
-		if i > 0 {
-			gf(g, ", ")
-		}
-		gf(g, "%s", quote_string(g, items[i]))
-	}
-	gf(g, "}\n")
-}
-
-@(private)
-result_zero :: proc(g: ^Generator, fn: G_Fn) -> string {
-	if fn.result_single {
-		return zero_expr(g.descs[fn.outputs[0].desc])
-	}
-	return "{}"
-}
-
-@(private)
 static_words :: proc(g: ^Generator, id: int) -> int {
 	d := g.descs[id]
 	switch d.kind {
@@ -261,79 +241,6 @@ emit_fn_encode :: proc(g: ^Generator, fn: G_Fn) {
 		return
 	}
 	emit_dynamic_encode(g, fn)
-}
-
-@(private)
-emit_event_decode :: proc(g: ^Generator, ev: G_Event) {
-	emit(g, "@(require_results)")
-	emitf(g, "%s :: proc(log_topics: []types.Hash, log_data: []u8, allocator := context.allocator) -> (%s, abi.Error) {", ev.proc_name, ev.struct_name)
-	emit_string_array_line(g, "type_strs", ev.input_types, "\t")
-	emitf(g, "\tparam_types, terr := %s_parse_types(type_strs[:], allocator)", g.helper_prefix)
-	emit(g, "\tif terr != .None {")
-	emit(g, "\t\treturn {}, terr")
-	emit(g, "\t}")
-	emitf(g, "\tdefer %s_destroy_types(param_types, allocator)", g.helper_prefix)
-	emitf(g, "\tinputs := [%d]abi.Abi_Param{}", len(ev.fields))
-	for i := 0; i < len(ev.fields); i += 1 {
-		indexed := "false"
-		if ev.ev.inputs[i].indexed {
-			indexed = "true"
-		}
-		emitf(g, "\tinputs[%d] = abi.Abi_Param{name = \"\", type = param_types[%d], indexed = %s}", i, i, indexed)
-	}
-	anon := "false"
-	if ev.ev.anonymous {
-		anon = "true"
-	}
-	emitf(g, "\tevent := abi.Abi_Event{name = %s, inputs = inputs[:], anonymous = %s}", quote_string(g, ev.ev.name), anon)
-	emit(g, "\tvals, derr := abi.decode_event_log(event, log_topics, log_data, allocator)")
-	emit(g, "\tif derr != .None {")
-	emit(g, "\t\treturn {}, derr")
-	emit(g, "\t}")
-	from_name := helper_name(g, "from_abi", ev.struct_desc)
-	emit(g, "\ttmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}")
-	emitf(g, "\tout, ferr := %s(&tmp, allocator)", from_name)
-	emit(g, "\tif ferr != .None {")
-	emit(g, "\t\tabi.values_destroy(vals, allocator)")
-	emit(g, "\t\treturn {}, ferr")
-	emit(g, "\t}")
-	emit(g, "\treturn out, .None")
-	emit(g, "}")
-	emit(g, "")
-}
-
-@(private)
-emit_error_decode :: proc(g: ^Generator, er: G_Error) {
-	emit(g, "@(require_results)")
-	emitf(g, "%s :: proc(data: []u8, allocator := context.allocator) -> (%s, abi.Error) {", er.proc_name, er.struct_name)
-	emit(g, "\tif len(data) < 4 {")
-	emit(g, "\t\treturn {}, .Input_Too_Short")
-	emit(g, "\t}")
-	emit(g, "\tactual: [4]u8")
-	emit(g, "\tcopy(actual[:], data[:4])")
-	emitf(g, "\tif actual != %s {", er.selector_con)
-	emit(g, "\t\treturn {}, .Selector_Mismatch")
-	emit(g, "\t}")
-	emit_string_array_line(g, "type_strs", er.input_types, "\t")
-	emitf(g, "\tparam_types, terr := %s_parse_types(type_strs[:], allocator)", g.helper_prefix)
-	emit(g, "\tif terr != .None {")
-	emit(g, "\t\treturn {}, terr")
-	emit(g, "\t}")
-	emitf(g, "\tdefer %s_destroy_types(param_types, allocator)", g.helper_prefix)
-	emit(g, "\tvals, derr := abi.decode_params(param_types, data[4:], allocator)")
-	emit(g, "\tif derr != .None {")
-	emit(g, "\t\treturn {}, derr")
-	emit(g, "\t}")
-	from_name := helper_name(g, "from_abi", er.struct_desc)
-	emit(g, "\ttmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}")
-	emitf(g, "\tout, ferr := %s(&tmp, allocator)", from_name)
-	emit(g, "\tif ferr != .None {")
-	emit(g, "\t\tabi.values_destroy(vals, allocator)")
-	emit(g, "\t\treturn {}, ferr")
-	emit(g, "\t}")
-	emit(g, "\treturn out, .None")
-	emit(g, "}")
-	emit(g, "")
 }
 
 @(private, require_results)

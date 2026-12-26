@@ -55,37 +55,6 @@ Approval_Event :: struct {
 	value: types.U256,
 }
 
-@(private, require_results)
-abigen_parse_types :: proc(type_strs: []string, allocator := context.allocator) -> ([]abi.Abi_Type, abi.Error) {
-	if len(type_strs) == 0 {
-		return nil, .None
-	}
-	out, oerr := make([]abi.Abi_Type, len(type_strs), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(type_strs) {
-		t, terr := abi.parse_type(type_strs[i], allocator)
-		if terr != .None {
-			for k in 0 ..< i {
-				abi.type_destroy(&out[k], allocator)
-			}
-			delete(out, allocator)
-			return nil, terr
-		}
-		out[i] = t
-	}
-	return out, .None
-}
-@(private)
-abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator) {
-	for i in 0 ..< len(ts) {
-		abi.type_destroy(&ts[i], allocator)
-	}
-	if len(ts) > 0 {
-		delete(ts, allocator)
-	}
-}
 @(private)
 abigen_destroy_0 :: proc(v: ^string, allocator := context.allocator) {
 	if len(v^) > 0 {
@@ -93,32 +62,10 @@ abigen_destroy_0 :: proc(v: ^string, allocator := context.allocator) {
 	}
 	v^ = ""
 }
-@(private, require_results)
-abigen_from_abi_1 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (types.U256, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_Uint)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
-}
 @(private)
 abigen_destroy_1 :: proc(v: ^types.U256, allocator := context.allocator) {
 	_ = v
 	_ = allocator
-}
-@(private, require_results)
-abigen_from_abi_2 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (types.Address, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_Address)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
 }
 @(private)
 abigen_destroy_2 :: proc(v: ^types.Address, allocator := context.allocator) {
@@ -130,81 +77,11 @@ abigen_destroy_3 :: proc(v: ^bool, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private, require_results)
-abigen_from_abi_4 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Transfer_Event, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 3 {
-		return {}, .Type_Mismatch
-	}
-	out: Transfer_Event
-	item_0, err_0 := abigen_from_abi_2(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_4(&out, allocator)
-		return {}, err_0
-	}
-	out.from = item_0
-	item_1, err_1 := abigen_from_abi_2(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_4(&out, allocator)
-		return {}, err_1
-	}
-	out.to = item_1
-	item_2, err_2 := abigen_from_abi_1(&vv.fields[2], allocator)
-	if err_2 != .None {
-		abigen_destroy_4(&out, allocator)
-		return {}, err_2
-	}
-	out.value = item_2
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
 @(private)
 abigen_destroy_4 :: proc(v: ^Transfer_Event, allocator := context.allocator) {
 	abigen_destroy_2(&v.from, allocator)
 	abigen_destroy_2(&v.to, allocator)
 	abigen_destroy_1(&v.value, allocator)
-}
-@(private, require_results)
-abigen_from_abi_5 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Approval_Event, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 3 {
-		return {}, .Type_Mismatch
-	}
-	out: Approval_Event
-	item_0, err_0 := abigen_from_abi_2(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_5(&out, allocator)
-		return {}, err_0
-	}
-	out.owner = item_0
-	item_1, err_1 := abigen_from_abi_2(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_5(&out, allocator)
-		return {}, err_1
-	}
-	out.spender = item_1
-	item_2, err_2 := abigen_from_abi_1(&vv.fields[2], allocator)
-	if err_2 != .None {
-		abigen_destroy_5(&out, allocator)
-		return {}, err_2
-	}
-	out.value = item_2
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
 }
 @(private)
 abigen_destroy_5 :: proc(v: ^Approval_Event, allocator := context.allocator) {
@@ -259,6 +136,15 @@ abigen_dec_3 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^in
 	budget_values^ += 1
 	r := abi.word_reader_at(data, pos, pos)
 	return abi.word_reader_bool(&r)
+}
+@(private, require_results)
+abigen_dec_4 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (types.Address, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_address(&r)
 }
 @(require_results)
 name_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
@@ -588,52 +474,98 @@ transfer_from_decode_result :: proc(data: []u8, allocator := context.allocator) 
 
 @(require_results)
 Transfer_decode :: proc(log_topics: []types.Hash, log_data: []u8, allocator := context.allocator) -> (Transfer_Event, abi.Error) {
-	type_strs := [3]string{"address", "address", "uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if len(log_topics) != 3 {
+		return {}, abi.Error.Topic_Count_Mismatch
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	inputs := [3]abi.Abi_Param{}
-	inputs[0] = abi.Abi_Param{name = "", type = param_types[0], indexed = true}
-	inputs[1] = abi.Abi_Param{name = "", type = param_types[1], indexed = true}
-	inputs[2] = abi.Abi_Param{name = "", type = param_types[2], indexed = false}
-	event := abi.Abi_Event{name = "Transfer", inputs = inputs[:], anonymous = false}
-	vals, derr := abi.decode_event_log(event, log_topics, log_data, allocator)
-	if derr != .None {
-		return {}, derr
+	if log_topics[0] != TRANSFER_TOPIC0 {
+		return {}, abi.Error.Selector_Mismatch
 	}
-	tmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}
-	out, ferr := abigen_from_abi_4(&tmp, allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
+	out: Transfer_Event
+	budget_values := 0
+	budget_zero := 0
+	if 32 > len(log_data) {
+		return {}, abi.Error.Input_Too_Short
+	}
+	cursor := 0
+	{
+		item, derr := abigen_dec_2(log_data, cursor, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_4(&out, allocator)
+			return {}, derr
+		}
+		out.value = item
+	}
+	cursor += 32
+	{
+		budget_values = 0
+		budget_zero = 0
+		topic_word := log_topics[1]
+		item, derr := abigen_dec_4(topic_word[:], 0, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_4(&out, allocator)
+			return {}, derr
+		}
+		out.from = item
+	}
+	{
+		budget_values = 0
+		budget_zero = 0
+		topic_word := log_topics[2]
+		item, derr := abigen_dec_4(topic_word[:], 0, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_4(&out, allocator)
+			return {}, derr
+		}
+		out.to = item
 	}
 	return out, .None
 }
 
 @(require_results)
 Approval_decode :: proc(log_topics: []types.Hash, log_data: []u8, allocator := context.allocator) -> (Approval_Event, abi.Error) {
-	type_strs := [3]string{"address", "address", "uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if len(log_topics) != 3 {
+		return {}, abi.Error.Topic_Count_Mismatch
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	inputs := [3]abi.Abi_Param{}
-	inputs[0] = abi.Abi_Param{name = "", type = param_types[0], indexed = true}
-	inputs[1] = abi.Abi_Param{name = "", type = param_types[1], indexed = true}
-	inputs[2] = abi.Abi_Param{name = "", type = param_types[2], indexed = false}
-	event := abi.Abi_Event{name = "Approval", inputs = inputs[:], anonymous = false}
-	vals, derr := abi.decode_event_log(event, log_topics, log_data, allocator)
-	if derr != .None {
-		return {}, derr
+	if log_topics[0] != APPROVAL_TOPIC0 {
+		return {}, abi.Error.Selector_Mismatch
 	}
-	tmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}
-	out, ferr := abigen_from_abi_5(&tmp, allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
+	out: Approval_Event
+	budget_values := 0
+	budget_zero := 0
+	if 32 > len(log_data) {
+		return {}, abi.Error.Input_Too_Short
+	}
+	cursor := 0
+	{
+		item, derr := abigen_dec_2(log_data, cursor, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_5(&out, allocator)
+			return {}, derr
+		}
+		out.value = item
+	}
+	cursor += 32
+	{
+		budget_values = 0
+		budget_zero = 0
+		topic_word := log_topics[1]
+		item, derr := abigen_dec_4(topic_word[:], 0, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_5(&out, allocator)
+			return {}, derr
+		}
+		out.owner = item
+	}
+	{
+		budget_values = 0
+		budget_zero = 0
+		topic_word := log_topics[2]
+		item, derr := abigen_dec_4(topic_word[:], 0, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_5(&out, allocator)
+			return {}, derr
+		}
+		out.spender = item
 	}
 	return out, .None
 }

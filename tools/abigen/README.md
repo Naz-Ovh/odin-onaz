@@ -38,10 +38,11 @@ Two tiers are exposed:
   `<Error>_decode` taking full revert bytes (4-byte selector + data).
 - **Low level** (`[low]`): the 4-byte `<FN>_SELECTOR` constants,
   `<EVENT>_TOPIC0` constants, `<ERROR>_SELECTOR` constants and the
-  generated tuple structs. The wrappers themselves are thin calls into
-  `onaz:chain/evm/abi` (`encode_call`, `decode_params`,
-  `decode_event_log`) and their private conversion helpers, so callers
-  can also use the codec package directly.
+  generated tuple structs. Encoders write with `onaz:chain/evm/abi`
+  `Word_Writer` procedures and decoders read with `Word_Reader`
+  procedures into generated results; private helpers are emitted only
+  when a wrapper uses them. Callers can also use the codec package
+  directly.
 
 Generated types follow `onaz:chain/evm/abi`:
 
@@ -117,15 +118,20 @@ main :: proc() {
 - `main.odin` - CLI argument parsing, file I/O.
 - `gen.odin` - ABI artifact/array loading, descriptor model, naming
   and wrapper orchestration.
-- `emit_helpers.odin` - private typed <-> `abi.Abi_Value` conversion
-  and destroy helpers.
-- `emit_wrappers.odin` - public encode/decode wrappers and constants.
+- `emit_encode.odin` - direct word-writer encoder generation.
+- `emit_decode.odin` - direct word-reader result decoder generation.
+- `emit_event.odin` - direct event-log and custom-error decoders.
+- `emit_helpers.odin` - destroy helpers and helper reachability.
+- `emit_wrappers.odin` - public encode/decode/event/error wrappers and constants.
 - `names.odin` - casing, sanitising, keyword and uniqueness helpers.
 - `abigen_test.odin` - golden, determinism, artifact, prefix and
   feature tests.
-- `testdata/erc20.abi.json`, `erc721.abi.json`, `tricky.abi.json` -
-  input fixtures (ERC-20, ERC-721 with overloads, nested tuples,
-  arrays, indexed dynamic events and custom errors).
+- `testdata/erc20.abi.json`, `erc721.abi.json`, `tricky.abi.json`,
+  `static_all.abi.json`, `dynamic_all.abi.json`, `decode_all.abi.json`,
+  `events_all.abi.json`, `clash.abi.json` - input fixtures (ERC-20,
+  ERC-721 with overloads, nested tuples, arrays, indexed dynamic events
+  and custom errors, static/dynamic encoders, result decoders, event and
+  error decoders).
 - `testdata/*.golden` - expected generated output (kept as `.golden`
   so the gate does not build them as packages).
 - `example/main.odin` - runnable high-level and low-level demo.

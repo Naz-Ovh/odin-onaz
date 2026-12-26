@@ -447,10 +447,10 @@ Dyn_str_bytes_decode_result :: proc(data: []u8, allocator := context.allocator) 
 }
 
 @(require_results)
-Dyn_strings_encode :: proc(items_2: []string, allocator := context.allocator) -> ([]u8, abi.Error) {
+Dyn_strings_encode :: proc(items: []string, allocator := context.allocator) -> ([]u8, abi.Error) {
 	total := 36
 	{
-		sz, serr := dyn_abigen_enc_size_3(items_2)
+		sz, serr := dyn_abigen_enc_size_3(items)
 		if serr != .None {
 			return nil, serr
 		}
@@ -476,7 +476,7 @@ Dyn_strings_encode :: proc(items_2: []string, allocator := context.allocator) ->
 	{
 		next_head := w.pos
 		w.pos = tail_pos
-		dyn_abigen_enc_write_3(&w, items_2)
+		dyn_abigen_enc_write_3(&w, items)
 		tail_pos = w.pos
 		w.pos = next_head
 	}
@@ -639,15 +639,15 @@ Dyn_nested_fixed_decode_result :: proc(data: []u8, allocator := context.allocato
 }
 
 @(require_results)
-Dyn_uints_encode :: proc(values_2: []types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	for Loop_0 in 0 ..< len(values_2) {
-		if types.u256_bit_len(values_2[Loop_0]) > 16 {
+Dyn_uints_encode :: proc(values: []types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
+	for Loop_0 in 0 ..< len(values) {
+		if types.u256_bit_len(values[Loop_0]) > 16 {
 			return nil, abi.Error.Out_Of_Range
 		}
 	}
 	total := 36
 	{
-		sz, serr := dyn_abigen_enc_size_18(values_2)
+		sz, serr := dyn_abigen_enc_size_18(values)
 		if serr != .None {
 			return nil, serr
 		}
@@ -673,7 +673,7 @@ Dyn_uints_encode :: proc(values_2: []types.U256, allocator := context.allocator)
 	{
 		next_head := w.pos
 		w.pos = tail_pos
-		dyn_abigen_enc_write_18(&w, values_2)
+		dyn_abigen_enc_write_18(&w, values)
 		tail_pos = w.pos
 		w.pos = next_head
 	}

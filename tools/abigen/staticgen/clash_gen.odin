@@ -141,13 +141,13 @@ f_decode_result :: proc(data: []u8, allocator := context.allocator) -> (F_Result
 }
 
 @(require_results)
-g_encode :: proc(type_strs_2: string, values_2: [][]u8, total_2: types.U256, base_: []u8, tail_pos_2: []types.Address, next_2: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
+g_encode :: proc(type_strs: string, values: [][]u8, total_2: types.U256, base_: []u8, tail_pos_2: []types.Address, next_2: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
 	if types.u256_bit_len(total_2) > 8 {
 		return nil, abi.Error.Out_Of_Range
 	}
 	total := 196
 	{
-		sz, serr := abigen_enc_size_9(type_strs_2)
+		sz, serr := abigen_enc_size_9(type_strs)
 		if serr != .None {
 			return nil, serr
 		}
@@ -158,7 +158,7 @@ g_encode :: proc(type_strs_2: string, values_2: [][]u8, total_2: types.U256, bas
 		total = next
 	}
 	{
-		sz, serr := abigen_enc_size_11(values_2)
+		sz, serr := abigen_enc_size_11(values)
 		if serr != .None {
 			return nil, serr
 		}
@@ -206,7 +206,7 @@ g_encode :: proc(type_strs_2: string, values_2: [][]u8, total_2: types.U256, bas
 	{
 		next_head := w.pos
 		w.pos = tail_pos
-		abigen_enc_write_9(&w, type_strs_2)
+		abigen_enc_write_9(&w, type_strs)
 		tail_pos = w.pos
 		w.pos = next_head
 	}
@@ -214,7 +214,7 @@ g_encode :: proc(type_strs_2: string, values_2: [][]u8, total_2: types.U256, bas
 	{
 		next_head := w.pos
 		w.pos = tail_pos
-		abigen_enc_write_11(&w, values_2)
+		abigen_enc_write_11(&w, values)
 		tail_pos = w.pos
 		w.pos = next_head
 	}

@@ -54,28 +54,10 @@ GENERATOR_RESERVED :: [?]string{
 	"werr",
 	"derr",
 	"fb",
-	"type_strs",
-	"param_types",
 	"terr",
-	"values",
-	"vals",
-	"ferr",
-	"tmp",
-	"inputs",
-	"event",
 	"actual",
 	"i",
-	"k",
-	"t",
-	"items",
 	"item",
-	"ierr",
-	"fields",
-	"current",
-	"vv",
-	"ok",
-	"arr",
-	"tup",
 	"total",
 	"next",
 	"sz",
@@ -96,6 +78,8 @@ GENERATOR_RESERVED :: [?]string{
 	"r_off",
 	"budget_values",
 	"budget_zero",
+	"topic_word",
+	"payload",
 }
 
 @(private, require_results)
@@ -128,15 +112,9 @@ is_reserved_generator_name :: proc(name, helper_prefix: string) -> bool {
 	}
 	if len(helper_prefix) > 0 && strings.has_prefix(name, helper_prefix) {
 		rest := name[len(helper_prefix):]
-		if rest == "_parse_types" || rest == "_destroy_types" {
-			return true
-		}
-		if has_numeric_suffix(rest, "_to_abi_") ||
-			has_numeric_suffix(rest, "_from_abi_") ||
-			has_numeric_suffix(rest, "_destroy_") ||
-			has_numeric_suffix(rest, "_free_borrowed_") ||
-			has_numeric_suffix(rest, "_enc_size_") ||
+		if has_numeric_suffix(rest, "_enc_size_") ||
 			has_numeric_suffix(rest, "_enc_write_") ||
+			has_numeric_suffix(rest, "_destroy_") ||
 			has_numeric_suffix(rest, "_dec_") {
 			return true
 		}

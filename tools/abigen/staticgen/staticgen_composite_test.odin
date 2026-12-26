@@ -352,7 +352,7 @@ test_static_tuple_edges_and_random :: proc(t: ^testing.T) {
 check_tuple_array_equal :: proc(
 	t: ^testing.T,
 	label: string,
-	items: [2]Static_Tuple_Array_Items_2_Tuple,
+	items: [2]Static_Tuple_Array_Items_Tuple,
 	type_arr: []abi.Abi_Type,
 ) -> bool {
 	got, gerr := Static_tuple_array_encode(items)
@@ -386,11 +386,11 @@ test_static_tuple_array_edges_and_random :: proc(t: ^testing.T) {
 	type_arr := parse_types(t, names[:])
 	defer destroy_types(type_arr)
 
-	items_zero: [2]Static_Tuple_Array_Items_2_Tuple
+	items_zero: [2]Static_Tuple_Array_Items_Tuple
 	if !check_tuple_array_equal(t, "zero", items_zero, type_arr) {
 		return
 	}
-	items_max := [2]Static_Tuple_Array_Items_2_Tuple{
+	items_max := [2]Static_Tuple_Array_Items_Tuple{
 		{ok = true, level = mask_u256(max_u256(), 8)},
 		{ok = true, level = mask_u256(max_u256(), 8)},
 	}
@@ -421,9 +421,9 @@ test_static_tuple_array_edges_and_random :: proc(t: ^testing.T) {
 
 	rng: u64 = 0x9999_aaaa_bbbb_cccc
 	for _ in 0 ..< 1000 {
-		items: [2]Static_Tuple_Array_Items_2_Tuple
+		items: [2]Static_Tuple_Array_Items_Tuple
 		for i in 0 ..< 2 {
-			items[i] = Static_Tuple_Array_Items_2_Tuple{
+			items[i] = Static_Tuple_Array_Items_Tuple{
 				ok    = (next_u64(&rng) & 1) == 1,
 				level = mask_u256(random_u256(&rng), 8),
 			}
