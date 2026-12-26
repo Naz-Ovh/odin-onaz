@@ -3,6 +3,7 @@
 package canvas
 
 import "core:math"
+import "core:simd"
 
 // corners_sd_quadrant is the signed distance to a per-corner rounded
 // rectangle: the usual rounded-box distance with the radius of the
@@ -204,6 +205,99 @@ stroke_fast_corner :: #force_inline proc(c: ^Canvas, r: Rect, rad: i32, width, x
 	}
 }
 
+// stroke_rounded_rect_quadrant paints the default-state quadrant border
+// using cached corner masks when in range and straight-edge span fills.
+@(private)
+stroke_rounded_rect_quadrant :: proc(c: ^Canvas, r, bounds: Rect, corners: Corner_Radii, width: i32, color: Color) {
+	has_corners := corners.tl > 0 || corners.tr > 0 || corners.br > 0 || corners.bl > 0
+	use_cache := has_corners && width >= 1 && width <= CORNER_CACHE_MAX_W &&
+		i64(r.x) >= -(1 << 18) && i64(r.x) <= 1 << 18 &&
+		i64(r.y) >= -(1 << 18) && i64(r.y) <= 1 << 18 &&
+		r.w <= 1 << 18 && r.h <= 1 << 18 &&
+		(corners.tl <= CORNER_CACHE_MAX_R ||
+		 corners.tr <= CORNER_CACHE_MAX_R ||
+		 corners.br <= CORNER_CACHE_MAX_R ||
+		 corners.bl <= CORNER_CACHE_MAX_R)
+	use_avx2 := false
+	if use_cache {
+		corner_cache_ensure()
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			use_avx2 = span_cpu_has_avx2()
+		}
+	}
+	vx0 := bounds.x - r.x
+	vx1 := vx0 + bounds.w
+	vy1 := bounds.y + bounds.h
+	for y in bounds.y ..< vy1 {
+		ly := y - r.y
+		left_rad: i32
+		left_ry: i32
+		if ly < corners.tl {
+			left_rad, left_ry = corners.tl, ly
+		} else if ly >= r.h - corners.bl {
+			left_rad, left_ry = corners.bl, r.h - 1 - ly
+		}
+		right_rad: i32
+		right_ry: i32
+		if ly < corners.tr {
+			right_rad, right_ry = corners.tr, ly
+		} else if ly >= r.h - corners.br {
+			right_rad, right_ry = corners.br, r.h - 1 - ly
+		}
+		if left_rad > 0 {
+			lo, hi := max(vx0, 0), min(vx1, left_rad)
+			if use_cache && left_rad <= CORNER_CACHE_MAX_R {
+				if lo < hi {
+					mask_row := corner_border_row(left_rad, width, left_ry, false)
+					dst := c.pixels[int(y) * int(c.stride) + int(r.x + lo):][:int(hi - lo)]
+					span_blend_mask_avx(dst, mask_row[int(lo):int(hi)], color, use_avx2)
+				}
+			} else {
+				for lx in lo ..< hi {
+					stroke_fast_corner(c, r, left_rad, width, r.x + lx, y, color)
+				}
+			}
+		}
+		right_start := r.w - right_rad
+		if right_rad > 0 {
+			lo, hi := max(vx0, right_start), min(vx1, r.w)
+			if use_cache && right_rad <= CORNER_CACHE_MAX_R {
+				if lo < hi {
+					mask_row := corner_border_row(right_rad, width, right_ry, true)
+					dst := c.pixels[int(y) * int(c.stride) + int(r.x + lo):][:int(hi - lo)]
+					span_blend_mask_avx(dst, mask_row[int(lo - right_start):int(hi - right_start)], color, use_avx2)
+				}
+			} else {
+				for lx in lo ..< hi {
+					stroke_fast_corner(c, r, right_rad, width, r.x + lx, y, color)
+				}
+			}
+		}
+		mid_lo, mid_hi := max(vx0, left_rad), min(vx1, right_start)
+		if mid_lo >= mid_hi {
+			continue
+		}
+		if ly < width || ly >= r.h - width {
+			stroke_fast_span(c, r.x + mid_lo, y, mid_hi - mid_lo, color)
+			continue
+		}
+		has_l := ly >= corners.tl && ly < r.h - corners.bl
+		has_r := ly >= corners.tr && ly < r.h - corners.br
+		l_lo, l_hi := mid_lo, min(mid_hi, width)
+		r_lo, r_hi := max(mid_lo, r.w - width), mid_hi
+		if has_l && has_r && l_lo < l_hi && r_lo < r_hi && r_lo <= l_hi {
+			stroke_fast_span(c, r.x + min(l_lo, r_lo), y, max(l_hi, r_hi) - min(l_lo, r_lo), color)
+		} else {
+			if has_l && l_lo < l_hi {
+				stroke_fast_span(c, r.x + l_lo, y, l_hi - l_lo, color)
+			}
+			if has_r && r_lo < r_hi {
+				stroke_fast_span(c, r.x + r_lo, y, r_hi - r_lo, color)
+			}
+		}
+	}
+}
+
 // stroke_rounded_rect_corners draws an antialiased border inside a
 // rounded rectangle whose corners may each have a different radius.
 // Coverage is the band between the outer boundary and its inward
@@ -226,60 +320,32 @@ stroke_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, wi
 	fast := canvas_compositing_is_default(c)
 	maxr := max(max(corners.tl, corners.tr), max(corners.br, corners.bl))
 	quadrant := maxr <= min(r.w, r.h) / 2 && width <= min(r.w, r.h)
-	if fast && quadrant {
-		vx0 := bounds.x - r.x
-		vx1 := vx0 + bounds.w
-		vy1 := bounds.y + bounds.h
-		for y in bounds.y ..< vy1 {
-			ly := y - r.y
-			left_rad: i32
-			if ly < corners.tl {
-				left_rad = corners.tl
-			} else if ly >= r.h - corners.bl {
-				left_rad = corners.bl
+	if fast && quadrant && corners == {} {
+		src := u32(color)
+		opaque := (src >> 24) == 255
+		fill_edge :: #force_inline proc(c: ^Canvas, edge, bounds: Rect, src: u32, opaque: bool) {
+			b := intersect(edge, bounds)
+			if b.w <= 0 || b.h <= 0 {
+				return
 			}
-			right_rad: i32
-			if ly < corners.tr {
-				right_rad = corners.tr
-			} else if ly >= r.h - corners.br {
-				right_rad = corners.br
-			}
-			if left_rad > 0 {
-				lo, hi := max(vx0, 0), min(vx1, left_rad)
-				for lx in lo ..< hi {
-					stroke_fast_corner(c, r, left_rad, width, r.x + lx, y, color)
-				}
-			}
-			right_start := r.w - right_rad
-			if right_rad > 0 {
-				lo, hi := max(vx0, right_start), min(vx1, r.w)
-				for lx in lo ..< hi {
-					stroke_fast_corner(c, r, right_rad, width, r.x + lx, y, color)
-				}
-			}
-			mid_lo, mid_hi := max(vx0, left_rad), min(vx1, right_start)
-			if mid_lo >= mid_hi {
-				continue
-			}
-			if ly < width || ly >= r.h - width {
-				stroke_fast_span(c, r.x + mid_lo, y, mid_hi - mid_lo, color)
-				continue
-			}
-			has_l := ly >= corners.tl && ly < r.h - corners.bl
-			has_r := ly >= corners.tr && ly < r.h - corners.br
-			l_lo, l_hi := mid_lo, min(mid_hi, width)
-			r_lo, r_hi := max(mid_lo, r.w - width), mid_hi
-			if has_l && has_r && l_lo < l_hi && r_lo < r_hi && r_lo <= l_hi {
-				stroke_fast_span(c, r.x + min(l_lo, r_lo), y, max(l_hi, r_hi) - min(l_lo, r_lo), color)
+			if opaque {
+				span_fill_solid_rect(c.pixels, c.stride, b.x, b.y, b.w, b.h, src)
 			} else {
-				if has_l && l_lo < l_hi {
-					stroke_fast_span(c, r.x + l_lo, y, l_hi - l_lo, color)
-				}
-				if has_r && r_lo < r_hi {
-					stroke_fast_span(c, r.x + r_lo, y, r_hi - r_lo, color)
-				}
+				span_fill_over_rect(c.pixels, c.stride, b.x, b.y, b.w, b.h, src)
 			}
 		}
+		if i64(width) * 2 >= i64(r.w) || i64(width) * 2 >= i64(r.h) {
+			fill_edge(c, bounds, bounds, src, opaque)
+			return
+		}
+		fill_edge(c, {r.x, r.y, r.w, width}, bounds, src, opaque)
+		fill_edge(c, {r.x, r.y + r.h - width, r.w, width}, bounds, src, opaque)
+		fill_edge(c, {r.x, r.y + width, width, r.h - 2 * width}, bounds, src, opaque)
+		fill_edge(c, {r.x + r.w - width, r.y + width, width, r.h - 2 * width}, bounds, src, opaque)
+		return
+	}
+	if fast && quadrant {
+		stroke_rounded_rect_quadrant(c, r, bounds, corners, width, color)
 		return
 	}
 	vx0 := bounds.x - r.x

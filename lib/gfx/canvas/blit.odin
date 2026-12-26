@@ -15,29 +15,27 @@ blend_mask :: proc(c: ^Canvas, x, y: i32, mask: []u8, w, h, stride: i32, color: 
 		return
 	}
 	fast := canvas_compositing_is_default(c)
+	if fast {
+		use_avx2 := false
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			use_avx2 = span_cpu_has_avx2()
+		}
+		for py in bounds.y ..< bounds.y + bounds.h {
+			dst := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+			src := mask[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
+			span_blend_mask_avx(dst, src, color, use_avx2)
+		}
+		return
+	}
 	for py in bounds.y ..< bounds.y + bounds.h {
 		dst := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
 		src := mask[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
-		if fast {
-			for &pixel, i in dst {
-				cov := u32(src[i])
-				if cov == 0 {
-					continue
-				}
-				if cov == 255 && u32(color) >> 24 == 255 {
-					pixel = u32(color)
-				} else {
-					pixel = over(pixel, scale(u32(color), cov))
-				}
+		for i in 0 ..< len(dst) {
+			cov := u32(src[i])
+			if cov == 0 {
+				continue
 			}
-		} else {
-			for i in 0 ..< len(dst) {
-				cov := u32(src[i])
-				if cov == 0 {
-					continue
-				}
-				_ = composite_pixel(c, bounds.x + i32(i), py, u32(color), cov)
-			}
+			_ = composite_pixel(c, bounds.x + i32(i), py, u32(color), cov)
 		}
 	}
 }

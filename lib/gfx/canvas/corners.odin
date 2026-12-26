@@ -10,6 +10,7 @@
 package canvas
 
 import "core:math"
+import "core:simd"
 
 // Corner_Radii holds an independent radius for each corner.
 Corner_Radii :: struct {
@@ -175,6 +176,29 @@ fill_corner_overlap_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, lcx, lcy: 
 	}
 }
 
+// fill_corner_cached_or_span paints one corner row from the static mask
+// cache when eligible, falling back to fill_corner_span otherwise.
+@(private)
+fill_corner_cached_or_span :: #force_inline proc(
+	c: ^Canvas,
+	r: Rect,
+	y, lo, hi, rad, ry, origin: i32,
+	cx, cy: f32,
+	color: Color,
+	right, fast, use_cache, use_avx2: bool,
+) {
+	if lo >= hi {
+		return
+	}
+	if use_cache && rad > 0 && rad <= CORNER_CACHE_MAX_R {
+		mask_row := corner_fill_row(rad, ry, right)
+		dst := c.pixels[int(y) * int(c.stride) + int(r.x + lo):][:int(hi - lo)]
+		span_blend_mask_avx(dst, mask_row[int(lo - origin):int(hi - origin)], color, use_avx2)
+	} else {
+		fill_corner_span(c, r, y, lo, hi, cx, cy, rad, color, fast)
+	}
+}
+
 // fill_rounded_rect_corners composites a rectangle whose corners may
 // each have a different radius. Pixels outside every corner square are
 // filled in one pass per row span; pixels inside a corner square (two,
@@ -200,32 +224,49 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 		return
 	}
 	corners := clamped_corners(r, radii)
+	if corners == {} {
+		fill_rect(c, r, color)
+		return
+	}
 	fast := canvas_compositing_is_default(c)
+	use_cache := fast && r.w <= 1 << 20 && r.h <= 1 << 20 &&
+		((corners.tl > 0 && corners.tl <= CORNER_CACHE_MAX_R) ||
+		 (corners.tr > 0 && corners.tr <= CORNER_CACHE_MAX_R) ||
+		 (corners.br > 0 && corners.br <= CORNER_CACHE_MAX_R) ||
+		 (corners.bl > 0 && corners.bl <= CORNER_CACHE_MAX_R))
+	use_avx2 := false
+	if use_cache {
+		corner_cache_ensure()
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			use_avx2 = span_cpu_has_avx2()
+		}
+	}
 	x0 := bounds.x - r.x
 	x_hi := x0 + bounds.w
 	for y in bounds.y ..< bounds.y + bounds.h {
 		ly := y - r.y
 		left_rad: i32
+		left_ry: i32
 		left_cy: f32
 		if ly < corners.tl {
-			left_rad = corners.tl
-			left_cy = f32(corners.tl)
+			left_rad, left_ry, left_cy = corners.tl, ly, f32(corners.tl)
 		} else if ly >= r.h - corners.bl {
-			left_rad = corners.bl
-			left_cy = f32(r.h - corners.bl)
+			left_rad, left_ry, left_cy = corners.bl, r.h - 1 - ly, f32(r.h - corners.bl)
 		}
 		right_rad: i32
+		right_ry: i32
 		right_cy: f32
 		if ly < corners.tr {
-			right_rad = corners.tr
-			right_cy = f32(corners.tr)
+			right_rad, right_ry, right_cy = corners.tr, ly, f32(corners.tr)
 		} else if ly >= r.h - corners.br {
-			right_rad = corners.br
-			right_cy = f32(r.h - corners.br)
+			right_rad, right_ry, right_cy = corners.br, r.h - 1 - ly, f32(r.h - corners.br)
 		}
 		right_start := r.w - right_rad
 		if left_rad <= right_start {
-			fill_corner_span(c, r, y, x0, min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, color, fast)
+			fill_corner_cached_or_span(
+				c, r, y, x0, min(left_rad, x_hi), left_rad, left_ry, 0,
+				f32(left_rad), left_cy, color, false, fast, use_cache, use_avx2,
+			)
 			mid_lo := max(x0, left_rad)
 			mid_hi := min(right_start, x_hi)
 			if mid_lo < mid_hi {
@@ -235,7 +276,10 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 					fill_rect(c, {r.x + mid_lo, y, mid_hi - mid_lo, 1}, color)
 				}
 			}
-			fill_corner_span(c, r, y, max(x0, right_start), x_hi, f32(r.w - right_rad), right_cy, right_rad, color, fast)
+			fill_corner_cached_or_span(
+				c, r, y, max(x0, right_start), x_hi, right_rad, right_ry, right_start,
+				f32(r.w - right_rad), right_cy, color, true, fast, use_cache, use_avx2,
+			)
 		} else {
 			fill_corner_span(c, r, y, x0, min(right_start, x_hi), f32(left_rad), left_cy, left_rad, color, fast)
 			fill_corner_overlap_span(c, r, y, max(x0, right_start), min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, f32(r.w - right_rad), right_cy, right_rad, color, fast)
