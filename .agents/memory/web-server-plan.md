@@ -3,7 +3,7 @@
 Goal, in the owner's words (2026-12-19): a fully functional, super fast web framework, a library like Hono. Findings and acceptance criteria: [ono-audit.md](../Reports/ono-audit.md).
 
 - Work happens on branch `web-next` in its own worktree. `main` stays untouched until the owner agrees to a merge.
-- Workers: none. The owner asked to start no more Sonnet agents (2026-12-26), and approved the list below to be built without them (2026-12-27).
+- Workers (owner, 2026-12-27): Sonnet 5.5 with effort by need, and DeepSeek v4.1 flash 1214 through opencode. The lead picks the model for each task, reviews every change and makes the commits.
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
 - "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
 
