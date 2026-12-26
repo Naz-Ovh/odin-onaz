@@ -11,11 +11,11 @@ name  median_us  min_us  p99_us  painted_px  checksum  allocs  bytes
 Build and run from the repository root:
 
 ```sh
-odin build tools/bench_ui -collection:onaz=lib -o:speed -lto:thin -min-link-libs -out:/tmp/bench_ui
-/tmp/bench_ui -out:/tmp/ui_base.tsv
-/tmp/bench_ui -out:/tmp/ui_next.tsv
-/tmp/bench_ui -out:/tmp/ui_next.tsv -against:/tmp/ui_base.tsv
-/tmp/bench_ui -versus:/tmp/ui_old_binary -rounds:5 -filter:build/rows20
+odin build tools/bench_ui -collection:onaz=lib -o:speed -lto:thin -min-link-libs -out:build/.tmp/bench_ui
+build/.tmp/bench_ui -out:build/.tmp/ui_base.tsv
+build/.tmp/bench_ui -out:build/.tmp/ui_next.tsv
+build/.tmp/bench_ui -out:build/.tmp/ui_next.tsv -against:build/.tmp/ui_base.tsv
+build/.tmp/bench_ui -versus:build/.tmp/ui_old_binary -rounds:5 -filter:build/rows20
 ```
 
 Flags:

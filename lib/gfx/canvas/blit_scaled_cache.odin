@@ -1,10 +1,7 @@
-// Caller-owned LRU cache of pre-scaled ARGB32 images for onaz:gfx/canvas.
-//
-// Stores raw resampled premultiplied images keyed by source identity,
-// version, clamped source rect, source/target dimensions, and sampling
-// mode. Corner radii are applied at 1:1 blit time so cached entries are
-// shared across sharp and rounded draws and match uncached output
-// bit-for-bit.
+// Caller-owned LRU cache of pre-scaled premultiplied ARGB32 images.
+// An entry is keyed by source identity, version, clamped source rect,
+// both sizes and sampling mode. Corner radii are applied at blit time, so
+// sharp and rounded draws share an entry and match uncached output exactly.
 package canvas
 
 import "base:intrinsics"

@@ -1,9 +1,6 @@
-// SIMD A8 coverage mask blending kernels for onaz:gfx/canvas.
-//
-// Composites a row of A8 coverage values against a constant premultiplied
-// ARGB colour using SWAR arithmetic that matches scalar
-// over(dst, scale(u32(color), cov)) bit-for-bit for every input pixel,
-// colour, and coverage value.
+// SIMD kernels that blend a row of A8 coverage with a constant premultiplied
+// ARGB colour. The result equals scalar over(dst, scale(u32(color), cov)) for
+// every pixel, colour and coverage value.
 package canvas
 
 import "base:intrinsics"

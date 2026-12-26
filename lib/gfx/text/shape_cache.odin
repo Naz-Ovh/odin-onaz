@@ -1,12 +1,8 @@
-// Bounded CLOCK cache of shaped one-line runs: measure and draw
-// reuse the HarfBuzz/DirectWrite/CoreText result for an exact
-// (text bytes, pixel size, bold engine, font-set size) request.
-// Storage is a flat chunked arena owned by the engine; chunks
-// never move, so borrowed glyph slices stay valid until their
-// entry is evicted or the engine unloads. Pinned entries (runs
-// a caller is still using) are never evicted or reused. The
-// whole cache, including text bytes and metadata, is capped at
-// SHAPE_CACHE_BUDGET bytes.
+// Bounded CLOCK cache of shaped one-line runs, keyed by exact text bytes, pixel
+// size, bold engine and font-set size. Chunks of its arena never move, so a
+// borrowed glyph slice stays valid until its entry is evicted or the engine
+// unloads. Pinned entries are never evicted. Everything it stores, metadata
+// included, is capped at SHAPE_CACHE_BUDGET bytes.
 package text
 
 import "base:intrinsics"
@@ -403,15 +399,10 @@ shape_cache_unpin :: proc(e: ^Engine, id: i32) {
 	}
 }
 
-// Borrow safety: arena chunks are never reallocated, moved or
-// compacted, so a returned glyph slice stays at its address until
-// unload. Eviction only frees blocks of entries with pins == 0,
-// and shape_borrowed pins every borrowed entry. An insert made
-// while draw holds a line (shaping the ellipsis) therefore cannot
-// evict or reuse that line's block; uncached runs use separate
-// engine scratch slots, two covering the line and ellipsis pair.
-// shape_cache_evict_one drops one unpinned entry using CLOCK
-// (second-chance) replacement and returns the largest freed span.
+// shape_cache_evict_one drops one unpinned entry by CLOCK (second chance) and
+// returns the largest freed span. Borrow safety: chunks never move, and
+// shape_borrowed pins every borrowed entry, so an insert made while draw holds
+// a line cannot evict it. Uncached runs use separate engine scratch slots.
 @(private, require_results)
 shape_cache_evict_one :: proc(c: ^Shape_Cache) -> (evicted: bool, max_span: int) {
 	total := int(c.entry_chunk_count) << SHAPE_ENTRY_CHUNK_SHIFT

@@ -15,15 +15,11 @@ package ui
 // the row text (a view of buf or of caller-owned storage).
 List_Row_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 
-// List_Opts: row_height is logical px (<= 0 defaults to 24).
-// Selection-row style (paint_table.odin): style.bg is the
-// cursor-row fill (0 = theme.accent; a translucent value washes
-// over the surface), style.ink is the cursor-row text ink (0 =
-// accent_text, or normal ink when bg is set), style.border is the
-// optional left accent-marker colour (0 = no marker). Other Style
-// fields are ignored except font_size/font_weight (cell text) and
-// radius (the outer border radius). sel_marker_w is the marker
-// width in logical px (<= 0 = 3).
+// List_Opts: row_height is logical px (<= 0 means 24). Of style, only these count
+// (paint_table.odin): bg (cursor row, 0 = theme.accent), ink (its text, 0 =
+// accent_text, or normal ink when bg is set), border (left marker, 0 = none),
+// font_size and font_weight (cells) and radius (outer border). sel_marker_w is
+// the marker width in logical px (<= 0 means 3).
 List_Opts :: struct {
 	using common: Common_Opts,
 	row_height:   i32,

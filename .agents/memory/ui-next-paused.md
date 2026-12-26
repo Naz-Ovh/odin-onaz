@@ -2,7 +2,7 @@
 
 `ui-next` (31 commits, T1 to T13 and T14b) is in `main` since `2b5bda1`, with the owner's explicit yes. Nothing is pushed. New work starts from `main`. The table of single tasks is in the git history of this file.
 
-Run folder: `~/.local/state/orchestrator/odin-onaz-ui-20261225-2216` (worktrees `tree`, `t4` to `t7`, briefs in `prompts/`, measuring scripts and reference binaries in `base/`). The code of `main` equals the binary `t6/build/.tmp/cmp/bench_merge`: use it as the reference for the next speed-sensitive task.
+Run folder: `odin-onaz-ui-20261225-2216` in the owner's orchestrator state folder (worktrees `tree`, `t4` to `t7`, briefs in `prompts/`, measuring scripts and reference binaries in `base/`). The code of `main` equals the binary `t6/build/.tmp/cmp/bench_merge`: use it as the reference for the next speed-sensitive task.
 
 ## What is left
 | Work | State |

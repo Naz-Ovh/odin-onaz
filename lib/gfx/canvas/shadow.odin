@@ -1,10 +1,7 @@
-// Cached 9-slice A8 Gaussian drop shadows for onaz:gfx/canvas.
-//
-// Keeps a fixed 16-slot static BSS cache (~38 KiB, zero heap allocs)
-// of separable Gaussian corner and edge masks for rounded rectangles,
-// or of the whole mask of a shadow too small to slice. Oversized
-// radii/blurs and transformed draws fall back to a zero-allocation
-// exact separable Gaussian pass.
+// Cached 9-slice A8 Gaussian drop shadows. A fixed cache of 16 slots (about
+// 38 KiB static, no heap) holds corner and edge masks, or the whole mask of a
+// shadow too small to slice. Oversized radii or blurs and transformed draws
+// use an exact separable Gaussian pass that allocates nothing.
 package canvas
 
 import "base:intrinsics"

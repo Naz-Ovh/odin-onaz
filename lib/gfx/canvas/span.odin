@@ -1,12 +1,7 @@
-// Shared span kernels for onaz:gfx/canvas.
-//
-// One set of row kernels covers opaque fill, constant-colour
-// translucent fill, opaque copy and per-pixel translucent source
-// blend. Every rectangle, rounded-box straight edge, border straight
-// edge and bitmap row goes through these instead of its own loop.
-// The SIMD paths use SWAR on packed ARGB pixels so the per-channel
-// div255 rounding is bit-for-bit the scalar over() result for every
-// input colour, premultiplied or not.
+// Shared row kernels: opaque fill, constant translucent fill, opaque copy and
+// per-pixel translucent blend. Rectangles, straight edges and bitmap rows all
+// use them. The SIMD paths work on packed ARGB pixels, and their div255
+// rounding equals the scalar over() for every colour, premultiplied or not.
 package canvas
 
 import "base:intrinsics"
@@ -25,12 +20,10 @@ FILL_STREAM_MIN_BYTES :: 8 * 1024 * 1024
 @(private)
 FILL_STREAM_MIN_ROW_BYTES :: 512
 
-// span_sfence orders non-temporal stores before later reads by another
-// thread or process. Only amd64 emits non-temporal stores. The Odin
-// compiler lowers atomic_thread_fence(.Seq_Cst) on amd64 to the mfence
-// instruction (verified in the built binary: bytes 0f ae f0), a full
-// memory barrier that orders all prior stores, including weakly ordered
-// non-temporal/write-combining stores, before later loads and stores.
+// span_sfence orders non-temporal stores before later reads by another thread
+// or process. Only amd64 emits such stores. There atomic_thread_fence(.Seq_Cst)
+// becomes mfence (seen in the built binary: 0f ae f0), a full barrier that also
+// orders weakly ordered write-combining stores before later loads and stores.
 @(private)
 span_sfence :: proc() {
 	when ODIN_ARCH == .amd64 {
@@ -293,12 +286,10 @@ when ODIN_ARCH == .amd64 {
 	}
 }
 
-// span_fill_solid_rect fills a clipped rectangle, switching to
-// non-temporal stores for large areas on amd64 and fencing once after
-// all rows. Bounds: callers pass bounds clipped to the canvas and
-// canvas_make guarantees len(pixels) >= stride*height; x..x+w and
-// y..y+h are then inside that slice. Short rows use direct stores
-// rather than per-row kernel setup.
+// span_fill_solid_rect fills a clipped rectangle, with non-temporal stores for
+// large areas on amd64 and one fence after all rows. Bounds: callers clip to the
+// canvas, and canvas_make guarantees len(pixels) >= stride*height, so x..x+w and
+// y..y+h are inside the slice. Short rows use direct stores.
 @(private)
 span_fill_solid_rect :: proc(pixels: []u32, stride, x, y, w, h: i32, color: u32) #no_bounds_check {
 	if w <= 0 || h <= 0 {

@@ -298,16 +298,10 @@ stroke_rounded_rect_quadrant :: proc(c: ^Canvas, r, bounds: Rect, corners: Corne
 	}
 }
 
-// stroke_rounded_rect_corners draws an antialiased border inside a
-// rounded rectangle whose corners may each have a different radius.
-// Coverage is the band between the outer boundary and its inward
-// offset by width, matching stroke_rounded_rect. In the common
-// quadrant case straight edges are full-coverage spans and only the
-// radius-sized corner squares evaluate the SDF; other cases use the
-// exact previous corner-box scan. Coverage is bit-identical. The
-// compositing state is decided once, before the loops. Like the
-// previous implementation this ignores the canvas transform (the
-// SDF is in device space).
+// stroke_rounded_rect_corners draws an antialiased border whose corners may
+// have different radii. Coverage is the band between the outer boundary and
+// its inward offset by width. Straight edges are full-coverage spans, and only
+// the corner squares evaluate the SDF. The canvas transform is ignored.
 stroke_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, width: i32, color: Color) {
 	if r.w <= 0 || r.h <= 0 || width <= 0 || u32(color) >> 24 == 0 {
 		return

@@ -1,10 +1,7 @@
 #+build !js
-// Focus outline: a 2px ring 2px outside a control; a field takes a
-// green border and a 1px ring instead. Painted against the ancestor
-// clip, with prev-focus outset damage so
-// focus gain/loss/move/removal/scroll/disable/theme/cancel
-// transitions leave no ghost pixels. Incremental frames must
-// match forced-full frames pixel for pixel.
+// Focus outline: a 2px ring 2px outside a control; a field takes a green border
+// and a 1px ring instead. It is clipped to the ancestors, its old place is
+// repainted, and incremental frames must equal full frames pixel for pixel.
 package ui
 
 import "core:strings"
