@@ -11,6 +11,6 @@
 - [BLAKE3 and quantum-safe cryptography](blake3-and-quantum-safe.md) (owner): BLAKE3 yes; quantum-safe key exchange only in our TLS client; prepare Ethereum frame transactions and a signer slot.
 - [EVM and JSON speed work](evm-speed-finish-line.md): finished 2026-12-26; owner decisions and rules for night shifts.
 - [For the owner to review](owner-review.md): findings and parked work that need a yes or no.
-- [ui rebuild, merged](ui-next-paused.md) (2026-12-27): what is left, owner decisions, open questions and how to measure.
+- [ui rebuild, merged](ui-next-paused.md) (2026-12-27): what is parked, owner decisions, open questions and how to measure.
 - [scope-rule.md](scope-rule.md): what may change in a task, and why examples stay free of our own tooling
 - `llms.txt` and `llms-full.txt` (owner, 2026-12-27): only for the docs website, built by `just docs-gen`, and never in Git.
