@@ -9,6 +9,13 @@ import "core:sys/linux"
 @(private = "package")
 FD :: linux.Fd
 
+// Socket option level and name from <netinet/in.h>.
+@(private = "file")
+IPPROTO_IPV6 :: 41
+
+@(private = "file")
+IPV6_V6ONLY :: 26
+
 @(private = "package")
 Backend :: struct {
 	epoll, wake, timer: FD,
@@ -185,6 +192,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 		return 0, .System
 	}
 	if listening {
+		// An IPv6 listener also takes IPv4 clients, whatever the system default is.
+		if addr.family == .INET6 {
+			off: i32
+			if linux.setsockopt_base(sock, IPPROTO_IPV6, IPV6_V6ONLY, &off) != .NONE {
+				return 0, .System
+			}
+		}
 		if linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEADDR, &one) != .NONE ||
 		   (reuse && linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEPORT, &one) != .NONE) ||
 		   linux.bind(sock, &addr) != .NONE || linux.listen(sock, 4096) != .NONE {

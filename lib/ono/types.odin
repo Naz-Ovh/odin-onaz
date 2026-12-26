@@ -6,6 +6,7 @@ import "core:thread"
 import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
 import "onaz:net/http/parse"
+import "onaz:net/loop"
 
 Empty :: struct {}
 
@@ -182,4 +183,6 @@ Running_Server :: struct($State: typeid) {
 	loop_count: int,
 	allocator:  mem.Allocator,
 	started:    bool,
+	path:       string, // Unix socket path, valid until stop; empty for TCP, where port is set.
+	unix:       ^loop.Unix_Listener,
 }

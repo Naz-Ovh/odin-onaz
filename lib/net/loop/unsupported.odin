@@ -50,6 +50,35 @@ backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
 }
 
 @(private = "package", require_results)
+backend_unix_open :: proc(u: ^Unix_Listener, mode: os.Permissions) -> Error {
+	_, _ = u, mode
+	return .Unsupported
+}
+
+@(private = "package", require_results)
+backend_unix_unlink :: proc(u: ^Unix_Listener) -> Error {
+	_ = u
+	return .Unsupported
+}
+
+@(private = "package", require_results)
+backend_share :: proc(fd: FD) -> (FD, Error) {
+	_ = fd
+	return {}, .Unsupported
+}
+
+@(private = "package", require_results)
+backend_exclusive :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	_, _, _ = l, s, p
+	return .Unsupported
+}
+
+@(private = "package")
+backend_unwatch :: proc(l: ^Loop, p: ^Slot) {
+	_, _ = l, p
+}
+
+@(private = "package", require_results)
 backend_port :: proc(fd: FD) -> (int, Error) {
 	return 0, .Unsupported
 }

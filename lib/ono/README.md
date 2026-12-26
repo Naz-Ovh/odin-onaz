@@ -247,6 +247,19 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
   arenas, pooled pending requests, servers and slices.
 - `listen` is the blocking convenience wrapper.
+- `host` is an IPv4 or IPv6 address, or `"localhost"` (IPv4). `"::1"` and
+  `"[::1]"` mean the same. `""` and `"0.0.0.0"` serve IPv4 only. `"::"` serves
+  IPv6 and IPv4.
+- `start_unix(&app, path, loops, mode)` and `listen_unix` serve on a Unix
+  socket, for example behind a reverse proxy. `Running_Server.path` is set and
+  `port` is 0. `mode` is an `os.Permissions`; the default is `0o660`
+  (`os.perm(0o600)` builds another one). Put the proxy's user in the group of
+  the socket, or widen `mode`.
+- A leftover socket file is replaced. A socket that somebody serves gives
+  `.System`, and any other file gives `.Invalid`; both are left alone. `stop`
+  removes only the file this server made.
+- On Linux `loops` share one socket. Elsewhere one loop runs. Windows returns
+  `.Unsupported`.
 - Router supports up to `MAX_PARAMS` (8) params per route, strict trailing
   slashes, HEAD-to-GET fallback, and 405 with `Allow`.
 
@@ -260,6 +273,7 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
+| `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |

@@ -138,6 +138,7 @@ Server :: struct {
 	allocator:   mem.Allocator,
 	initialized: bool,
 	listening:   bool,
+	local_listener: bool, // Listens on a Unix socket, which has no port.
 }
 
 // Endpoint is re-exported for callers that only import this package.

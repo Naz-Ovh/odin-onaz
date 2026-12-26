@@ -75,6 +75,10 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 	configure_socket(sock) or_return
 	setsockopt_int(sock, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1) or_return
 	if listening {
+		// An IPv6 listener also takes IPv4 clients, whatever the system default is.
+		if family == .INET6 {
+			setsockopt_int(sock, c.int(posix.IPPROTO_IPV6), c.int(posix.IPV6_V6ONLY), 0) or_return
+		}
 		setsockopt_int(sock, posix.SOL_SOCKET, posix.SO_REUSEADDR, 1) or_return
 		if reuse {
 			setsockopt_int(sock, posix.SOL_SOCKET, SO_REUSEPORT, 1) or_return

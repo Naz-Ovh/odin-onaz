@@ -108,10 +108,27 @@ server_listen :: proc (s: ^Server, ep: net.Endpoint, reuse_port := false) -> loo
 	return .None
 }
 
+// server_listen_unix accepts from a listener made by loop.unix_open, which the caller closes
+// with loop.unix_close. On Linux several servers, one per thread, may share one listener.
+@(require_results)
+server_listen_unix :: proc (s: ^Server, listener: ^loop.Unix_Listener) -> loop.Error {
+	if s == nil || !s.initialized || s.listening {
+		return .Invalid
+	}
+	sock, err := loop.listen_shared(&s.lp, &s.ctx, listener)
+	if err != .None {
+		return err
+	}
+	s.listener = sock
+	s.listening = true
+	s.local_listener = true
+	return .None
+}
+
 // server_local_port reports the port bound by server_listen.
 @(require_results)
 server_local_port :: proc (s: ^Server) -> (int, loop.Error) {
-	if s == nil || !s.initialized || !s.listening {
+	if s == nil || !s.initialized || !s.listening || s.local_listener {
 		return 0, .Invalid
 	}
 	return loop.local_port(&s.lp, s.listener)

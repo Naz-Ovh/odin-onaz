@@ -67,6 +67,10 @@ creation, the example announces the change and uses `echo_pair` and
   POSIX Unix sockets. Unix sockets skip TCP options and use the local write
   path; on Windows and unsupported platforms these calls return
   `.Unsupported`.
+- `unix_open(path, mode)` returns a `Unix_Listener`: a listening socket that
+  no loop owns, plus the identity of its file. `listen_shared(loop, ctx, &u)`
+  accepts from it, `unix_unlink` removes the file, and `unix_close` removes the
+  file and closes the socket. See "Shared Unix listeners".
 - `socket_pair` creates two connected AF_UNIX stream sockets on the same
   loop. Both get asynchronous `on_open` callbacks and use the same epoll
   dispatch, receive buffer, bounded queue, deadlines and close handling.
@@ -124,6 +128,41 @@ creation, the example announces the change and uses `echo_pair` and
   the aligned header plus the aligned extension reservation. Include spare
   slots when budgeting. Allocator bookkeeping and kernel buffers are separate.
 
+## Shared Unix listeners
+
+`unix_open` prepares the path in this order, while holding a `flock` on the
+socket's directory:
+
+1. A path that is not a socket (also a symlink) is kept, and the result is
+   `.Invalid`.
+2. A socket that accepts a connection, or whose backlog is full, is kept, and
+   the result is `.System`.
+3. A socket that refuses connections is a leftover, and is removed.
+4. The new socket is bound, gets `mode` with `chmod`, and only then listens. No
+   client can connect before the rights are right.
+
+`unix_unlink` and `unix_close` remove the file only if its device and inode are
+still the ones `unix_open` made.
+
+The lock stops two starts, or a start and a stop, from interleaving. It is
+waited for at most about one second, then the call returns `.System`. A
+directory that cannot be opened is used without a lock. On macOS a live
+listener with a full backlog also refuses connections, so it is taken for a
+leftover.
+
+The path is kept as given. After the process changes its working directory, a
+relative path no longer finds the file, and the file stays.
+
+`listen_shared` gives the loop its own descriptor of the same socket. On Linux
+(`UNIX_SHARED`) it registers with `EPOLLEXCLUSIVE`, so one connection wakes one
+loop. The kernel chooses that loop, and the spread is uneven: a loop busy in a
+callback is passed over, but among idle loops some are picked far more often.
+On macOS, share one listener with one loop only. Windows returns
+`.Unsupported` from `unix_open`.
+
+Close a shared listener early with `close_shared`, not `close`. `loop_destroy`
+needs no special call.
+
 ## Backend and TLS boundary
 
 The compile-time backend owns descriptor types, setup, batched readiness,
@@ -175,7 +214,10 @@ post a nil-overlapped packet with `PostQueuedCompletionStatus`, coalesced
 under a mutex. Destruction closes every socket, then drains the port until
 no poll request is in flight before freeing the groups, AFD handles, port and
 the `WSAStartup` reference. Windows has no Unix socket backend here:
-`listen_unix` and `connect_unix` return `.Unsupported`.
+`listen_unix`, `connect_unix` and `unix_open` return `.Unsupported`.
+
+IPv6 listeners clear `IPV6_V6ONLY` on every backend, so `::` also accepts IPv4
+clients.
 
 Sockets are `WSASocketW` with `WSA_FLAG_OVERLAPPED`, set nonblocking with
 `ioctlsocket` `FIONBIO` and `TCP_NODELAY`. Listeners always take
@@ -248,6 +290,8 @@ FreeBSD `SO_NOSIGPIPE` value.
 | --- | --- |
 | loop.odin | Ownership, hooks, deferred jobs and lifecycle |
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
+| shared.odin | Unix listeners that several loops can accept from |
+| backend_linux_shared.odin, backend_darwin_shared.odin | Socket file rules, directory lock and listener sharing |
 | events.odin | Listen, connect, callbacks and deadline sweep |
 | write.odin | Bounded queue, cork, draining and shutdown |
 | sendfile.odin | Zero-copy file-to-socket streaming and TCP cork API |
@@ -260,7 +304,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | ffi_darwin.odin | Darwin socket option constants and integer setsockopt helper |
 | unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
-| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
+| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin, shared_linux_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |
 
 ## Verification

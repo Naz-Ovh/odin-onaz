@@ -18,7 +18,17 @@ foreign onaz_libsystem {
 		hdtr: rawptr,
 		flags: c.int,
 	) -> c.int ---
+
+	@(link_name = "flock")
+	darwin_flock :: proc(fd: posix.FD, operation: c.int) -> c.int ---
 }
+
+// flock operations from <sys/file.h>.
+@(private = "package")
+LOCK_EX :: c.int(0x02)
+
+@(private = "package")
+LOCK_NB :: c.int(0x04)
 
 // Darwin socket options and TCP corking options missing from core:sys/posix.
 // Values are from <sys/socket.h> and <netinet/tcp.h> on Darwin.

@@ -32,6 +32,7 @@ Loop_Worker :: struct($State: typeid) {
 	err:          loop.Error,
 	ready:        int,
 	running:      int,
+	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
 }
 
 @(private)
@@ -266,9 +267,13 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	}
 	err := server.server_init(&w.server, options, w.allocator)
 	if err == .None {
-		err = server.server_listen(&w.server, w.endpoint, w.reuse_port)
+		if w.unix != nil {
+			err = server.server_listen_unix(&w.server, w.unix)
+		} else {
+			err = server.server_listen(&w.server, w.endpoint, w.reuse_port)
+		}
 	}
-	if err == .None {
+	if err == .None && w.unix == nil {
 		port, perr := server.server_local_port(&w.server)
 		if perr != .None {
 			err = perr
@@ -307,26 +312,6 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		vmem.arena_destroy(&w.arena)
 		w.arena_ready = false
 	}
-}
-
-@(private)
-endpoint_from_host :: proc(host: string, port: int) -> (net.Endpoint, bool) {
-	if port < 0 || port > 65535 {
-		return {}, false
-	}
-	addr: net.IP4_Address
-	if len(host) == 0 || host == "0.0.0.0" {
-		addr = net.IP4_Any
-	} else if host == "localhost" {
-		addr = net.IP4_Loopback
-	} else {
-		parsed, ok := net.parse_ip4_address(host)
-		if !ok {
-			return {}, false
-		}
-		addr = parsed
-	}
-	return net.Endpoint{address = addr, port = port}, true
 }
 
 @(private)
@@ -431,7 +416,48 @@ first_bound_port :: proc(workers: []Loop_Worker($S)) -> int {
 	return 0
 }
 
+// launch_workers starts count loops, on unix when it is set and on ep otherwise, and returns
+// once every loop is ready. On failure it releases everything, unix included.
+@(private)
+launch_workers :: proc(
+	root: ^App($State),
+	ep: net.Endpoint,
+	unix: ^loop.Unix_Listener,
+	count: int,
+	reuse: bool,
+	allocator: mem.Allocator,
+) -> (Running_Server(State), loop.Error) {
+	workers := make([]Loop_Worker(State), count, allocator)
+	threads := make([]^thread.Thread, count, allocator)
+	init_workers(workers, root, ep, reuse, allocator)
+	for &w in workers {
+		w.unix = unix
+	}
+	rs := Running_Server(State){
+		app = root,
+		workers = workers,
+		threads = threads,
+		port = ep.port,
+		loop_count = count,
+		allocator = allocator,
+		started = true,
+		unix = unix,
+		path = loop.unix_path(unix),
+	}
+	spawn_workers(workers, threads)
+	failed, fail_err := wait_workers_ready(workers)
+	if failed {
+		stop(&rs)
+		return rs, fail_err
+	}
+	if rs.port == 0 {
+		rs.port = first_bound_port(workers)
+	}
+	return rs, .None
+}
+
 // start launches loop_count worker loops and returns once every loop is ready.
+// host is an IPv4 or IPv6 address or "localhost"; "::" also serves IPv4 clients.
 start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_Server(State), loop.Error) {
 	rs: Running_Server(State)
 	if a == nil {
@@ -458,34 +484,18 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	if allocator.procedure == nil {
 		allocator = context.allocator
 	}
-	workers := make([]Loop_Worker(State), count, allocator)
-	threads := make([]^thread.Thread, count, allocator)
-	init_workers(workers, root, ep, reuse, allocator)
-	rs = Running_Server(State){
-		app = root,
-		workers = workers,
-		threads = threads,
-		port = ep.port,
-		loop_count = count,
-		allocator = allocator,
-		started = true,
-	}
-	spawn_workers(workers, threads)
-	failed, fail_err := wait_workers_ready(workers)
-	if failed {
-		stop(&rs)
-		return rs, fail_err
-	}
-	if rs.port == 0 {
-		rs.port = first_bound_port(workers)
-	}
-	return rs, .None
+	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
 // stop signals every running loop and joins its worker thread.
 stop :: proc(rs: ^Running_Server($State)) {
 	if rs == nil || !rs.started {
 		return
+	}
+	// The file goes before the loops, so no new client queues on a closing server.
+	// A file left behind is replaced by the next start.
+	if rs.unix != nil {
+		_ = loop.unix_unlink(rs.unix)
 	}
 	for i in 0 ..< rs.loop_count {
 		if i >= len(rs.workers) {
@@ -507,6 +517,10 @@ stop :: proc(rs: ^Running_Server($State)) {
 			rs.threads[i] = nil
 		}
 	}
+	if rs.unix != nil {
+		_ = loop.unix_close(rs.unix) // Reports only the removal tried above.
+		free(rs.unix, rs.allocator)
+	}
 	delete(rs.workers, rs.allocator)
 	delete(rs.threads, rs.allocator)
 	rs^ = {}
@@ -519,12 +533,18 @@ listen :: proc(a: ^App($State), host: string, port: int, loops := 0) -> loop.Err
 	if err != .None {
 		return err
 	}
+	serve_until_exit(&rs)
+	return .None
+}
+
+// serve_until_exit waits for the first loop to end, then stops the rest.
+@(private)
+serve_until_exit :: proc(rs: ^Running_Server($State)) {
 	if len(rs.threads) > 0 && rs.threads[0] != nil {
 		t0 := rs.threads[0]
 		thread.join(t0)
 		thread.destroy(t0)
 		rs.threads[0] = nil
 	}
-	stop(&rs)
-	return .None
+	stop(rs)
 }

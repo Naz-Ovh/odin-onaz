@@ -90,6 +90,15 @@ connections retain no request-sized state.
   `Expect: 100-continue` is answered after `on_request` unless the handler
   already started a response.
 
+## Unix sockets
+
+Open the socket file with `loop.unix_open(path, mode)`, call
+`server_listen_unix(&s, &listener)` instead of `server_listen`, and call
+`loop.unix_close(&listener)` after `server_destroy`. On Linux several servers,
+one per thread, may listen on one listener. `server_local_port` returns
+`.Invalid` for such a server. See "Shared Unix listeners" in the
+`onaz:net/loop` README.
+
 ## Example
 
 `example/main.odin` starts four loop threads on the same endpoint with

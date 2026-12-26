@@ -58,6 +58,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 	if listening {
 		// Windows SO_REUSEADDR permits another process to hijack a bind.
 		// Keep exclusive ownership even when portable callers request reuse.
+		// An IPv6 listener also takes IPv4 clients; Windows defaults to IPv6 only.
+		if i32(addr.storage.ss_family) == i32(win.AF_INET6) {
+			off: i32
+			if win.setsockopt(sock, win.IPPROTO_IPV6, win.IPV6_V6ONLY, &off, size_of(off)) != 0 {
+				return {}, .System
+			}
+		}
 		one: i32 = 1
 		if win.setsockopt(sock, win.SOL_SOCKET, win.SO_EXCLUSIVEADDRUSE, &one, size_of(one)) != 0 ||
 		   win.bind(sock, &addr.storage, n) != 0 || win.listen(sock, 4096) != 0 {
@@ -79,6 +86,34 @@ backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
 	_ = path
 	_ = listening
 	return {}, .Unsupported
+}
+
+@(require_results)
+backend_unix_open :: proc(u: ^Unix_Listener, mode: os.Permissions) -> Error {
+	_, _ = u, mode
+	return .Unsupported
+}
+
+@(require_results)
+backend_unix_unlink :: proc(u: ^Unix_Listener) -> Error {
+	_ = u
+	return .Unsupported
+}
+
+@(require_results)
+backend_share :: proc(fd: FD) -> (FD, Error) {
+	_ = fd
+	return {}, .Unsupported
+}
+
+@(require_results)
+backend_exclusive :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	_, _, _ = l, s, p
+	return .Unsupported
+}
+
+backend_unwatch :: proc(l: ^Loop, p: ^Slot) {
+	_, _ = l, p
 }
 
 @(require_results)
