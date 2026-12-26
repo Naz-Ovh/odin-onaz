@@ -94,6 +94,7 @@ Layer_Info :: struct {
 Stack_Kind :: enum u8 {
 	Clip,
 	Layer,
+	Opacity,
 }
 
 @(private)
@@ -101,10 +102,12 @@ Stack_Entry :: struct {
 	clip:           canvas.Rect,
 	local_clip:     canvas.Rect,
 	offset:         [2]i32,
-	layer_index:    i32,
+	// .Layer: index into layers; .Opacity: first command of the group.
+	index:          i32,
 	kind:           Stack_Kind,
 	has_local_clip: bool,
 	input_shifted:  bool,
+	opacity:        u8,
 }
 
 // Frame is one recorded frame: a flat command byte blob, parallel
@@ -427,7 +430,7 @@ push_clip :: proc(l: ^List, rect: canvas.Rect) -> bool {
 		local_clip     = l.local_clip,
 		has_local_clip = l.has_local_clip,
 		input_shifted  = l.input_shifted,
-		layer_index    = -1,
+		index          = -1,
 	}
 	l.stack_depth += 1
 	if l.layer_depth == 0 {
@@ -512,7 +515,7 @@ push_layer_impl :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32, i
 		local_clip     = l.local_clip,
 		has_local_clip = l.has_local_clip,
 		input_shifted  = l.input_shifted,
-		layer_index    = i32(layer_idx),
+		index          = i32(layer_idx),
 	}
 	l.stack_depth += 1
 	l.layer_depth = new_depth
@@ -550,8 +553,8 @@ pop_layer :: proc(l: ^List) -> bool {
 	l.stack_depth -= 1
 	l.layer_depth -= 1
 	saved := l.stack[l.stack_depth]
-	if saved.layer_index >= 0 && int(saved.layer_index) < len(l.current.layers) {
-		l.current.layers[saved.layer_index].cmd_end = u32(frame_count(&l.current))
+	if saved.index >= 0 && int(saved.index) < len(l.current.layers) {
+		l.current.layers[saved.index].cmd_end = u32(frame_count(&l.current))
 	}
 	l.clip = saved.clip
 	l.offset = saved.offset

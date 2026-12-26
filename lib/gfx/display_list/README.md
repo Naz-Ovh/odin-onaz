@@ -89,6 +89,14 @@ main :: proc() {
   `push_clip` / `pop_clip` and `push_layer` / `pop_layer` share one
   stack; an unbalanced close or a pop of the wrong kind returns
   `Error.Unbalanced` from `changed` and forces a full repaint.
+- **Opacity.** `push_opacity(list, opacity)` / `pop_opacity` fade a group
+  of commands (255 = unchanged). They share the stack with clips and
+  layers, nest and multiply. `pop_opacity` scales the colour of each
+  command recorded in the group, so there is no offscreen layer: two
+  overlapping commands in a group show through each other. `Clear`,
+  `Image` and `Custom` commands keep their own opacity. Colour glyphs
+  (emoji) ignore the text colour, so they stay opaque until the group
+  reaches opacity 0.
 - **Layers.** `push_layer(list, key, rect, offset)` makes `rect` clipped
   to the current clip the visible area; commands inside store
   content-space coordinates, and `offset` translates them only when
