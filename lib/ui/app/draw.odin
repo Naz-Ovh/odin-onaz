@@ -15,17 +15,28 @@ Frame_Attempt :: struct {
 	err:       ui.Error,
 }
 
-// frame_attempt ticks, begins, prepares damage, builds, and ends
-// one ui frame on lease at host time now.
+// frame_attempt_ns ticks in ns, begins, prepares damage, builds,
+// and ends one ui frame on lease.
 @(private)
 @(require_results)
-frame_attempt :: proc(r: ^Runner, w: ^Window, lease: Frame_Lease, now: u64) -> Frame_Attempt {
-	_ = ui.context_tick(&w.ctx, now)
+frame_attempt_ns :: proc(r: ^Runner, w: ^Window, lease: Frame_Lease, tick_ns: u64, refresh_ns: u64 = 0) -> Frame_Attempt {
+	if refresh_ns > 0 {
+		ui.context_set_frame_interval_ns(&w.ctx, refresh_ns)
+	}
+	_ = ui.context_tick_ns(&w.ctx, tick_ns)
 	if err := ui.frame_begin(&w.ctx, lease.surface, w.logical_w, w.logical_h, lease.scale); err != nil {
 		return Frame_Attempt{committed = false, err = err}
 	}
 	prep_failed := !frame_prepare_damage(&w.target, &w.ctx, lease)
 	return finish_frame_attempt(r, w, prep_failed)
+}
+
+// frame_attempt ticks, begins, prepares damage, builds, and ends
+// one ui frame on lease at host time now (ms).
+@(private)
+@(require_results)
+frame_attempt :: proc(r: ^Runner, w: ^Window, lease: Frame_Lease, now: u64) -> Frame_Attempt {
+	return frame_attempt_ns(r, w, lease, now * 1_000_000, 0)
 }
 
 // finish_frame_attempt runs the build and frame_end for an open
@@ -109,7 +120,7 @@ report_frame_error :: proc(r: ^Runner, w: ^Window, err: ui.Error) {
 }
 
 @(private)
-draw_window :: proc(r: ^Runner, w: ^Window) {
+draw_window :: proc(r: ^Runner, w: ^Window, time_ns: u64 = 0, refresh_ns: u64 = 0) {
 	if !w.configured || w.phys_w <= 0 || w.phys_h <= 0 {
 		return
 	}
@@ -119,8 +130,8 @@ draw_window :: proc(r: ^Runner, w: ^Window) {
 		r.fatal = true
 		return
 	}
-	now := now_ms()
-	attempt := frame_attempt(r, w, lease, now)
+	tick_ns := time_ns if time_ns > 0 else now_ns()
+	attempt := frame_attempt_ns(r, w, lease, tick_ns, refresh_ns)
 	if !attempt.committed {
 		abort_failed_frame(r, w, lease, attempt.err)
 		return
@@ -137,7 +148,7 @@ draw_window :: proc(r: ^Runner, w: ^Window) {
 		r.fatal = true
 		return
 	}
-	retry := again || anim_wake_needed(&w.ctx, now_ms())
+	retry := again || anim_wake_needed_ns(&w.ctx, now_ns())
 	if attempt.err == nil {
 		clear_logged_error(r, w)
 		if retry {

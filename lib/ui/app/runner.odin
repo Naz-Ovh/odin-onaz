@@ -116,21 +116,21 @@ runner_destroy :: proc(r: ^Runner) {
 // all managed windows (-1 when idle, zero wakeups).
 @(require_results)
 runner_next_wait_ms :: proc(r: ^Runner, extra_deadline_ms: u64 = 0, has_extra := false) -> i32 {
-	return runner_next_wait_ms_at(r, now_ms(), extra_deadline_ms, has_extra)
+	return runner_next_wait_ms_at_ns(r, now_ns(), extra_deadline_ms * 1_000_000, has_extra)
 }
 
-// runner_next_wait_ms_at computes the wait timeout against an
-// explicit current clock (pure for tests and custom loops).
+// runner_next_wait_ms_at_ns computes the wait timeout against an
+// explicit nanosecond clock (pure for tests and custom loops).
 @(require_results)
 @(private)
-runner_next_wait_ms_at :: proc(r: ^Runner, current_ms: u64, extra_deadline_ms: u64 = 0, has_extra := false) -> i32 {
+runner_next_wait_ms_at_ns :: proc(r: ^Runner, current_ns: u64, extra_deadline_ns: u64 = 0, has_extra := false) -> i32 {
 	if r == nil {
 		return -1
 	}
-	earliest := extra_deadline_ms
+	earliest := extra_deadline_ns
 	found := has_extra
 	for w in r.windows {
-		if at, active := ui.context_next_frame_at(&w.ctx); active && (!found || at < earliest) {
+		if at, active := ui.context_next_frame_at_ns(&w.ctx); active && (!found || at < earliest) {
 			earliest = at
 			found = true
 		}
@@ -138,7 +138,15 @@ runner_next_wait_ms_at :: proc(r: ^Runner, current_ms: u64, extra_deadline_ms: u
 	if !found {
 		return -1
 	}
-	return wake_delay_ms(earliest, current_ms)
+	return wake_delay_ms_ns(earliest, current_ns)
+}
+
+// runner_next_wait_ms_at computes the wait timeout against an
+// explicit millisecond clock (backward-compatible wrapper).
+@(require_results)
+@(private)
+runner_next_wait_ms_at :: proc(r: ^Runner, current_ms: u64, extra_deadline_ms: u64 = 0, has_extra := false) -> i32 {
+	return runner_next_wait_ms_at_ns(r, current_ms * 1_000_000, extra_deadline_ms * 1_000_000, has_extra)
 }
 
 // clear_logged_error forgets the last logged error for w's handle.
@@ -167,11 +175,12 @@ step :: proc(r: ^Runner, timeout_override: i32 = -2) -> bool {
 		r.fatal = true
 		return false
 	}
-	now := now_ms()
+	tick_ns := now_ns()
+	now := tick_ns / 1_000_000
 	if len(batch) == 0 {
 		if wait_ms >= 0 {
 			for w in r.windows {
-				if ui.context_tick(&w.ctx, now) {
+				if ui.context_tick_ns(&w.ctx, tick_ns) {
 					request_frame(r, w)
 				}
 			}
@@ -180,7 +189,7 @@ step :: proc(r: ^Runner, timeout_override: i32 = -2) -> bool {
 		return !r.quit && !r.fatal
 	}
 	for w in r.windows {
-		_ = ui.context_tick(&w.ctx, now)
+		_ = ui.context_tick_ns(&w.ctx, tick_ns)
 	}
 	for ev in batch {
 		process_platform_event(r, ev, now)

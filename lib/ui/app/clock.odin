@@ -12,14 +12,34 @@ import ui "onaz:ui"
 // than waiting for a timer expiry.
 ANIM_IMMEDIATE_MS :: 16
 
-// now_ms returns the monotonic host clock in milliseconds.
+// now_ns returns the monotonic host clock in nanoseconds.
 @(require_results)
-now_ms :: proc() -> u64 {
+now_ns :: proc() -> u64 {
 	ns := time.tick_now()._nsec
 	if ns <= 0 {
 		return 0
 	}
-	return u64(ns / 1_000_000)
+	return u64(ns)
+}
+
+// now_ms returns the monotonic host clock in milliseconds.
+@(require_results)
+now_ms :: proc() -> u64 {
+	return now_ns() / 1_000_000
+}
+
+// wake_delay_ms_ns converts a nanosecond deadline to a
+// wait_events timeout in ms (ceil so we never spin early).
+@(require_results)
+wake_delay_ms_ns :: proc(at_ns: u64, current_ns: u64) -> i32 {
+	if at_ns <= current_ns {
+		return 0
+	}
+	d := (at_ns - current_ns + 999_999) / 1_000_000
+	if d > u64(max(i32)) {
+		return max(i32)
+	}
+	return i32(d)
 }
 
 // wake_delay_ms converts an absolute deadline to a wait_events
@@ -41,13 +61,13 @@ wake_delay_ms :: proc(at_ms: u64, current_ms: u64) -> i32 {
 // zero idle wakeups) when nothing is armed, else ms until earliest.
 @(require_results)
 next_wait_ms :: proc(ctxs: []^ui.Context, extra_deadline_ms: u64 = 0, has_extra := false) -> i32 {
-	earliest := extra_deadline_ms
+	earliest := extra_deadline_ms * 1_000_000
 	found := has_extra
 	for ctx in ctxs {
 		if ctx == nil {
 			continue
 		}
-		if at, active := ui.context_next_frame_at(ctx); active && (!found || at < earliest) {
+		if at, active := ui.context_next_frame_at_ns(ctx); active && (!found || at < earliest) {
 			earliest = at
 			found = true
 		}
@@ -55,16 +75,23 @@ next_wait_ms :: proc(ctxs: []^ui.Context, extra_deadline_ms: u64 = 0, has_extra 
 	if !found {
 		return -1
 	}
-	return wake_delay_ms(earliest, now_ms())
+	return wake_delay_ms_ns(earliest, now_ns())
+}
+
+// anim_wake_needed_ns reports whether ctx has an in-flight animation
+// whose next frame is due within one frame cadence (16 ms).
+@(require_results)
+anim_wake_needed_ns :: proc(ctx: ^ui.Context, current_ns: u64) -> bool {
+	if ctx == nil {
+		return false
+	}
+	at, active := ui.context_next_frame_at_ns(ctx)
+	return active && wake_delay_ms_ns(at, current_ns) <= ANIM_IMMEDIATE_MS
 }
 
 // anim_wake_needed reports whether ctx has an in-flight animation
 // whose next frame is due within one frame cadence (16 ms).
 @(require_results)
 anim_wake_needed :: proc(ctx: ^ui.Context, current_ms: u64) -> bool {
-	if ctx == nil {
-		return false
-	}
-	at, active := ui.context_next_frame_at(ctx)
-	return active && wake_delay_ms(at, current_ms) <= ANIM_IMMEDIATE_MS
+	return anim_wake_needed_ns(ctx, current_ms * 1_000_000)
 }

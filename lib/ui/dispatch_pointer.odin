@@ -497,17 +497,35 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	if capture_node(ctx) < 0 {
 		set_hover(ctx, hit)
 	}
-	scale_delta :: proc(ctx: ^Context, v: i32) -> i32 {
-		return i32(i64(v) * i64(ctx.scale) / 1000)
+	if hit != ctx.wheel_last_node || (ctx.anim_clock_set && ctx.wheel_last_ns > 0 && (ctx.anim_now_ns < ctx.wheel_last_ns || ctx.anim_now_ns - ctx.wheel_last_ns > 300 * NS_PER_MS)) {
+		ctx.wheel_rem_x = 0
+		ctx.wheel_rem_y = 0
 	}
-	dy := scale_delta(ctx, e.dy)
-	dx := scale_delta(ctx, e.dx)
+	raw_x := i64(e.dx_120) if e.dx_120 != 0 else i64(e.dx)
+	raw_y := i64(e.dy_120) if e.dy_120 != 0 else i64(e.dy)
 	// Shift+wheel scrolls horizontally: the vertical wheel
 	// delta rides the horizontal axis; no vertical movement
 	// happens on this event.
 	if .Shift in e.mods {
-		dx += dy
-		dy = 0
+		raw_x += raw_y
+		raw_y = 0
+	}
+	if (raw_x > 0 && ctx.wheel_rem_x < 0) || (raw_x < 0 && ctx.wheel_rem_x > 0) {
+		ctx.wheel_rem_x = 0
+	}
+	if (raw_y > 0 && ctx.wheel_rem_y < 0) || (raw_y < 0 && ctx.wheel_rem_y > 0) {
+		ctx.wheel_rem_y = 0
+	}
+	scale := i64(ctx.scale) if ctx.scale > 0 else 1000
+	tot_x := raw_x * scale + ctx.wheel_rem_x
+	dx := i32(tot_x / 1000)
+	ctx.wheel_rem_x = tot_x - i64(dx) * 1000
+	tot_y := raw_y * scale + ctx.wheel_rem_y
+	dy := i32(tot_y / 1000)
+	ctx.wheel_rem_y = tot_y - i64(dy) * 1000
+	ctx.wheel_last_node = hit
+	if ctx.anim_clock_set {
+		ctx.wheel_last_ns = ctx.anim_now_ns
 	}
 	if dx == 0 && dy == 0 {
 		return false
@@ -518,11 +536,12 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 		}
 	}
 	if hit >= 0 && ctx.nodes[hit].kind == .Number_Input {
-		if number_wheel(ctx, &ctx.nodes[hit], e.dy) {
+		n_dy := e.dy if e.dy != 0 else e.dy_120
+		if number_wheel(ctx, &ctx.nodes[hit], n_dy) {
 			return true
 		}
 	}
-	return wheel_bubble(ctx, hit, dx, dy)
+	return wheel_bubble(ctx, hit, dx, dy, e.precise)
 }
 
 on_window_focus :: proc(ctx: ^Context, e: Window_Focus) {

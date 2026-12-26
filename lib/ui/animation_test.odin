@@ -236,11 +236,122 @@ test_anim_clock_ignores_pointer_timestamp_drift :: proc(t: ^testing.T) {
 	// Simulate an OS pointer event whose clock is 5s ahead of context_tick.
 	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, time_ms = 6000}))
 	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = cx, y = cy, button = 1, time_ms = 6010}))
-	testing.expect_value(t, r.ctx.anim_now_ms, u64(1000))
+	testing.expect_value(t, r.ctx.anim_now_ns, u64(1000) * NS_PER_MS)
 	// Scrolling immediately after must ease on the host clock without stalling.
 	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy = 48}))
 	anim_frame(t, r, 1100, anim_scroll_draw)
 	testing.expect(t, r.ctx.nodes[view].scroll_y > 0, "scroll advances immediately on host clock")
 	anim_frame(t, r, 1200, anim_scroll_draw)
 	testing.expect_value(t, r.ctx.nodes[view].scroll_y, i32(48))
+}
+
+@(test)
+test_anim_144hz_sub_ms_smoothness :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_anim_enable(t, r, false)
+	step_ns := u64(6_944_444) // 144 Hz
+	base_ns := u64(1_000_000_000)
+	_ = context_tick_ns(&r.ctx, base_ns)
+	context_set_frame_interval_ns(&r.ctx, step_ns)
+	rig_frame(t, r, anim_scroll_draw)
+	view := find_id(&r.ctx, "aview")
+	testing.expect(t, view >= 0, "scroll view exists")
+	rect := r.ctx.nodes[view].c_rect
+	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = rect.x + 20, y = rect.y + 20, dy = 240}))
+	at_ns, active := context_next_frame_at_ns(&r.ctx)
+	testing.expect(t, active && at_ns == base_ns + step_ns, "144 Hz cadence reported in ns")
+	prev := r.ctx.nodes[view].scroll_y
+	for i in 1 ..= 6 {
+		_ = context_tick_ns(&r.ctx, base_ns + u64(i) * step_ns)
+		rig_frame(t, r, anim_scroll_draw)
+		cur := r.ctx.nodes[view].scroll_y
+		testing.expect(t, cur > prev, "every 144 Hz step advances monotonically")
+		prev = cur
+	}
+}
+
+@(test)
+test_anim_scroll_duration_distance_and_speed :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_anim_enable(t, r, false)
+	r.ctx.scale = 1000
+	e: Anim_Entry
+
+	// Short 1-notch scroll -> 200 ms.
+	r.ctx.anim_now_ns = 1_000 * NS_PER_MS
+	testing.expect_value(t, anim_scroll_duration_ns(&r.ctx, &e, 0, 120), u64(200) * NS_PER_MS)
+
+	// Reset gap (>250 ms) so distance curve applies cleanly.
+	r.ctx.anim_now_ns = 2_000 * NS_PER_MS
+	testing.expect_value(t, anim_scroll_duration_ns(&r.ctx, &e, 0, 480), u64(100) * NS_PER_MS)
+
+	// Midpoint 300 px -> 150 ms.
+	r.ctx.anim_now_ns = 3_000 * NS_PER_MS
+	testing.expect_value(t, anim_scroll_duration_ns(&r.ctx, &e, 0, 300), u64(150) * NS_PER_MS)
+
+	// Rapid wheel ticks (40 ms apart) tighten duration toward 2 * avg_dt = 80 ms.
+	e = {}
+	r.ctx.anim_now_ns = 4_000 * NS_PER_MS
+	_ = anim_scroll_duration_ns(&r.ctx, &e, 0, 120)
+	r.ctx.anim_now_ns = 4_040 * NS_PER_MS
+	d1 := anim_scroll_duration_ns(&r.ctx, &e, 0, 120)
+	r.ctx.anim_now_ns = 4_080 * NS_PER_MS
+	d2 := anim_scroll_duration_ns(&r.ctx, &e, 0, 120)
+	testing.expect_value(t, d1, u64(80) * NS_PER_MS)
+	testing.expect_value(t, d2, u64(80) * NS_PER_MS)
+
+	// Extremely rapid ticks (10 ms apart) clamp at 50 ms floor.
+	e = {}
+	r.ctx.anim_now_ns = 5_000 * NS_PER_MS
+	_ = anim_scroll_duration_ns(&r.ctx, &e, 0, 120)
+	r.ctx.anim_now_ns = 5_010 * NS_PER_MS
+	testing.expect_value(t, anim_scroll_duration_ns(&r.ctx, &e, 0, 120), u64(50) * NS_PER_MS)
+}
+
+@(test)
+test_wheel_fractional_v120_flip_and_precise :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_anim_enable(t, r, false)
+	// Use 1.25x scale so dy_120 = 15 yields fractional device px (18.75 px each).
+	_ = context_tick_ns(&r.ctx, 1_000 * NS_PER_MS)
+	testing.expect(t, frame_begin(&r.ctx, canvas.canvas_make(r.pixels, 200, 200, 200), 160, 160, 1250) == nil, "begin 1.25x")
+	anim_scroll_draw(r)
+	committed, _ := frame_end(&r.ctx)
+	testing.expect(t, committed, "commit 1.25x")
+	if context_needs_ack(&r.ctx) {
+		_ = context_present_ack(&r.ctx, true)
+	}
+	view := find_id(&r.ctx, "aview")
+	testing.expect(t, view >= 0, "scroll view exists")
+	rect := r.ctx.nodes[view].c_rect
+	cx, cy := rect.x + 20, rect.y + 20
+	for _ in 0 ..< 8 {
+		_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy_120 = 15}))
+	}
+	// Land the eased scroll flight at 1.25x: 8 * 15 * 1.25 = exact 150 device px.
+	_ = context_tick_ns(&r.ctx, 2_000 * NS_PER_MS)
+	testing.expect(t, frame_begin(&r.ctx, canvas.canvas_make(r.pixels, 200, 200, 200), 160, 160, 1250) == nil, "begin land 1.25x")
+	anim_scroll_draw(r)
+	committed2, _ := frame_end(&r.ctx)
+	testing.expect(t, committed2, "commit land 1.25x")
+	if context_needs_ack(&r.ctx) {
+		_ = context_present_ack(&r.ctx, true)
+	}
+	testing.expect_value(t, r.ctx.nodes[view].scroll_y, i32(150))
+
+	// Direction flip clears fractional remainder immediately.
+	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy_120 = 15}))
+	testing.expect(t, r.ctx.wheel_rem_y > 0, "fractional remainder accumulated")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy_120 = -15}))
+	testing.expect(t, r.ctx.wheel_rem_y < 0, "direction flip replaced remainder with negative fraction")
+
+	// precise = true moves immediately without ease-out animation.
+	before := r.ctx.nodes[view].scroll_y
+	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy = 20, precise = true}))
+	testing.expect_value(t, r.ctx.nodes[view].scroll_y, before + 25)
+	_, active := context_next_frame_at_ns(&r.ctx)
+	testing.expect(t, !active, "precise touchpad scroll leaves no animation running")
 }

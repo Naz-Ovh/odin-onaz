@@ -353,10 +353,15 @@ Context :: struct {
 	// binding plus the injected host clock. The clock is
 	// unset until the first context_tick, which keeps
 	// single-frame snapshot renders settled.
-	anims:           []Anim_Entry,
-	reduced_motion:  bool,
-	anim_clock_set:  bool,
-	anim_now_ms:     u64,
+	anims:                  []Anim_Entry,
+	reduced_motion:         bool,
+	anim_clock_set:         bool,
+	anim_now_ns:            u64,
+	anim_frame_interval_ns: u64,
+	wheel_rem_x:            i64,
+	wheel_rem_y:            i64,
+	wheel_last_ns:          u64,
+	wheel_last_node:        i32,
 	// Accessibility snapshot state (a11y.odin): bindings plus
 	// the live counts. All zero/inert while a11y_enabled is
 	// false, which is the default for every existing host.
@@ -620,6 +625,7 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.hover_idx = -1
 	ctx.drag_col = -1
 	ctx.last_click_idx = -1
+	ctx.wheel_last_node = -1
 	ctx.double_click_ms = cfg.double_click_ms if cfg.double_click_ms > 0 else DEFAULT_DOUBLE_CLICK_MS
 	ctx.double_click_dist = cfg.double_click_dist if cfg.double_click_dist > 0 else DEFAULT_DOUBLE_CLICK_DIST
 	ctx.anims = cfg.anims
@@ -713,6 +719,7 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
 	ctx.drag_col = -1
 	ctx.last_click_idx = -1
+	ctx.wheel_last_node = -1
 	init_slab(ctx)
 }
 

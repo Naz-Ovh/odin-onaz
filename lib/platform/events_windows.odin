@@ -16,14 +16,33 @@ import win "core:sys/windows"
 
 @(private, require_results)
 synthesize_frames :: proc(b: ^Windows_Backend) -> int {
+	if !any_frame_wanted(b) {
+		return 0
+	}
+	compositor_clock_refresh(&b.comp_clock)
+	now_ns := compositor_now_ns(&b.comp_clock)
+	if b.comp_clock.next_frame_ns > now_ns {
+		return 0
+	}
+	refresh_ns := b.comp_clock.comp_refresh_ns
+	target_ns := predict_present_ns(now_ns, b.comp_clock.comp_last_ns, refresh_ns, 0)
 	pushed := 0
 	for i in 0 ..< WIN_MAX_WINDOWS {
 		w := &b.windows[i]
 		if w.occupied && w.frame_wanted && w.configured && !w.destroying {
 			w.frame_wanted = false
-			_ = queue_push(b, Event(Frame{window = w.handle, time_ms = message_time_ms()}))
+			_ = queue_push(b, Event(Frame{
+				window = w.handle,
+				time_ms = target_ns / 1_000_000,
+				time_ns = target_ns,
+				refresh_ns = refresh_ns,
+			}))
 			pushed += 1
 		}
+	}
+	if pushed > 0 {
+		period := refresh_ns if refresh_ns > 0 else DEFAULT_REFRESH_NS
+		b.comp_clock.next_frame_ns = target_ns if target_ns > now_ns else sat_add_u64(now_ns, period)
 	}
 	return pushed
 }
@@ -129,6 +148,7 @@ wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 				}
 			}
 		}
+		wait_ms = compositor_wait_timeout_ms(b, wait_ms)
 		result := MsgWaitForMultipleObjectsEx(n_handles, handle_ptr, wait_ms, win.QS_ALLINPUT, MWMO_INPUTAVAILABLE)
 		if result == win.WAIT_FAILED {
 			return nil, Platform_Error.Os_Failed

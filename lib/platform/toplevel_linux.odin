@@ -474,6 +474,12 @@ handle_wire_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	if oidx := output_idx_for_object(b, ev.object); oidx >= 0 {
 		return output_event(b, &b.outputs[oidx], ev)
 	}
+	if b.presentation != 0 && ev.object == b.presentation {
+		return presentation_event(b, ev)
+	}
+	if fslot := pres_feedback_find(b, ev.object); fslot >= 0 {
+		return presentation_feedback_event(b, fslot, ev)
+	}
 	// Buffer releases (opcode 0) share their opcode with the
 	// configure events, so only a real pool buffer object is a
 	// release; anything else falls through to surface handling.

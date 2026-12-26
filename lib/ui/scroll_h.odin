@@ -177,8 +177,9 @@ h_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
 // wheel_bubble is the nested-scroll hand-off: innermost first,
 // each area consumes what it can on both axes independently;
 // any remainder after the chain is unconsumed (host chrome).
+// When precise is true, deltas apply directly for 1:1 tracking.
 // Returns true when anything moved.
-wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
+wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32, precise := false) -> bool {
 	moved_any := false
 	rdx, rdy := dx, dy
 	for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
@@ -187,15 +188,24 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 			continue
 		}
 		if n.kind == .List || n.kind == .Table || n.kind == .Tree_View {
-			bx, by := anim_scroll_pos(ctx, n)
+			bx, by := n.scroll_x, n.scroll_y
+			if !precise {
+				bx, by = anim_scroll_pos(ctx, n)
+			}
 			if rdy != 0 {
 				mxx := lt_max_scroll(ctx, n)
 				if mxx > 0 {
 					want := clamp(by + rdy, 0, mxx)
 					rdy -= want - by
 					if want != by {
-						anim_scroll_set(ctx, n, bx, want)
-						bx, by = anim_scroll_pos(ctx, n)
+						if precise {
+							anim_scroll_cancel(ctx, n)
+							n.scroll_x, n.scroll_y = bx, want
+							by = want
+						} else {
+							anim_scroll_set(ctx, n, bx, want)
+							bx, by = anim_scroll_pos(ctx, n)
+						}
 						moved_any = true
 					}
 				}
@@ -206,7 +216,12 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 					want := clamp(bx + rdx, 0, mxx)
 					rdx -= want - bx
 					if want != bx {
-						anim_scroll_set(ctx, n, want, by)
+						if precise {
+							anim_scroll_cancel(ctx, n)
+							n.scroll_x, n.scroll_y = want, by
+						} else {
+							anim_scroll_set(ctx, n, want, by)
+						}
 						moved_any = true
 					}
 				}
@@ -226,13 +241,22 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 		if n.kind != .Scroll_Area {
 			continue
 		}
-		bx, by := anim_scroll_pos(ctx, n)
+		bx, by := n.scroll_x, n.scroll_y
+		if !precise {
+			bx, by = anim_scroll_pos(ctx, n)
+		}
 		if rdy != 0 && n.content_h > n.c_rect.h {
 			want := clamp(by + rdy, 0, n.content_h - n.c_rect.h)
 			rdy -= want - by
 			if want != by {
-				anim_scroll_set(ctx, n, bx, want)
-				bx, by = anim_scroll_pos(ctx, n)
+				if precise {
+					anim_scroll_cancel(ctx, n)
+					n.scroll_x, n.scroll_y = bx, want
+					by = want
+				} else {
+					anim_scroll_set(ctx, n, bx, want)
+					bx, by = anim_scroll_pos(ctx, n)
+				}
 				moved_any = true
 			}
 		}
@@ -240,7 +264,12 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 			want := clamp(bx + rdx, 0, n.content_w - n.c_rect.w)
 			rdx -= want - bx
 			if want != bx {
-				anim_scroll_set(ctx, n, want, by)
+				if precise {
+					anim_scroll_cancel(ctx, n)
+					n.scroll_x, n.scroll_y = want, by
+				} else {
+					anim_scroll_set(ctx, n, want, by)
+				}
 				moved_any = true
 			}
 		}
@@ -249,11 +278,6 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 		}
 	}
 	if moved_any {
-		for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
-			n := &ctx.nodes[idx]
-			if n.kind == .Scroll_Area || n.kind == .List || n.kind == .Table || n.kind == .Text_Area || n.kind == .Tree_View {
-			}
-		}
 		return true
 	}
 	return false

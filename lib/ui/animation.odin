@@ -59,6 +59,16 @@ ANIM_FOCUS_MS :: 160
 ANIM_SCROLL_MS :: 200
 ANIM_FRAME_MS :: 16
 
+NS_PER_MS :: u64(1_000_000)
+ANIM_COLOR_NS :: u64(ANIM_COLOR_MS) * NS_PER_MS
+ANIM_SWITCH_NS :: u64(ANIM_SWITCH_MS) * NS_PER_MS
+ANIM_FOCUS_NS :: u64(ANIM_FOCUS_MS) * NS_PER_MS
+ANIM_SCROLL_NS :: u64(ANIM_SCROLL_MS) * NS_PER_MS
+ANIM_SCROLL_MIN_NS :: u64(100) * NS_PER_MS
+ANIM_SCROLL_SPEED_MIN_NS :: u64(50) * NS_PER_MS
+ANIM_SCROLL_REPEAT_GAP_NS :: u64(250) * NS_PER_MS
+ANIM_FRAME_NS :: u64(ANIM_FRAME_MS) * NS_PER_MS
+
 // Anim_Entry is one node's transition state in the side pool.
 // used=false is a free slot. *_from/*_to are scalar transition
 // endpoints (0..1 amounts: hover, press, switch position,
@@ -87,11 +97,15 @@ Anim_Entry :: struct {
 	focus_to:    f32,
 	focus_start: u64,
 
-	scroll_from_x: i32,
-	scroll_from_y: i32,
-	scroll_to_x:   i32,
-	scroll_to_y:   i32,
-	scroll_start:  u64,
+	scroll_from_x:        i32,
+	scroll_from_y:        i32,
+	scroll_to_x:          i32,
+	scroll_to_y:          i32,
+	scroll_start:         u64,
+	scroll_dur_ns:        u64,
+	scroll_last_input_ns: u64,
+	scroll_intervals_ns:  [3]u64,
+	scroll_interval_n:    u8,
 }
 
 // anim_ease_out_cubic maps linear t in [0,1] to an ease-out
@@ -128,13 +142,13 @@ anim_scalar :: proc(ctx: ^Context, from: f32, to: f32, start: u64, dur: u64) -> 
 	if !anim_smooths(ctx) || dur == 0 {
 		return to
 	}
-	if ctx.anim_now_ms <= start {
+	if ctx.anim_now_ns <= start {
 		return from
 	}
-	if ctx.anim_now_ms - start >= dur {
+	if ctx.anim_now_ns - start >= dur {
 		return to
 	}
-	t := f32(ctx.anim_now_ms-start) / f32(dur)
+	t := f32(f64(ctx.anim_now_ns - start) / f64(dur))
 	return from + (to - from) * anim_ease_out_cubic(t)
 }
 
@@ -142,7 +156,7 @@ anim_scalar_active :: proc(ctx: ^Context, from: f32, to: f32, start: u64, dur: u
 	if !anim_smooths(ctx) || from == to || dur == 0 {
 		return false
 	}
-	return ctx.anim_now_ms >= start && ctx.anim_now_ms - start < dur
+	return ctx.anim_now_ns >= start && ctx.anim_now_ns - start < dur
 }
 
 // blend_color lerps two premultiplied ARGB colours per channel
@@ -267,7 +281,7 @@ anim_retarget :: proc(ctx: ^Context, from: ^f32, to: ^f32, start: ^u64, desired:
 	}
 	from^ = anim_scalar(ctx, from^, to^, start^, dur)
 	to^ = desired
-	start^ = ctx.anim_now_ms
+	start^ = ctx.anim_now_ns
 	if ctx.reduced_motion || !ctx.anim_clock_set {
 		from^ = desired
 	}
@@ -303,15 +317,15 @@ anim_snap_completed :: proc(ctx: ^Context, e: ^Anim_Entry) {
 		return
 	}
 	snap :: proc(ctx: ^Context, from: ^f32, to: ^f32, start: u64, dur: u64, e: ^Anim_Entry) {
-		if from^ != to^ && dur > 0 && ctx.anim_now_ms >= start + dur {
+		if from^ != to^ && dur > 0 && ctx.anim_now_ns >= start && ctx.anim_now_ns - start >= dur {
 			from^ = to^
 			e.dirty = true
 		}
 	}
-	snap(ctx, &e.hover_from, &e.hover_to, e.hover_start, ANIM_COLOR_MS, e)
-	snap(ctx, &e.press_from, &e.press_to, e.press_start, ANIM_COLOR_MS, e)
-	snap(ctx, &e.switch_from, &e.switch_to, e.switch_start, ANIM_SWITCH_MS, e)
-	snap(ctx, &e.focus_from, &e.focus_to, e.focus_start, ANIM_FOCUS_MS, e)
+	snap(ctx, &e.hover_from, &e.hover_to, e.hover_start, ANIM_COLOR_NS, e)
+	snap(ctx, &e.press_from, &e.press_to, e.press_start, ANIM_COLOR_NS, e)
+	snap(ctx, &e.switch_from, &e.switch_to, e.switch_start, ANIM_SWITCH_NS, e)
+	snap(ctx, &e.focus_from, &e.focus_to, e.focus_start, ANIM_FOCUS_NS, e)
 }
 
 anim_sync_node :: proc(ctx: ^Context, idx: i32) {
@@ -340,8 +354,8 @@ anim_sync_node :: proc(ctx: ^Context, idx: i32) {
 	}
 	anim_snap_completed(ctx, e)
 	if color_kind {
-		anim_retarget(ctx, &e.hover_from, &e.hover_to, &e.hover_start, hover_to, ANIM_COLOR_MS)
-		anim_retarget(ctx, &e.press_from, &e.press_to, &e.press_start, press_to, ANIM_COLOR_MS)
+		anim_retarget(ctx, &e.hover_from, &e.hover_to, &e.hover_start, hover_to, ANIM_COLOR_NS)
+		anim_retarget(ctx, &e.press_from, &e.press_to, &e.press_start, press_to, ANIM_COLOR_NS)
 	} else {
 		e.hover_from, e.hover_to = hover_to, hover_to
 		e.press_from, e.press_to = press_to, press_to
@@ -350,11 +364,11 @@ anim_sync_node :: proc(ctx: ^Context, idx: i32) {
 		if n.c_disabled {
 			e.switch_from, e.switch_to = switch_to, switch_to
 		} else {
-			anim_retarget(ctx, &e.switch_from, &e.switch_to, &e.switch_start, switch_to, ANIM_SWITCH_MS)
+			anim_retarget(ctx, &e.switch_from, &e.switch_to, &e.switch_start, switch_to, ANIM_SWITCH_NS)
 		}
 	}
 	if focusable_kind(kind) {
-		anim_retarget(ctx, &e.focus_from, &e.focus_to, &e.focus_start, focus_to, ANIM_FOCUS_MS)
+		anim_retarget(ctx, &e.focus_from, &e.focus_to, &e.focus_start, focus_to, ANIM_FOCUS_NS)
 	}
 	if e.scroll_on {
 		anim_sync_scroll(ctx, n, e)
@@ -374,18 +388,20 @@ anim_sync :: proc(ctx: ^Context) {
 	}
 }
 
+anim_scroll_dur :: proc(e: ^Anim_Entry) -> u64 {
+	return e.scroll_dur_ns if e.scroll_dur_ns > 0 else ANIM_SCROLL_NS
+}
+
 anim_entry_active :: proc(ctx: ^Context, e: ^Anim_Entry) -> bool {
 	if e.scroll_on {
 		return true
 	}
-	return anim_scalar_active(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_MS) ||
-		anim_scalar_active(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_MS) ||
-		anim_scalar_active(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_MS) ||
-		anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_MS)
+	return anim_scalar_active(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_NS) ||
+		anim_scalar_active(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_NS) ||
+		anim_scalar_active(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_NS) ||
+		anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_NS)
 }
 
-// anim_next_deadline returns the earliest end time among
-// in-flight transitions, without the frame cadence cap.
 anim_next_deadline :: proc(ctx: ^Context) -> (u64, bool) {
 	earliest: u64
 	found := false
@@ -400,20 +416,20 @@ anim_next_deadline :: proc(ctx: ^Context) -> (u64, bool) {
 		if !e.used || anim_entry_dead(ctx, e) {
 			continue
 		}
-		if anim_scalar_active(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_MS) {
-			consider(e.hover_start + ANIM_COLOR_MS, &earliest, &found)
+		if anim_scalar_active(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_NS) {
+			consider(e.hover_start + ANIM_COLOR_NS, &earliest, &found)
 		}
-		if anim_scalar_active(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_MS) {
-			consider(e.press_start + ANIM_COLOR_MS, &earliest, &found)
+		if anim_scalar_active(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_NS) {
+			consider(e.press_start + ANIM_COLOR_NS, &earliest, &found)
 		}
-		if anim_scalar_active(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_MS) {
-			consider(e.switch_start + ANIM_SWITCH_MS, &earliest, &found)
+		if anim_scalar_active(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_NS) {
+			consider(e.switch_start + ANIM_SWITCH_NS, &earliest, &found)
 		}
-		if anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_MS) {
-			consider(e.focus_start + ANIM_FOCUS_MS, &earliest, &found)
+		if anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_NS) {
+			consider(e.focus_start + ANIM_FOCUS_NS, &earliest, &found)
 		}
 		if e.scroll_on {
-			consider(e.scroll_start + ANIM_SCROLL_MS, &earliest, &found)
+			consider(e.scroll_start + anim_scroll_dur(e), &earliest, &found)
 		}
 	}
 	return earliest, found
@@ -430,8 +446,6 @@ anim_damage_active :: proc(ctx: ^Context) {
 		if !e.used || anim_entry_dead(ctx, e) {
 			continue
 		}
-		focus_active := anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_MS)
-		_ = focus_active
 		if !e.dirty && !anim_entry_active(ctx, e) {
 			continue
 		}
@@ -440,43 +454,43 @@ anim_damage_active :: proc(ctx: ^Context) {
 	}
 }
 
-// anim_set_clock advances the injected clock (monotonic: a
-// backwards timestamp is ignored, never rewinds a flight).
-anim_set_clock :: proc(ctx: ^Context, now_ms: u64) {
-	if ctx.anim_clock_set && now_ms < ctx.anim_now_ms {
+anim_set_clock_ns :: proc(ctx: ^Context, now_ns: u64) {
+	if ctx.anim_clock_set && now_ns < ctx.anim_now_ns {
 		return
 	}
-	ctx.anim_now_ms = now_ms
+	ctx.anim_now_ns = now_ns
 	ctx.anim_clock_set = true
 }
 
-// context_tick injects the host monotonic time, reconciles
-// transitions and scroll flights to it, damages animating
-// rects, and reports whether another frame is needed (the
-// same verdict as context_next_frame_at). Safe to call
-// between frames; call it before dispatching a batch and
-// before frame_begin. Returns false on an unusable context.
-context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool {
+// context_set_frame_interval_ns sets the cadence cap returned by
+// context_next_frame_at_ns (0 uses the default 16 ms cap).
+context_set_frame_interval_ns :: proc(ctx: ^Context, interval_ns: u64) {
+	if ctx == nil || !ctx.initialized {
+		return
+	}
+	ctx.anim_frame_interval_ns = interval_ns
+}
+
+// context_tick_ns advances the monotonic animation clock in ns.
+context_tick_ns :: proc(ctx: ^Context, now_ns: u64) -> bool {
 	if ctx == nil || !ctx.initialized {
 		return false
 	}
-	anim_set_clock(ctx, now_ms)
+	anim_set_clock_ns(ctx, now_ns)
 	anim_sync(ctx)
 	anim_damage_active(ctx)
 	_, active := anim_next_deadline(ctx)
 	return active && anim_smooths(ctx)
 }
 
-// context_next_frame_at is the host wake contract (see the
-// file header): (0, false) when idle - the host must block
-// with no timer armed; (at_ms, true) when a transition or
-// scroll flight is in flight, where at_ms is the next wake
-// time on the host clock (earliest transition end, capped
-// ANIM_FRAME_MS ahead so the host redraws at a steady cadence
-// even through a compositor pager). It reconciles state at
-// the last ticked time first, so it is safe (and idempotent)
-// to call right after dispatch or frame_end.
-context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool) {
+// context_tick injects the host monotonic time in ms.
+context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool {
+	now_ns := max(u64) if now_ms > max(u64) / NS_PER_MS else now_ms * NS_PER_MS
+	return context_tick_ns(ctx, now_ns)
+}
+
+// context_next_frame_at_ns reports the next animation wake time in ns.
+context_next_frame_at_ns :: proc(ctx: ^Context) -> (at_ns: u64, active: bool) {
 	if ctx == nil || !ctx.initialized || !anim_smooths(ctx) {
 		return 0, false
 	}
@@ -485,11 +499,21 @@ context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool) {
 	if !found {
 		return 0, false
 	}
-	at := ctx.anim_now_ms + ANIM_FRAME_MS
+	cadence := ctx.anim_frame_interval_ns if ctx.anim_frame_interval_ns > 0 else ANIM_FRAME_NS
+	at := max(u64) if cadence > max(u64) - ctx.anim_now_ns else ctx.anim_now_ns + cadence
 	if end < at {
 		at = end
 	}
 	return at, true
+}
+
+// context_next_frame_at is the ms wrapper over context_next_frame_at_ns.
+context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool) {
+	at_ns, ok := context_next_frame_at_ns(ctx)
+	if !ok {
+		return 0, false
+	}
+	return at_ns / NS_PER_MS, true
 }
 
 // context_anim_active reports whether any transition or
@@ -525,7 +549,7 @@ anim_hover_t :: proc(ctx: ^Context, n: ^Node) -> f32 {
 	if e == nil {
 		return 1 if n.hovered && !n.c_disabled else 0
 	}
-	return anim_scalar(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_MS)
+	return anim_scalar(ctx, e.hover_from, e.hover_to, e.hover_start, ANIM_COLOR_NS)
 }
 
 anim_press_t :: proc(ctx: ^Context, n: ^Node) -> f32 {
@@ -533,7 +557,7 @@ anim_press_t :: proc(ctx: ^Context, n: ^Node) -> f32 {
 	if e == nil {
 		return 1 if n.pressed && !n.c_disabled else 0
 	}
-	return anim_scalar(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_MS)
+	return anim_scalar(ctx, e.press_from, e.press_to, e.press_start, ANIM_COLOR_NS)
 }
 
 anim_switch_t :: proc(ctx: ^Context, n: ^Node) -> f32 {
@@ -544,7 +568,7 @@ anim_switch_t :: proc(ctx: ^Context, n: ^Node) -> f32 {
 	if e == nil {
 		return 1 if n.c_value else 0
 	}
-	return anim_scalar(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_MS)
+	return anim_scalar(ctx, e.switch_from, e.switch_to, e.switch_start, ANIM_SWITCH_NS)
 }
 
 anim_focus_t :: proc(ctx: ^Context, idx: i32) -> f32 {
@@ -556,7 +580,7 @@ anim_focus_t :: proc(ctx: ^Context, idx: i32) -> f32 {
 	if e == nil {
 		return 1
 	}
-	return anim_scalar(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_MS)
+	return anim_scalar(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_NS)
 }
 
 // anim_state_color blends base -> hover -> press by the node's
@@ -581,10 +605,55 @@ anim_scroll_max :: proc(ctx: ^Context, n: ^Node) -> (max_x: i32, max_y: i32) {
 	}
 }
 
+// anim_scroll_duration_ns computes a distance and velocity-aware
+// scroll duration: 200 ms for <= 120 logical px, linear to 100 ms
+// at >= 480 logical px, tightened by repeated ticks within 250 ms.
+anim_scroll_duration_ns :: proc(ctx: ^Context, e: ^Anim_Entry, dx: i32, dy: i32) -> u64 {
+	scale := i64(ctx.scale) if ctx.scale > 1000 else 1000
+	adx := abs(i64(dx))
+	ady := abs(i64(dy))
+	d_log := (max(adx, ady) * 1000) / scale
+	dist_dur: u64
+	if d_log <= 120 {
+		dist_dur = ANIM_SCROLL_NS
+	} else if d_log >= 480 {
+		dist_dur = ANIM_SCROLL_MIN_NS
+	} else {
+		span := ANIM_SCROLL_NS - ANIM_SCROLL_MIN_NS
+		dist_dur = ANIM_SCROLL_NS - (u64(d_log - 120) * span) / 360
+	}
+	dur := dist_dur
+	if e.scroll_last_input_ns > 0 && ctx.anim_now_ns >= e.scroll_last_input_ns {
+		dt := ctx.anim_now_ns - e.scroll_last_input_ns
+		if dt <= ANIM_SCROLL_REPEAT_GAP_NS {
+			if e.scroll_interval_n < 3 {
+				e.scroll_intervals_ns[e.scroll_interval_n] = dt
+				e.scroll_interval_n += 1
+			} else {
+				e.scroll_intervals_ns[0] = e.scroll_intervals_ns[1]
+				e.scroll_intervals_ns[1] = e.scroll_intervals_ns[2]
+				e.scroll_intervals_ns[2] = dt
+			}
+			sum: u64 = 0
+			for i in 0..<int(e.scroll_interval_n) {
+				sum += e.scroll_intervals_ns[i]
+			}
+			avg := sum / u64(e.scroll_interval_n)
+			speed_dur := clamp(avg * 2, ANIM_SCROLL_SPEED_MIN_NS, ANIM_SCROLL_NS)
+			dur = min(dist_dur, speed_dur)
+		} else {
+			e.scroll_interval_n = 0
+		}
+	}
+	e.scroll_last_input_ns = ctx.anim_now_ns
+	return dur
+}
+
 anim_scroll_pos_at :: proc(ctx: ^Context, e: ^Anim_Entry) -> (i32, i32) {
 	if !anim_smooths(ctx) || !e.scroll_on {
 		return e.scroll_to_x, e.scroll_to_y
 	}
+	dur := anim_scroll_dur(e)
 	lerp_i :: proc(ctx: ^Context, from: i32, to: i32, start: u64, dur: u64) -> i32 {
 		tt := anim_scalar(ctx, 0, 1, start, dur)
 		if tt <= 0 {
@@ -599,8 +668,8 @@ anim_scroll_pos_at :: proc(ctx: ^Context, e: ^Anim_Entry) -> (i32, i32) {
 		}
 		return i32(v)
 	}
-	return lerp_i(ctx, e.scroll_from_x, e.scroll_to_x, e.scroll_start, ANIM_SCROLL_MS),
-		lerp_i(ctx, e.scroll_from_y, e.scroll_to_y, e.scroll_start, ANIM_SCROLL_MS)
+	return lerp_i(ctx, e.scroll_from_x, e.scroll_to_x, e.scroll_start, dur),
+		lerp_i(ctx, e.scroll_from_y, e.scroll_to_y, e.scroll_start, dur)
 }
 
 // anim_scroll_pos is the position wheel/keyboard deltas base
@@ -627,7 +696,8 @@ anim_sync_scroll :: proc(ctx: ^Context, n: ^Node, e: ^Anim_Entry) {
 	}
 	x, y := anim_scroll_pos_at(ctx, e)
 	n.scroll_x, n.scroll_y = x, y
-	if ctx.anim_now_ms >= e.scroll_start + ANIM_SCROLL_MS {
+	dur := anim_scroll_dur(e)
+	if ctx.anim_now_ns >= e.scroll_start && ctx.anim_now_ns - e.scroll_start >= dur {
 		n.scroll_x, n.scroll_y = e.scroll_to_x, e.scroll_to_y
 		e.scroll_on = false
 		e.dirty = true
@@ -672,7 +742,8 @@ anim_scroll_set :: proc(ctx: ^Context, n: ^Node, want_x: i32, want_y: i32) {
 	}
 	e.scroll_from_x, e.scroll_from_y = cx, cy
 	e.scroll_to_x, e.scroll_to_y = wx, wy
-	e.scroll_start = ctx.anim_now_ms
+	e.scroll_start = ctx.anim_now_ns
+	e.scroll_dur_ns = anim_scroll_duration_ns(ctx, e, wx - cx, wy - cy)
 	e.scroll_on = !(wx == cx && wy == cy)
 	if !e.scroll_on {
 		n.scroll_x, n.scroll_y = wx, wy

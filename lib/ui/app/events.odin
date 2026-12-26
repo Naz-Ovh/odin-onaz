@@ -55,7 +55,7 @@ process_platform_event :: proc(r: ^Runner, ev: plat.Event, stamp_ms: u64) {
 		}
 	case plat.Frame:
 		if w := find_window(r, e.window); w != nil {
-			draw_window(r, w)
+			draw_window(r, w, e.time_ns, e.refresh_ns)
 		}
 	case plat.Pointer_Leave:
 		if w := find_window(r, e.window); w != nil {

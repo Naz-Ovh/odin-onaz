@@ -51,14 +51,19 @@ within_double_click :: proc(prev_ms: u64, prev_x: i32, prev_y: i32, time_ms: u64
 	return dx * dx + dy * dy <= d * d
 }
 
-// Pointer_Wheel deltas are logical pixels (host-scaled). mods
+// Pointer_Wheel deltas are logical pixels (host-scaled). dx_120/dy_120
+// carry optional signed 1/120th-detent high-res wheel deltas. precise
+// is true for 1:1 touchpad deltas (bypass ease-out smoothing). mods
 // carries the host modifier state for this wheel event
 // (Shift+wheel scrolls horizontally; see on_pointer_wheel).
 Pointer_Wheel :: struct {
-	x, y: i32,
-	dx:   i32,
-	dy:   i32,
-	mods: Modifiers,
+	x, y:    i32,
+	dx:      i32,
+	dy:      i32,
+	dx_120:  i32,
+	dy_120:  i32,
+	precise: bool,
+	mods:    Modifiers,
 }
 
 // Modifier is one keyboard modifier bit in Modifiers.

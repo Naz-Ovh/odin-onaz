@@ -251,9 +251,15 @@ handle_wheel :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window, w_p
 		time_ms = message_time_ms(),
 	}
 	if horizontal {
-		ev.dx = delta
+		ev.dx_120 = delta
+		w.wheel_rem_x += delta
+		ev.dx = w.wheel_rem_x
+		w.wheel_rem_x -= ev.dx
 	} else {
-		ev.dy = delta
+		ev.dy_120 = -delta
+		w.wheel_rem_y += delta
+		ev.dy = w.wheel_rem_y
+		w.wheel_rem_y -= ev.dy
 	}
 	_ = queue_push(b, Event(ev))
 }

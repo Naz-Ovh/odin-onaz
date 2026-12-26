@@ -49,6 +49,7 @@ send_frame_and_commit :: proc(b: ^Linux_Backend, w: ^Linux_Window) -> bool {
 	w.frame_pending = true
 	w.callback_ready = false
 	w.ever_presented = true
+	_ = send_presentation_feedback(b, w)
 	if !request_empty(b, w.surface, WL_SURFACE_REQUEST_COMMIT) {
 		return false
 	}

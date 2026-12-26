@@ -19,6 +19,11 @@ test_clock_deadlines_and_idle_wait :: proc(t: ^testing.T) {
 	testing.expect_value(t, wake_delay_ms(100 + u64(max(i32)) + 99, 100), max(i32))
 	// No armed animations or caller deadline -> -1 (block forever).
 	testing.expect_value(t, next_wait_ms(nil), i32(-1))
+	// Nanosecond ceil delay avoids early wake spinning.
+	testing.expect_value(t, wake_delay_ms_ns(1_000_001, 1_000_000), i32(1))
+	testing.expect_value(t, wake_delay_ms_ns(1_000_000, 1_000_000), i32(0))
+	testing.expect_value(t, wake_delay_ms_ns(900_000, 1_000_000), i32(0))
+	testing.expect_value(t, wake_delay_ms_ns(1_000_000 + u64(max(i32)) * 1_000_000 + 5_000_000, 1_000_000), max(i32))
 	future := now_ms() + 120
 	wait := next_wait_ms(nil, future, true)
 	testing.expect(t, wait >= 0 && wait <= 125, "extra deadline bounds wait")
@@ -63,9 +68,11 @@ test_event_and_cursor_translations :: proc(t: ^testing.T) {
 	mm, is_mm := mev.(ui.Pointer_Move)
 	testing.expect(t, mok && is_mm && mm.x == 7 && mm.y == 8 && mm.buttons == 1, "pointer move")
 
-	wev, wok := translate_event(plat.Event(plat.Pointer_Wheel{window = 1, x = 3, y = 4, dx = -1, dy = 48, mods = {.Shift}}), 1)
+	wev, wok := translate_event(plat.Event(plat.Pointer_Wheel{
+		window = 1, x = 3, y = 4, dx = -1, dy = 48, dx_120 = -15, dy_120 = 30, precise = true, mods = {.Shift},
+	}), 1)
 	ww, is_ww := wev.(ui.Pointer_Wheel)
-	testing.expect(t, wok && is_ww && ww.dx == -1 && ww.dy == 48 && (.Shift in ww.mods), "pointer wheel")
+	testing.expect(t, wok && is_ww && ww.dx == -1 && ww.dy == 48 && ww.dx_120 == -15 && ww.dy_120 == 30 && ww.precise && (.Shift in ww.mods), "pointer wheel")
 
 	tev, tok := translate_event(plat.Event(plat.Text_Input{window = 1, text = "hi"}), 1)
 	tt, is_tt := tev.(ui.Text_Input)

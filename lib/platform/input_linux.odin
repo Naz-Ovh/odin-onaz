@@ -164,17 +164,33 @@ note_button_held :: proc(w: ^Linux_Window, code: u32, pressed: bool) {
 }
 
 @(private)
-flush_wheel :: proc(b: ^Linux_Backend, w: ^Linux_Window) {
-	dx := wheel_rows(&w.wheel_acc_x, w.axis_x)
-	dy := wheel_rows(&w.wheel_acc_y, w.axis_y)
+reset_axis_frame :: proc(w: ^Linux_Window) {
 	w.axis_x = 0
 	w.axis_y = 0
-	if dx != 0 || dy != 0 {
+	w.axis_v120_x = 0
+	w.axis_v120_y = 0
+	w.axis_v120_seen = false
+	w.axis_source = 0
+	w.axis_source_seen = false
+}
+
+@(private)
+flush_wheel :: proc(b: ^Linux_Backend, w: ^Linux_Window) {
+	dx, dy, dx_120, dy_120, precise, emit := wheel_flush_compute(
+		&w.wheel_acc_x, &w.wheel_acc_y,
+		w.axis_x, w.axis_y,
+		w.axis_v120_x, w.axis_v120_y, w.axis_v120_seen,
+		w.axis_source, w.axis_source_seen,
+		w.scale,
+	)
+	reset_axis_frame(w)
+	if emit {
 		_ = queue_push(b, Event(Pointer_Wheel{
 			window = w.handle, x = w.pointer_x, y = w.pointer_y,
-			dx = dx * WHEEL_PIXELS_PER_ROW, dy = dy * WHEEL_PIXELS_PER_ROW,
+			dx = dx, dy = dy,
+			dx_120 = dx_120, dy_120 = dy_120,
 			mods = platform_modifiers_for(xkb.modifiers(&b.xkb)),
-			precise = false, time_ms = u64(w.axis_time),
+			precise = precise, time_ms = u64(w.axis_time),
 		}))
 	}
 }
@@ -375,8 +391,7 @@ pointer_leave_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	w.drag_pending = false
 	w.drag_active = false
 	w.drag_serial = 0
-	w.axis_x = 0
-	w.axis_y = 0
+	reset_axis_frame(w)
 	if b.pointer_focus == idx {
 		b.pointer_focus = -1
 	}
@@ -453,6 +468,45 @@ pointer_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 			flush_wheel(b, &b.windows[idx])
 		}
 		return true
+	case WL_POINTER_EVENT_AXIS_SOURCE:
+		source, ok := arg_uint(ev)
+		if !ok {
+			return false
+		}
+		if idx := b.pointer_focus; idx >= 0 {
+			b.windows[idx].axis_source = source
+			b.windows[idx].axis_source_seen = true
+		}
+		return true
+	case WL_POINTER_EVENT_AXIS_STOP:
+		_, ok1 := arg_uint(ev)
+		_, ok2 := arg_uint(ev)
+		return ok1 && ok2
+	case WL_POINTER_EVENT_AXIS_DISCRETE:
+		_, ok1 := arg_uint(ev)
+		_, ok2 := arg_int(ev)
+		return ok1 && ok2
+	case WL_POINTER_EVENT_AXIS_VALUE120:
+		axis, ok1 := arg_uint(ev)
+		value120, ok2 := arg_int(ev)
+		if !ok1 || !ok2 {
+			return false
+		}
+		if idx := b.pointer_focus; idx >= 0 {
+			w := &b.windows[idx]
+			if axis == POINTER_AXIS_VERTICAL {
+				w.axis_v120_y += value120
+				w.axis_v120_seen = true
+			} else if axis == POINTER_AXIS_HORIZONTAL {
+				w.axis_v120_x += value120
+				w.axis_v120_seen = true
+			}
+		}
+		return true
+	case WL_POINTER_EVENT_AXIS_RELATIVE_DIRECTION:
+		_, ok1 := arg_uint(ev)
+		_, ok2 := arg_uint(ev)
+		return ok1 && ok2
 	case:
 		return true
 	}

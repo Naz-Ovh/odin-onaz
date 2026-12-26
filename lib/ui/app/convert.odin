@@ -261,7 +261,13 @@ translate_event :: proc(ev: plat.Event, stamp_ms: u64) -> (ui_ev: ui.Event, ok: 
 		}
 		return ui.Pointer_Up{x = e.x, y = e.y, button = btn, serial = u32(e.serial), time_ms = stamp_ms, mods = mods}, true
 	case plat.Pointer_Wheel:
-		return ui.Pointer_Wheel{x = e.x, y = e.y, dx = e.dx, dy = e.dy, mods = translate_mods(e.mods)}, true
+		return ui.Pointer_Wheel{
+			x = e.x, y = e.y,
+			dx = e.dx, dy = e.dy,
+			dx_120 = e.dx_120, dy_120 = e.dy_120,
+			precise = e.precise,
+			mods = translate_mods(e.mods),
+		}, true
 	case plat.Key:
 		code, known := translate_key(e.code)
 		if !known {

@@ -54,6 +54,10 @@ Linux_Backend :: struct {
 	scale_manager:      u32,
 	decoration_manager: u32,
 	cursor_manager:     u32,
+	presentation:       u32,
+	pres_clock_id:      u32,
+	pres_has_clock:     bool,
+	pres_feedbacks:     [PRES_FEEDBACK_MAX]Pres_Feedback,
 	surface_version:    u32,
 	seat_version:       u32,
 	seat_caps:          u32,
@@ -206,9 +210,15 @@ Linux_Window :: struct {
 	held_count:         int,
 	axis_x:             f64,
 	axis_y:             f64,
+	axis_v120_x:        i32,
+	axis_v120_y:        i32,
+	axis_v120_seen:     bool,
+	axis_source:        u32,
+	axis_source_seen:   bool,
 	wheel_acc_x:        f64,
 	wheel_acc_y:        f64,
 	axis_time:          u32,
+	timing:             Present_Stats,
 	last_logical_w:     i32,
 	last_logical_h:     i32,
 	last_scale:         u32,
@@ -288,6 +298,7 @@ close_window_os :: proc(b: ^Linux_Backend, idx: int) {
 		}
 	}
 	w = &b.windows[idx]
+	pres_release_window(b, idx)
 	destroy_all_pools(b, w)
 	if b.conn.open {
 		if w.decoration != 0 {
@@ -368,6 +379,9 @@ close_connection :: proc(b: ^Linux_Backend) {
 		if b.cursor_manager != 0 {
 			_ = request_empty(b, b.cursor_manager, WP_CURSOR_SHAPE_MANAGER_V1_REQUEST_DESTROY)
 		}
+		if b.presentation != 0 {
+			_ = request_empty(b, b.presentation, WP_PRESENTATION_REQUEST_DESTROY)
+		}
 		if b.decoration_manager != 0 {
 			_ = request_empty(b, b.decoration_manager, ZXDG_DECORATION_MANAGER_V1_REQUEST_DESTROY)
 		}
@@ -402,6 +416,10 @@ close_connection :: proc(b: ^Linux_Backend) {
 	b.scale_manager = 0
 	b.decoration_manager = 0
 	b.cursor_manager = 0
+	b.presentation = 0
+	b.pres_clock_id = 0
+	b.pres_has_clock = false
+	b.pres_feedbacks = {}
 	b.surface_version = 0
 	b.seat_version = 0
 	b.seat_caps = 0
