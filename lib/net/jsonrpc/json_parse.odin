@@ -274,126 +274,30 @@ parse_error_object :: proc(data: string, span: Json_Span, allocator: runtime.All
 	return out, .None
 }
 
-@(private)
-Response_Spans :: struct {
-	ver_span: Json_Span,
-	id_span:  Json_Span,
-	err_span: Json_Span,
-	res_span: Json_Span,
-	has_ver:  bool,
-	has_id:   bool,
-	has_err:  bool,
-	has_res:  bool,
-}
-
-@(private, require_results)
-scan_response_spans :: proc(data: string, allocator: runtime.Allocator) -> (spans: Response_Spans, derr: Decode_Error) {
-	c := njson.cursor_init_string(data)
-	njson.cursor_skip_ws(&c)
-	if c.pos >= len(data) {
-		return {}, .Invalid_Json
-	}
-	if data[c.pos] != '{' {
-		if !validate_whole_json(data) {
-			return {}, .Invalid_Json
-		}
-		return {}, .Invalid_Envelope
-	}
-	if err := njson.cursor_enter_object(&c); err.code != .None {
-		return {}, .Invalid_Json
-	}
-	key_scratch: [dynamic]u8
-	key_scratch.allocator = allocator
-	defer delete(key_scratch)
-	first := true
-	for {
-		k, has_more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
-		if ferr.code != .None {
-			return {}, .Invalid_Json
-		}
-		if !has_more {
-			break
-		}
-		njson.cursor_skip_ws(&c)
-		val_start := c.pos
-		if serr := njson.cursor_skip(&c); serr.code != .None {
-			return {}, .Invalid_Json
-		}
-		val_span := Json_Span{start = val_start, end = c.pos}
-		switch k {
-		case "jsonrpc":
-			if spans.has_ver { return {}, .Invalid_Envelope }
-			spans.ver_span = val_span
-			spans.has_ver = true
-		case "id":
-			if spans.has_id { return {}, .Invalid_Envelope }
-			spans.id_span = val_span
-			spans.has_id = true
-		case "error":
-			if spans.has_err { return {}, .Invalid_Envelope }
-			spans.err_span = val_span
-			spans.has_err = true
-		case "result":
-			if spans.has_res { return {}, .Invalid_Envelope }
-			spans.res_span = val_span
-			spans.has_res = true
-		}
-	}
-	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
-		return {}, .Invalid_Json
-	}
-	return spans, .None
-}
-
 // parse_response parses one JSON-RPC 2.0 response envelope. The returned
 // Rpc_Response owns its result or error strings; release it with
 // rpc_response_destroy. A JSON-RPC error object is a successful parse with
 // response.error set, not a returned Error.
 @(require_results)
 parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error) {
-	spans, serr := scan_response_spans(data, allocator)
-	if serr != .None {
+	r: Response_Reader
+	if serr := response_setup(&r, data, 0, allocator); serr != nil {
 		return {}, serr
 	}
-	if !spans.has_ver || data[spans.ver_span.start] != '"' {
-		return {}, Decode_Error.Invalid_Envelope
+	if _, serr := response_scan_fields(&r, false); serr != nil {
+		return {}, serr
 	}
-	if data[spans.ver_span.start:spans.ver_span.end] != "\"2.0\"" {
-		return {}, Decode_Error.Invalid_Envelope
+	id, rpc_err, ferr := response_finalize(&r)
+	if ferr != nil {
+		return {}, ferr
 	}
-
 	resp: Rpc_Response
-	if !spans.has_id {
-		return {}, Decode_Error.Invalid_Envelope
-	}
-	id_raw := data[spans.id_span.start:spans.id_span.end]
-	if id_raw != "null" {
-		id, id_ok := parse_u64_raw(id_raw)
-		if !id_ok {
-			return {}, Decode_Error.Invalid_Id
-		}
-		resp.id = id
-	}
-
-	has_error_obj := false
-	if spans.has_err && data[spans.err_span.start:spans.err_span.end] != "null" {
-		has_error_obj = true
-	}
-	if has_error_obj && spans.has_res {
-		return {}, Decode_Error.Invalid_Envelope
-	}
-	if has_error_obj {
-		rerr, perr := parse_error_object(data, spans.err_span, allocator)
-		if perr != .None {
-			return {}, perr
-		}
-		resp.error = rerr
+	resp.id = id
+	if e, has := rpc_err.?; has {
+		resp.error = e
 		return resp, nil
 	}
-	if !spans.has_res {
-		return {}, Decode_Error.Invalid_Envelope
-	}
-	raw := data[spans.res_span.start:spans.res_span.end]
+	raw := data[r.res_span.start:r.res_span.end]
 	cloned, cerr := clone_string_alloc(raw, allocator)
 	if cerr != .None {
 		return {}, cerr

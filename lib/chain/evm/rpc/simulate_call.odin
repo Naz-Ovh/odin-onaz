@@ -114,13 +114,8 @@ simulate_call :: proc(
 		c.next_id = old_next
 		return nil, berr
 	}
-	raw, err := client_perform_single(c, id, string(request), allocator)
-	delete(request, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return simulate_call_decode_result(raw, allocator)
+	defer delete(request, allocator)
+	return client_perform_decoded(c, id, nil, string(request), allocator, nil, max(int), decode_value_call_data, decode_destroy_bytes)
 }
 
 // simulate_call_begin builds one owned eth_call request for Async_Session with

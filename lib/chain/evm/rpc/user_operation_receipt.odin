@@ -54,7 +54,7 @@ user_operation_receipt_scan_object :: proc(
 	c: ^njson.Cursor,
 	scan_receipt: bool,
 	allocator: runtime.Allocator,
-) -> Error {
+) -> Decode_Error {
 	if err := njson.cursor_enter_object(c); err.code != .None {
 		return Decode_Error.Invalid_Json
 	}
@@ -95,7 +95,7 @@ user_operation_receipt_scan_object :: proc(
 				return Decode_Error.Invalid_Json
 			}
 			if kind == .Object {
-				if nerr := user_operation_receipt_scan_object(c, false, allocator); nerr != nil {
+				if nerr := user_operation_receipt_scan_object(c, false, allocator); nerr != .None {
 					return nerr
 				}
 				continue
@@ -112,23 +112,31 @@ user_operation_receipt_scan_object :: proc(
 }
 
 @(private, require_results)
-user_operation_receipt_validate_json :: proc(raw: string, allocator: runtime.Allocator) -> Error {
-	c := njson.cursor_init_string(raw, u32(USER_OPERATION_RECEIPT_MAX_JSON_DEPTH))
-	kind, kerr := njson.cursor_peek_kind(&c)
+user_operation_receipt_validate_cursor :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Decode_Error {
+	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
 		return Decode_Error.Invalid_Json
 	}
 	if kind == .Object {
-		if err := user_operation_receipt_scan_object(&c, true, allocator); err != nil {
+		if err := user_operation_receipt_scan_object(c, true, allocator); err != .None {
 			return err
 		}
-	} else if serr := njson.cursor_skip(&c); serr.code != .None {
+	} else if serr := njson.cursor_skip(c); serr.code != .None {
 		return Decode_Error.Invalid_Json
+	}
+	return .None
+}
+
+@(private, require_results)
+user_operation_receipt_validate_json :: proc(raw: string, allocator: runtime.Allocator) -> Decode_Error {
+	c := njson.cursor_init_string(raw, u32(USER_OPERATION_RECEIPT_MAX_JSON_DEPTH))
+	if verr := user_operation_receipt_validate_cursor(&c, allocator); verr != .None {
+		return verr
 	}
 	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
 		return Decode_Error.Invalid_Json
 	}
-	return nil
+	return .None
 }
 
 @(private, rodata)
@@ -146,6 +154,27 @@ UOR_FIELDS := [?]Decode_Field{
 	{key = "receipt", offset = u16(offset_of(User_Operation_Receipt, receipt)), kind = .Receipt, required = true},
 }
 #assert(len(UOR_FIELDS) <= 64)
+
+// user_operation_receipt_matches checks the receipt expectations.
+@(private, require_results)
+user_operation_receipt_matches :: proc(
+	r: ^User_Operation_Receipt,
+	expected_user_op_hash: types.Hash,
+	expected_entry_point: types.Address,
+	expected_sender: Maybe(types.Address),
+	expected_nonce: Maybe(types.U256),
+) -> bool {
+	if r.user_op_hash != expected_user_op_hash || r.entry_point != expected_entry_point {
+		return false
+	}
+	if sender, has_sender := expected_sender.?; has_sender && r.sender != sender {
+		return false
+	}
+	if nonce, has_nonce := expected_nonce.?; has_nonce && !types.u256_eq(r.nonce, nonce) {
+		return false
+	}
+	return true
+}
 
 // decode_result_user_operation_receipt decodes one raw JSON result value.
 // null remains pending and returns nil with no error. A present receipt must
@@ -166,47 +195,27 @@ decode_result_user_operation_receipt :: proc(
 	if len(raw) > USER_OPERATION_RECEIPT_MAX_JSON_BYTES {
 		return nil, Decode_Error.Overflow
 	}
-	if jerr := user_operation_receipt_validate_json(raw, allocator); jerr != nil {
+	if jerr := user_operation_receipt_validate_json(raw, allocator); jerr != .None {
 		return nil, jerr
 	}
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(USER_OPERATION_RECEIPT_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	kind, kerr := decode_peek(&p)
-	if kerr != nil {
-		return nil, kerr
-	}
-	if kind == .Null {
-		if err := decode_take_null(&p); err != nil {
-			return nil, err
-		}
-		if err := decode_result_trailing(&p); err != nil {
-			return nil, err
-		}
-		return nil, nil
-	}
-	if kind != .Object {
-		return nil, Decode_Error.Wrong_Type
-	}
-	out: User_Operation_Receipt
-	err := decode_object_fields(&p, &out, UOR_FIELDS[:])
-	if err == nil {
+	out, err := decode_stream_uor_value(&p)
+	if err == .None {
 		err = decode_result_trailing(&p)
 	}
-	if err != nil {
-		user_operation_receipt_destroy(&out, allocator)
+	if err != .None {
+		if r, ok := out.?; ok {
+			rr := r
+			user_operation_receipt_destroy(&rr, allocator)
+		}
 		return nil, err
 	}
-	if out.user_op_hash != expected_user_op_hash || out.entry_point != expected_entry_point {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, Decode_Error.Wrong_Type
-	}
-	if sender, has_sender := expected_sender.?; has_sender && out.sender != sender {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, Decode_Error.Wrong_Type
-	}
-	if nonce, has_nonce := expected_nonce.?; has_nonce && !types.u256_eq(out.nonce, nonce) {
-		user_operation_receipt_destroy(&out, allocator)
+	if r, ok := out.?; ok &&
+		!user_operation_receipt_matches(&r, expected_user_op_hash, expected_entry_point, expected_sender, expected_nonce) {
+		rr := r
+		user_operation_receipt_destroy(&rr, allocator)
 		return nil, Decode_Error.Wrong_Type
 	}
 	return out, nil

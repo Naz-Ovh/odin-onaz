@@ -61,6 +61,33 @@ callers composing their own path. The generic client emits numeric request
 IDs and accepts unsigned numeric response IDs. Raw results and parsed
 responses belong to the allocator supplied to the operation.
 
+## One-pass response reader
+
+`Response_Reader` walks one response envelope over a borrowed reply without
+copying the result. `response_open` stops the shared `njson.Cursor` at the
+result value; decode that value, record its end with `response_result_done`,
+then call `response_close` to validate the rest of the envelope and expected
+ID. `response_result_length` returns the raw result byte count. Owned RPC
+errors are released with `error_destroy`.
+
+```odin
+read_result_length :: proc(reply: string) -> (int, jsonrpc.Error) {
+	r, err := jsonrpc.response_open(reply, 1)
+	if err != nil {
+		return 0, err
+	}
+	cursor := r.cursor
+	if njson.cursor_skip(&cursor).code != .None {
+		return 0, jsonrpc.Decode_Error.Invalid_Json
+	}
+	jsonrpc.response_result_done(&r, cursor)
+	if err = jsonrpc.response_close(&r); err != nil {
+		return 0, err
+	}
+	return jsonrpc.response_result_length(&r), nil
+}
+```
+
 ## Platforms
 
 Native targets get the socket HTTP transport (`net/http` pool) and the
@@ -76,7 +103,7 @@ type-checks this package and the EVM packages built on it.
 | --- | --- |
 | `client.odin` | Client, calls, response limit and batch ID validation |
 | `json_write.odin` | JSON request and batch writers with SIMD string escaping |
-| `json_parse.odin`, `types.odin` | njson-backed envelope scanning, parsing and errors |
+| `json_parse.odin`, `reader.odin`, `types.odin` | njson-backed envelope scanning, one-pass response reader and errors |
 | `transport.odin`, `ws_transport.odin` | Portable mock/custom transports and WebSocket frame-source core |
 | `transport_http.odin`, `ws_socket.odin` | Native socket HTTP and WebSocket transports (`!js`) |
 | `transport_http_js.odin`, `ws_socket_js.odin` | Inert JS stubs for the socket transports (`js`) |

@@ -53,6 +53,35 @@ api:
     sig: "parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error)"
     brief: "Parses a JSON-RPC response envelope into result or error fields."
     details: "Result holds exact raw JSON text; error holds Rpc_Error with owned strings; release with rpc_response_destroy."
+  - name: "Response_Reader"
+    sig: "Response_Reader :: struct"
+    brief: "Borrowed cursor state for one response envelope and its result value."
+    details: "response_open stops cursor at the result value; decode from cursor, call response_result_done, then response_close validates the rest of the envelope and expected ID. Release owned RPC errors with error_destroy."
+  - name: "response_open"
+    sig: "response_open :: proc(reply: string, expected_id: u64, allocator := context.allocator) -> (Response_Reader, Error)"
+    brief: "Walks a response envelope to the start of its result value without copying it."
+    details: "Returns an owned Rpc_Error for an error response; otherwise the reader cursor is at the result value. Use response_open_into to reuse caller storage."
+    example: |
+      r, err := jsonrpc.response_open(reply, 1)
+      if err != nil {
+        jsonrpc.error_destroy(&err)
+        return
+      }
+      cursor := r.cursor
+      if njson.cursor_skip(&cursor).code != .None {
+        return
+      }
+      jsonrpc.response_result_done(&r, cursor)
+      if err = jsonrpc.response_close(&r); err != nil {
+        jsonrpc.error_destroy(&err)
+      }
+  - name: "response_result_done"
+    sig: "response_result_done :: proc(r: ^Response_Reader, cursor: njson.Cursor)"
+    brief: "Records the cursor after the decoded result value."
+  - name: "response_close"
+    sig: "response_close :: proc(r: ^Response_Reader) -> Error"
+    brief: "Validates the remaining envelope, trailing bytes and expected ID."
+    details: "If decoding failed and result_done was not called, close skips and validates the full result first; envelope errors win over decoder errors."
   - name: "parse_batch_responses"
     sig: "parse_batch_responses :: proc(data: string, allocator := context.allocator) -> ([]Rpc_Response, Error)"
     brief: "Parses a JSON array of response envelopes."

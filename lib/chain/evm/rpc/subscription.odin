@@ -205,14 +205,9 @@ subscription_start :: proc(c: ^Client, kind: Subscription_Kind, filter: ^Log_Fil
 		param_string(b, "newPendingTransactions")
 	}
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
+	sub_id, err := client_perform_decoded(c, id, &rb, "", allocator, nil, max(int), decode_value_json_string_owned, decode_destroy_string)
 	if err != nil {
 		return {}, err
-	}
-	defer delete(raw, allocator)
-	sub_id, serr := decode_json_string_value(raw, allocator)
-	if serr != .None {
-		return {}, serr
 	}
 	return Subscription{id = sub_id, kind = kind, active = true}, nil
 }
@@ -280,12 +275,7 @@ unsubscribe :: proc(c: ^Client, sub: ^Subscription, allocator := context.allocat
 	request_begin(b, id, "eth_unsubscribe")
 	param_string(b, sub.id)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return err
-	}
-	defer delete(raw, allocator)
-	ok, berr := decode_result_bool(raw, allocator)
+	ok, berr := client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_bool, decode_destroy_bool)
 	if berr != nil {
 		return berr
 	}

@@ -146,7 +146,7 @@ user_operation_hash_request :: proc(
 // released on every return. Total input size and cursor depth are bounded by
 // the caller's cursor and byte checks.
 @(private, require_results)
-uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
+uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Decode_Error {
 	if err := njson.cursor_enter_object(c); err.code != .None {
 		return decode_syntax_error(err)
 	}
@@ -184,7 +184,7 @@ uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Erro
 		offsets[key_count] = offset
 		lengths[key_count] = len(key)
 		key_count += 1
-		if err := uobh_scan_value(c, allocator); err != nil {
+		if err := uobh_scan_value(c, allocator); err != .None {
 			return err
 		}
 	}
@@ -192,7 +192,7 @@ uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Erro
 }
 
 @(private, require_results)
-uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
+uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Decode_Error {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
 		return decode_syntax_error(kerr)
@@ -213,7 +213,7 @@ uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error
 			if !has_more {
 				break
 			}
-			if err := uobh_scan_value(c, allocator); err != nil {
+			if err := uobh_scan_value(c, allocator); err != .None {
 				return err
 			}
 		}
@@ -227,27 +227,17 @@ uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error
 	return Decode_Error.Invalid_Json
 }
 
+// user_operation_by_hash_matches checks the optional expected entry point.
 @(private, require_results)
-uobh_decode_fields :: proc(
-	raw: string,
-	out: ^User_Operation_By_Hash,
+user_operation_by_hash_matches :: proc(
+	r: ^User_Operation_By_Hash,
 	expected_entry_point: Maybe(types.Address),
-	allocator: runtime.Allocator,
-) -> Error {
-	p: Decode_Parser
-	decode_parser_init(&p, raw, allocator, u32(USER_OPERATION_BY_HASH_MAX_JSON_DEPTH))
-	defer delete(p.scratch)
-	if err := decode_object_fields(&p, out, UOBH_FIELDS[:]); err != nil {
-		return err
-	}
-	if err := decode_result_trailing(&p); err != nil {
-		return err
-	}
+) -> bool {
 	if expected, has_expected := expected_entry_point.?; has_expected &&
-		out.entry_point != expected {
-		return Decode_Error.Wrong_Type
+		r.entry_point != expected {
+		return false
 	}
-	return nil
+	return true
 }
 
 // decode_result_user_operation_by_hash decodes one raw JSON result value.
@@ -273,24 +263,30 @@ decode_result_user_operation_by_hash :: proc(
 	if kerr.code != .None {
 		return nil, decode_syntax_error(kerr)
 	}
-	if err := uobh_scan_value(&scan, allocator); err != nil {
+	if err := uobh_scan_value(&scan, allocator); err != .None {
 		return nil, err
 	}
 	if err := njson.cursor_finish_trailing(&scan); err.code != .None {
 		return nil, Decode_Error.Invalid_Json
 	}
-	if kind == .Null {
-		return nil, nil
+	p: Decode_Parser
+	decode_parser_init(&p, raw, allocator, u32(USER_OPERATION_BY_HASH_MAX_JSON_DEPTH))
+	defer delete(p.scratch)
+	out, err := decode_stream_uobh_value(&p, kind)
+	if err == .None {
+		err = decode_result_trailing(&p)
 	}
-	if kind != .Object {
-		return nil, Decode_Error.Wrong_Type
-	}
-	out: User_Operation_By_Hash
-	if err := uobh_decode_fields(
-		raw, &out, expected_entry_point, allocator,
-	); err != nil {
-		user_operation_by_hash_destroy(&out, allocator)
+	if err != .None {
+		if r, ok := out.?; ok {
+			rr := r
+			user_operation_by_hash_destroy(&rr, allocator)
+		}
 		return nil, err
+	}
+	if r, ok := out.?; ok && !user_operation_by_hash_matches(&r, expected_entry_point) {
+		rr := r
+		user_operation_by_hash_destroy(&rr, allocator)
+		return nil, Decode_Error.Wrong_Type
 	}
 	return out, nil
 }
@@ -322,21 +318,20 @@ get_user_operation_receipt :: proc(
 		c.next_id = old_next
 		return nil, berr
 	}
-	raw, err := client_perform_single(c, id, request, allocator)
+	res, err := client_perform_decoded(
+		c, id, nil, request, allocator, nil, USER_OPERATION_RECEIPT_MAX_JSON_BYTES,
+		decode_stream_user_operation_receipt, decode_destroy_uor,
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer if len(raw) > 0 {
-		delete(raw, allocator)
+	if out, ok := res.?; ok &&
+		!user_operation_receipt_matches(&out, user_op_hash, expected_entry_point, expected_sender, expected_nonce) {
+		rr := out
+		user_operation_receipt_destroy(&rr, allocator)
+		return nil, Decode_Error.Wrong_Type
 	}
-	return decode_result_user_operation_receipt(
-		raw,
-		user_op_hash,
-		expected_entry_point,
-		expected_sender,
-		expected_nonce,
-		allocator,
-	)
+	return res, nil
 }
 
 // async_get_user_operation_receipt_begin builds an owned request for one
@@ -410,14 +405,19 @@ get_user_operation_by_hash :: proc(
 		c.next_id = old_next
 		return nil, berr
 	}
-	raw, err := client_perform_single(c, id, request, allocator)
+	res, err := client_perform_decoded(
+		c, id, nil, request, allocator, nil, USER_OPERATION_BY_HASH_MAX_JSON_BYTES,
+		decode_stream_user_operation_by_hash, decode_destroy_uobh,
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer if len(raw) > 0 {
-		delete(raw, allocator)
+	if out, ok := res.?; ok && !user_operation_by_hash_matches(&out, expected_entry_point) {
+		rr := out
+		user_operation_by_hash_destroy(&rr, allocator)
+		return nil, Decode_Error.Wrong_Type
 	}
-	return decode_result_user_operation_by_hash(raw, expected_entry_point, allocator)
+	return res, nil
 }
 
 // async_get_user_operation_by_hash_begin builds an owned request for one

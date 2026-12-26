@@ -17970,6 +17970,28 @@ defer if err == nil {
   IDs must be unique unsigned numbers; use batch_response_find and batch_responses_destroy.
 - parse_responseparse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error) - Parses a JSON-RPC response envelope into result or error fields.
   Result holds exact raw JSON text; error holds Rpc_Error with owned strings; release with rpc_response_destroy.
+- Response_ReaderResponse_Reader :: struct - Borrowed cursor state for one response envelope and its result value.
+  response_open stops cursor at the result value; decode from cursor, call response_result_done, then response_close validates the rest of the envelope and expected ID. Release owned RPC errors with error_destroy.
+- response_openresponse_open :: proc(reply: string, expected_id: u64, allocator := context.allocator) -> (Response_Reader, Error) - Walks a response envelope to the start of its result value without copying it.
+  Returns an owned Rpc_Error for an error response; otherwise the reader cursor is at the result value. Use response_open_into to reuse caller storage.
+  ```odin
+r, err := jsonrpc.response_open(reply, 1)
+if err != nil {
+  jsonrpc.error_destroy(&err)
+  return
+}
+cursor := r.cursor
+if njson.cursor_skip(&cursor).code != .None {
+  return
+}
+jsonrpc.response_result_done(&r, cursor)
+if err = jsonrpc.response_close(&r); err != nil {
+  jsonrpc.error_destroy(&err)
+}
+  ```
+- response_result_doneresponse_result_done :: proc(r: ^Response_Reader, cursor: njson.Cursor) - Records the cursor after the decoded result value.
+- response_closeresponse_close :: proc(r: ^Response_Reader) -> Error - Validates the remaining envelope, trailing bytes and expected ID.
+  If decoding failed and result_done was not called, close skips and validates the full result first; envelope errors win over decoder errors.
 - parse_batch_responsesparse_batch_responses :: proc(data: string, allocator := context.allocator) -> ([]Rpc_Response, Error) - Parses a JSON array of response envelopes.
 - parse_single_resultparse_single_result :: proc(body: string, id: u64, allocator := context.allocator) -> (string, Error) - Validates response envelope and ID and returns the owned result.
 - request_beginrequest_begin :: proc(b: ^strings.Builder, id: u64, method: string) - Opens a JSON-RPC request object with jsonrpc 2.0, id and method.

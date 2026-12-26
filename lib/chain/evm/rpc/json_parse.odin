@@ -66,7 +66,7 @@ parse_quantity_u64 :: proc(s: string) -> (u64, Error) {
 // parse_data_bytes parses an Ethereum DATA string (mandatory 0x prefix,
 // an even number of hex digits) into a fresh caller-owned byte slice.
 @(require_results)
-parse_data_bytes :: proc(s: string, allocator := context.allocator) -> ([]u8, Error) {
+parse_data_bytes_decode :: proc(s: string, allocator: runtime.Allocator) -> ([]u8, Decode_Error) {
 	if len(s) < 2 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
 		return nil, Decode_Error.Invalid_Hex
 	}
@@ -86,6 +86,12 @@ parse_data_bytes :: proc(s: string, allocator := context.allocator) -> ([]u8, Er
 		return nil, Decode_Error.Invalid_Hex
 	}
 	return out, nil
+}
+
+@(require_results)
+parse_data_bytes :: proc(s: string, allocator := context.allocator) -> ([]u8, Error) {
+	out, err := parse_data_bytes_decode(s, allocator)
+	return out, decode_to_error(err)
 }
 
 // parse_data_address parses a 20-byte address DATA string.

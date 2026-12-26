@@ -32,7 +32,7 @@ decode_result_u64 :: proc(raw: string, allocator: runtime.Allocator) -> (u64, Er
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	v, err := decode_read_u64(&p)
+	v, err := decode_value_u64(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
 	}
@@ -58,7 +58,7 @@ decode_result_u256 :: proc(raw: string, allocator: runtime.Allocator) -> (types.
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	v, err := decode_read_u256(&p)
+	v, err := decode_value_u256(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
 	}
@@ -76,7 +76,7 @@ decode_result_hash :: proc(raw: string, allocator: runtime.Allocator) -> (types.
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	v, err := decode_read_hash(&p)
+	v, err := decode_value_hash(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
 	}
@@ -94,7 +94,7 @@ decode_result_bool :: proc(raw: string, allocator: runtime.Allocator) -> (bool, 
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	v, err := decode_read_bool(&p)
+	v, err := decode_value_bool(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
 	}
@@ -112,7 +112,7 @@ decode_result_bytes :: proc(raw: string, allocator: runtime.Allocator) -> ([]u8,
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	data, err := decode_read_bytes(&p)
+	data, err := decode_value_bytes(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
 		if err != .None && len(data) > 0 {
@@ -168,23 +168,12 @@ decode_result_storage :: proc(raw: string, allocator: runtime.Allocator) -> (typ
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	kind, kerr := decode_peek(&p)
-	if kerr != .None {
-		return {}, decode_result_error(raw, kerr)
+	u, err := decode_value_storage(&p, nil)
+	if err == .None {
+		err = decode_result_trailing(&p)
 	}
-	if kind != .String {
-		return {}, decode_result_error(raw, Decode_Error.Wrong_Type)
-	}
-	s, serr := decode_read_string(&p)
-	if serr != .None {
-		return {}, decode_result_error(raw, serr)
-	}
-	u, uerr := decode_storage_from_string(s)
-	if uerr == .None {
-		uerr = decode_result_trailing(&p)
-	}
-	if uerr != .None {
-		return {}, decode_result_error(raw, uerr)
+	if err != .None {
+		return {}, decode_result_error(raw, err)
 	}
 	return u, nil
 }
@@ -197,14 +186,14 @@ decode_result_logs :: proc(raw: string, allocator: runtime.Allocator) -> ([]Log,
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	logs, err := decode_logs_value(&p)
+	logs, err := decode_value_logs(&p, nil)
 	if err == .None {
 		err = decode_result_trailing(&p)
-	}
-	if err != .None {
-		if len(logs) > 0 {
+		if err != .None && len(logs) > 0 {
 			logs_destroy(&logs, allocator)
 		}
+	}
+	if err != .None {
 		return nil, decode_result_error(raw, err)
 	}
 	return logs, nil
@@ -219,27 +208,15 @@ decode_result_receipt :: proc(raw: string, allocator: runtime.Allocator) -> (May
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	kind, kerr := decode_peek(&p)
-	if kerr != .None {
-		return nil, decode_result_error(raw, kerr)
-	}
-	if kind == .Null {
-		err := decode_take_null(&p)
-		if err == .None {
-			err = decode_result_trailing(&p)
-		}
+	receipt, err := decode_value_receipt(&p, nil)
+	if err == .None {
+		err = decode_result_trailing(&p)
 		if err != .None {
-			return nil, decode_result_error(raw, err)
+			decode_destroy_receipt(&receipt, allocator)
 		}
-		return nil, nil
 	}
-	receipt, rerr := decode_receipt_value(&p)
-	if rerr == .None {
-		rerr = decode_result_trailing(&p)
-	}
-	if rerr != .None {
-		receipt_destroy(&receipt, allocator)
-		return nil, decode_result_error(raw, rerr)
+	if err != .None {
+		return nil, decode_result_error(raw, err)
 	}
 	return receipt, nil
 }
@@ -252,27 +229,15 @@ decode_result_transaction :: proc(raw: string, allocator: runtime.Allocator) -> 
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	kind, kerr := decode_peek(&p)
-	if kerr != .None {
-		return nil, decode_result_error(raw, kerr)
-	}
-	if kind == .Null {
-		err := decode_take_null(&p)
-		if err == .None {
-			err = decode_result_trailing(&p)
-		}
+	tx, err := decode_value_transaction(&p, nil)
+	if err == .None {
+		err = decode_result_trailing(&p)
 		if err != .None {
-			return nil, decode_result_error(raw, err)
+			decode_destroy_transaction(&tx, allocator)
 		}
-		return nil, nil
 	}
-	tx, terr := decode_transaction_value(&p)
-	if terr == .None {
-		terr = decode_result_trailing(&p)
-	}
-	if terr != .None {
-		transaction_info_destroy(&tx, allocator)
-		return nil, decode_result_error(raw, terr)
+	if err != .None {
+		return nil, decode_result_error(raw, err)
 	}
 	return tx, nil
 }
@@ -285,27 +250,15 @@ decode_result_block :: proc(raw: string, allocator: runtime.Allocator) -> (Maybe
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	kind, kerr := decode_peek(&p)
-	if kerr != .None {
-		return nil, decode_result_error(raw, kerr)
-	}
-	if kind == .Null {
-		err := decode_take_null(&p)
-		if err == .None {
-			err = decode_result_trailing(&p)
-		}
+	block, err := decode_value_block(&p, nil)
+	if err == .None {
+		err = decode_result_trailing(&p)
 		if err != .None {
-			return nil, decode_result_error(raw, err)
+			decode_destroy_block(&block, allocator)
 		}
-		return nil, nil
 	}
-	block, berr := decode_block_value(&p)
-	if berr == .None {
-		berr = decode_result_trailing(&p)
-	}
-	if berr != .None {
-		block_header_destroy(&block, allocator)
-		return nil, decode_result_error(raw, berr)
+	if err != .None {
+		return nil, decode_result_error(raw, err)
 	}
 	return block, nil
 }
@@ -323,9 +276,7 @@ decode_result_fee_history :: proc(
 	p: Decode_Parser
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
-	result, err := decode_fee_history_value(
-		&p, raw, expected_block_count, expected_reward_width,
-	)
+	result, err := decode_fee_history_value(&p, expected_block_count, expected_reward_width)
 	if err == .None {
 		err = decode_result_trailing(&p)
 		if err != .None {

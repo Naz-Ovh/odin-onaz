@@ -532,7 +532,7 @@ test_simulate_call_sync_and_complete_oom_cleanup :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(out), 4)
 	delete(out, count_alloc)
 	total_sync := count_state.alloc_count
-	testing.expect(t, total_sync >= 4)
+	testing.expect(t, total_sync >= 3)
 	testing.expect_value(t, len(count_track.allocation_map), 0)
 	mem.tracking_allocator_destroy(&count_track)
 

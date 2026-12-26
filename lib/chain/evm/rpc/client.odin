@@ -69,36 +69,6 @@ client_batch_send :: proc(c: ^Client, request_bytes: []u8, allocator := context.
 	return parse_batch_responses(string(body), allocator)
 }
 
-@(private, require_results)
-client_perform_single :: proc(c: ^Client, id: u64, request_json: string, allocator: runtime.Allocator) -> (string, Error) {
-	body, terr := client_send_bytes(c, transmute([]u8)request_json, allocator)
-	if terr != nil {
-		return "", terr
-	}
-	defer if len(body) > 0 {
-		delete(body, allocator)
-	}
-	result, perr := jsonrpc.parse_single_result(string(body), id, allocator)
-	return result, generic_error(perr)
-}
-
-// client_perform_built sends the finished request in rb and frees its text before
-// the caller decodes the owned raw result.
-@(private, require_results)
-client_perform_built :: proc(
-	c: ^Client,
-	id: u64,
-	rb: ^jsonrpc.Request_Builder,
-	allocator: runtime.Allocator,
-) -> (string, Error) {
-	request, err := jsonrpc.request_builder_finish(rb)
-	if err != nil {
-		return "", generic_error(err)
-	}
-	defer delete(request, allocator)
-	return client_perform_single(c, id, request, allocator)
-}
-
 // chain_id returns eth_chainId.
 @(require_results)
 chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error) {
@@ -109,12 +79,7 @@ chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error) {
 	b := jsonrpc.request_builder_builder(&rb)
 	request_begin(b, id, "eth_chainId")
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return 0, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u64(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u64, decode_destroy_u64)
 }
 
 // block_number returns eth_blockNumber.
@@ -127,12 +92,7 @@ block_number :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)
 	b := jsonrpc.request_builder_builder(&rb)
 	request_begin(b, id, "eth_blockNumber")
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return 0, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u64(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u64, decode_destroy_u64)
 }
 
 // get_balance returns eth_getBalance as wei.
@@ -147,12 +107,7 @@ get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator
 	param_address(b, addr)
 	param_block_tag(b, block)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u256(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u256, decode_destroy_u256)
 }
 
 // get_transaction_count returns eth_getTransactionCount (the account nonce).
@@ -167,12 +122,7 @@ get_transaction_count :: proc(c: ^Client, addr: types.Address, block: Block_Tag,
 	param_address(b, addr)
 	param_block_tag(b, block)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return 0, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u64(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u64, decode_destroy_u64)
 }
 
 // gas_price returns eth_gasPrice.
@@ -185,12 +135,7 @@ gas_price :: proc(c: ^Client, allocator := context.allocator) -> (types.U256, Er
 	b := jsonrpc.request_builder_builder(&rb)
 	request_begin(b, id, "eth_gasPrice")
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u256(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u256, decode_destroy_u256)
 }
 
 // max_priority_fee_per_gas returns eth_maxPriorityFeePerGas.
@@ -203,12 +148,7 @@ max_priority_fee_per_gas :: proc(c: ^Client, allocator := context.allocator) -> 
 	b := jsonrpc.request_builder_builder(&rb)
 	request_begin(b, id, "eth_maxPriorityFeePerGas")
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u256(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u256, decode_destroy_u256)
 }
 
 // fee_history returns eth_feeHistory. block_count must be nonzero; percentiles
@@ -239,12 +179,8 @@ fee_history :: proc(c: ^Client, block_count: u64, newest: Block_Tag, percentiles
 	param_block_tag(b, newest)
 	param_percentiles(b, percentiles)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_fee_history(raw, block_count, len(percentiles), allocator)
+	ctx := Decode_Ctx{block_count = block_count, reward_width = len(percentiles)}
+	return client_perform_decoded(c, id, &rb, "", allocator, &ctx, RPC_MAX_JSON_BYTES, decode_value_fee_history, decode_destroy_fee_history)
 }
 
 // estimate_gas returns eth_estimateGas.
@@ -258,12 +194,7 @@ estimate_gas :: proc(c: ^Client, req: Call_Request, allocator := context.allocat
 	request_begin(b, id, "eth_estimateGas")
 	param_call_object(b, req)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return 0, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_u64(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_u64, decode_destroy_u64)
 }
 
 // call returns the raw return bytes of eth_call. The caller owns and
@@ -279,12 +210,7 @@ call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := conte
 	param_call_object(b, req)
 	param_block_tag(b, block)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_bytes(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_bytes, decode_destroy_bytes)
 }
 
 // send_raw_transaction submits signed transaction bytes via
@@ -299,12 +225,7 @@ send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allo
 	request_begin(b, id, "eth_sendRawTransaction")
 	param_bytes(b, raw_tx)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_hash(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_hash, decode_destroy_hash)
 }
 
 // get_transaction_receipt returns eth_getTransactionReceipt, or nil when
@@ -319,12 +240,7 @@ get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := conte
 	request_begin(b, id, "eth_getTransactionReceipt")
 	param_hash(b, hash)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_receipt(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_receipt, decode_destroy_receipt)
 }
 
 // get_transaction_by_hash returns eth_getTransactionByHash, or nil for null.
@@ -338,12 +254,7 @@ get_transaction_by_hash :: proc(c: ^Client, hash: types.Hash, allocator := conte
 	request_begin(b, id, "eth_getTransactionByHash")
 	param_hash(b, hash)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_transaction(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_transaction, decode_destroy_transaction)
 }
 
 // get_block_by_number returns eth_getBlockByNumber, or nil for null.
@@ -358,12 +269,7 @@ get_block_by_number :: proc(c: ^Client, tag: Block_Tag, full_txs := false, alloc
 	param_block_tag(b, tag)
 	param_bool(b, full_txs)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_block(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_block, decode_destroy_block)
 }
 
 // get_logs returns eth_getLogs results. Release with logs_destroy.
@@ -377,12 +283,7 @@ get_logs :: proc(c: ^Client, filter: Log_Filter, allocator := context.allocator)
 	request_begin(b, id, "eth_getLogs")
 	param_log_filter(b, filter)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_logs(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_logs, decode_destroy_logs)
 }
 
 // get_code returns the contract bytecode at addr.
@@ -397,12 +298,7 @@ get_code :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator :=
 	param_address(b, addr)
 	param_block_tag(b, block)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return nil, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_bytes(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_bytes, decode_destroy_bytes)
 }
 
 // get_storage_at returns the storage slot value at addr and slot.
@@ -418,10 +314,5 @@ get_storage_at :: proc(c: ^Client, addr: types.Address, slot: types.U256, block:
 	param_quantity_u256(b, slot)
 	param_block_tag(b, block)
 	request_end(b)
-	raw, err := client_perform_built(c, id, &rb, allocator)
-	if err != nil {
-		return {}, err
-	}
-	defer delete(raw, allocator)
-	return decode_result_storage(raw, allocator)
+	return client_perform_decoded(c, id, &rb, "", allocator, nil, RPC_MAX_JSON_BYTES, decode_value_storage, decode_destroy_u256)
 }

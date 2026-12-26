@@ -398,7 +398,6 @@ decode_reward_matrix :: proc(
 @(private, require_results)
 decode_fee_history_value :: proc(
 	p: ^Decode_Parser,
-	raw: string,
 	expected_block_count: u64,
 	expected_reward_width: int,
 ) -> (Fee_History, Decode_Error) {
@@ -407,7 +406,7 @@ decode_fee_history_value :: proc(
 		return {}, serr
 	}
 	sub: Decode_Parser
-	decode_parser_init(&sub, raw, p.allocator, u32(RPC_MAX_JSON_DEPTH))
+	decode_parser_init(&sub, string(p.cursor.src), p.allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(sub.scratch)
 	out: Fee_History
 	out.oldest_block = scan.oldest_block
