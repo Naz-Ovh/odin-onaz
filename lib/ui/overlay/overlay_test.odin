@@ -42,6 +42,14 @@ Rig :: struct {
 	h:      i32,
 }
 
+// over is the pixel a translucent colour leaves on an opaque one.
+over :: proc(bg, fg: canvas.Color) -> u32 {
+	px := [1]u32{u32(bg)}
+	c := canvas.Canvas{pixels = px[:], width = 1, height = 1, stride = 1, clip = {0, 0, 1, 1}}
+	canvas.fill_rect(&c, {0, 0, 1, 1}, fg)
+	return px[0]
+}
+
 rig_make :: proc(t: ^testing.T, w: i32 = 320, h: i32 = 240) -> ^Rig {
 	r := new(Rig)
 	r.w, r.h = w, h
@@ -179,7 +187,7 @@ test_dropdown_keyboard :: proc(t: ^testing.T) {
 	testing.expect(t, draw_cfg(r, cfg), "dropdown draws")
 	b := bounds(&r.st)
 	testing.expect(t, b.x == 20 && b.y == 20 + 24 + MENU_GAP, "menu below anchor")
-	testing.expect(t, b.h == 4 * 24 + 2, "menu height four rows")
+	testing.expect(t, b.h == 4 * 26 + 10, "menu height four rows")
 	res := send_key(r, .Down)
 	testing.expect(t, !res.closed && res.index == -1, "down only navigates")
 	_ = send_key(r, .Down)
@@ -272,7 +280,7 @@ test_dropdown_pointer_matched_outside :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_select_checkmark_persistent :: proc(t: ^testing.T) {
+test_select_chosen_row_persistent :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	selected := 1 // owned by the caller (inspector), like a real app
@@ -281,11 +289,10 @@ test_select_checkmark_persistent :: proc(t: ^testing.T) {
 	_ = draw_cfg(r, cfg)
 	for row in 0..<4 {
 		rrect := canvas.Rect{r.st.row0.x, r.st.row0.y + i32(row) * r.st.row0.h, r.st.row0.w, r.st.row0.h}
-		n := count_color_in(r, rrect, u32(r.th.accent))
 		if row == 1 {
-			testing.expect(t, n > 0, "checkmark accent pixels on selected row")
+			expect_chosen(t, r, rrect)
 		} else {
-			testing.expect(t, n == 0, "no checkmark accent on unselected rows")
+			expect_plain(t, r, rrect)
 		}
 	}
 	// Highlight starts at selected; Down+Enter returns the new
@@ -299,8 +306,8 @@ test_select_checkmark_persistent :: proc(t: ^testing.T) {
 	_ = draw_cfg(r, cfg)
 	r1 := canvas.Rect{r.st.row0.x, r.st.row0.y + r.st.row0.h, r.st.row0.w, r.st.row0.h}
 	r2 := canvas.Rect{r.st.row0.x, r.st.row0.y + 2 * r.st.row0.h, r.st.row0.w, r.st.row0.h}
-	testing.expect(t, count_color_in(r, r2, u32(r.th.accent)) > 0, "checkmark moved to row 2")
-	testing.expect(t, count_color_in(r, r1, u32(r.th.accent)) == 0, "checkmark gone from row 1")
+	expect_chosen(t, r, r2)
+	expect_plain(t, r, r1)
 	// Escape keeps the caller's selection untouched.
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
@@ -316,17 +323,17 @@ many_items := [20]string{
 
 @(test)
 test_menu_overflow_scroll_and_wheel :: proc(t: ^testing.T) {
-	r := rig_make(t)
+	r := rig_make(t, 320, 260)
 	defer rig_free(r)
 	cfg := Config{kind = .Dropdown, anchor = {20, 20, 120, 24}, items = many_items[:]}
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
-	// The window sizes to the screen: 240px canvas minus 8px
-	// edge margins and the 2px border fits 9 rows of 24px
+	// The window sizes to the screen: 260px canvas minus 8px
+	// edge margins and the 10px frame fits 9 rows of 26px
 	// (more than the old 8-row cap), and the panel fits.
 	testing.expect(t, r.st.visible_n == 9, "visible rows fit the canvas")
 	testing.expect(t, r.st.visible_n > MAX_VISIBLE_ROWS, "window grows past the old cap on a tall canvas")
-	testing.expect(t, bounds(&r.st).h == 9 * 24 + 2, "canvas-fitted menu height")
+	testing.expect(t, bounds(&r.st).h == 9 * 26 + 10, "canvas-fitted menu height")
 	testing.expect(t, bounds(&r.st).h <= r.h - 2 * EDGE_MARGIN, "menu height bounded by the canvas")
 	_ = send_key(r, .End)
 	testing.expect(t, r.st.highlight == 19, "End reaches last item")
@@ -554,7 +561,7 @@ test_select_and_dropdown_empty :: proc(t: ^testing.T) {
 	cfg := Config{kind = .Dropdown, anchor = {20, 20, 120, 24}}
 	open(&r.st, cfg)
 	testing.expect(t, draw_cfg(r, cfg), "empty menu draws a panel")
-	testing.expect(t, bounds(&r.st).h == 24 + 2, "empty menu one row high")
+	testing.expect(t, bounds(&r.st).h == 26 + 10, "empty menu one row high")
 	res := send_key(r, .Enter)
 	testing.expect(t, !res.closed && is_open(&r.st), "Enter on empty menu does nothing")
 	_ = send_key(r, .Down)
@@ -607,8 +614,8 @@ test_menu_wheel_reaches_last_item :: proc(t: ^testing.T) {
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
 	testing.expect(t, r.st.visible_n < len(many_items), "20 items do not all fit the 240px canvas")
-	testing.expect(t, r.st.sb_lane.w == 12, "scrollbar lane shows for an overflowing menu")
-	testing.expect(t, count_color_in(r, r.st.sb_thumb, u32(r.th.thumb)) > 0, "scrollbar thumb painted")
+	testing.expect(t, r.st.sb_lane.w == 10, "scrollbar lane shows for an overflowing menu")
+	testing.expect(t, count_color_in(r, r.st.sb_thumb, over(r.th.menu_bg, r.th.thumb)) > 0, "scrollbar thumb painted")
 	// Wheel to the bottom: the window reaches the last row.
 	for _ in 0..<12 {
 		_ = input(&r.st, ui.Event(ui.Pointer_Wheel{x = 30, y = 30, dy = 120}))
@@ -639,7 +646,7 @@ test_menu_scrollbar_page_and_drag :: proc(t: ^testing.T) {
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
 	lane := r.st.sb_lane
-	testing.expect(t, lane.w == 12 && lane.h > 0, "lane geometry stored")
+	testing.expect(t, lane.w == 10 && lane.h > 0, "lane geometry stored")
 	// Page-down click below the thumb scrolls one window.
 	lx := lane.x + lane.w / 2
 	_ = send_down(r, lx, lane.y + lane.h - 1)

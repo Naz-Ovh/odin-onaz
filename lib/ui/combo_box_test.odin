@@ -131,7 +131,7 @@ test_combo_mouse_chevron_and_row :: proc(t: ^testing.T) {
 	// Click the first (only) filtered row, Banana.
 	panel := combo_dropdown_rect(&r.ctx, n, 1)
 	rx := panel.x + panel.w / 2
-	ry := panel.y + combo_row_h(&r.ctx, n) / 2
+	ry := panel.y + combo_list_inset(&r.ctx) + combo_row_h(&r.ctx, n) / 2
 	click(t, r, rx, ry)
 	combo_frame(t, r, value)
 	testing.expect(t, r.combo_res.accepted && r.combo_res.accepted_index == 2, "row click accepts Banana")
@@ -191,14 +191,15 @@ test_combo_popup_layer_over_sibling :: proc(t: ^testing.T) {
 	panel := combo_dropdown_rect(&r.ctx, n, 1)
 	below := &r.ctx.nodes[find_id(&r.ctx, "below")]
 	testing.expect(t, panel.y < below.c_rect.y + below.c_rect.h && panel.y + panel.h > below.c_rect.y, "panel overlaps the widget below")
-	// The highlighted row paints as the top layer: accent
-	// fill at the panel's left edge, over the button beneath.
-	px := px_at(r, panel.x + 2, panel.y + combo_row_h(&r.ctx, n) / 2)
-	testing.expect(t, px == u32(r.theme.accent), "popup row paints over sibling")
+	// The highlighted row paints as the top layer: a weak accent
+	// fill inside the panel padding, over the button beneath.
+	row_y := panel.y + combo_list_inset(&r.ctx) + combo_row_h(&r.ctx, n) / 2
+	px := px_at(r, panel.x + 8, row_y)
+	testing.expect(t, px == over(r.theme.menu_bg, r.theme.accent_weak), "popup row paints over sibling")
 	// Clicking the row accepts through the popup layer and
 	// never reaches the button below.
 	rx := panel.x + panel.w / 2
-	ry := panel.y + combo_row_h(&r.ctx, n) / 2
+	ry := panel.y + combo_list_inset(&r.ctx) + combo_row_h(&r.ctx, n) / 2
 	click(t, r, rx, ry)
 	testing.expect(t, !below.pending_act, "button below not activated through panel")
 	frame(t, r, value)
@@ -232,7 +233,7 @@ test_combo_popup_flips_above :: proc(t: ^testing.T) {
 	testing.expect(t, panel.y + panel.h <= n.c_rect.y + 2, "panel flips above the field near the bottom")
 	testing.expect(t, panel.y >= 0, "panel inside the window")
 	hlr := n.c_active
-	hy := sat_add(sat_add(panel.y, max(1, scale_px(&r.ctx, 1))), sat_i32(i64(hlr) * i64(combo_row_h(&r.ctx, n)))) + combo_row_h(&r.ctx, n) / 2
-	px := px_at(r, panel.x + 2, hy)
-	testing.expect(t, px == u32(r.theme.accent), "flipped panel paints highlighted row")
+	hy := sat_add(sat_add(panel.y, combo_list_inset(&r.ctx)), sat_i32(i64(hlr) * i64(combo_row_h(&r.ctx, n)))) + combo_row_h(&r.ctx, n) / 2
+	px := px_at(r, panel.x + 8, hy)
+	testing.expect(t, px == over(r.theme.menu_bg, r.theme.accent_weak), "flipped panel paints highlighted row")
 }

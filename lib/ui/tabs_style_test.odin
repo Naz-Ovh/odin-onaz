@@ -83,13 +83,13 @@ test_onztabs_icon_measure_paint_click :: proc(t: ^testing.T) {
 	n := &r.ctx.nodes[idx]
 	slot := icon_slot_w(&r.ctx, onztabs_icons[0], TAB_ICON_SIZE)
 	testing.expect(t, slot == 24, "icon slot is 16px glyph plus theme gap")
-	// Plain segments are 34/34/46 (text+pad, see v1 tabs test);
+	// Plain segments are 38/38/50 (text+pad, see v1 tabs test);
 	// items 0 and 2 gain one slot each, item 1 stays label-only.
 	s0, _ := tabs_seg_rect(&r.ctx, n, 0)
 	s1, _ := tabs_seg_rect(&r.ctx, n, 1)
 	s2, _ := tabs_seg_rect(&r.ctx, n, 2)
-	testing.expect(t, s0.w == 34+slot && s1.w == 34 && s2.w == 46+slot, "icon slots widen only their segments")
-	testing.expect(t, n.c_rect.w == s0.w+s1.w+s2.w, "tabs bar width sums icon segments")
+	testing.expect(t, s0.w == 38+slot && s1.w == 38 && s2.w == 50+slot, "icon slots widen only their segments")
+	testing.expect(t, n.c_rect.w == s0.w+s1.w+s2.w+2*2, "tabs bar width sums icon segments and gaps")
 	// The committed pack round-trips built-in and app refs.
 	testing.expect(t, tab_icon_at(n.c_ph, 0) == onztabs_icons[0], "built-in icon ref committed")
 	testing.expect(t, icon_ref_empty(tab_icon_at(n.c_ph, 1)), "empty icon ref stays empty")
@@ -158,16 +158,16 @@ test_onztabs_segmented_icons :: proc(t: ^testing.T) {
 	testing.expect(t, idx >= 0, "icon segmented exists")
 	n := &r.ctx.nodes[idx]
 	slot := icon_slot_w(&r.ctx, onztabs_icons[0], TAB_ICON_SIZE)
-	// Plain segments are 3*6/3*6/5*6 text + 2*11 pad =
-	// 40/40/52 wide; the track adds 2px pads and 2px gaps:
-	// 140 plain, +2 slots.
-	testing.expect(t, n.c_rect.h == 28, "segmented height unchanged with icons")
+	// Plain segments are 3*6/3*6/5*6 text + 2*9 pad =
+	// 36/36/48 wide; the track adds 1px pads and 1px gaps:
+	// 124 plain, +2 slots.
+	testing.expect(t, n.c_rect.h == 24, "segmented height unchanged with icons")
 	// The column stretches the node box; pref_w is the measure.
-	testing.expect(t, n.pref_w == 140 + 2*slot, "segmented width gains one slot per icon")
+	testing.expect(t, n.pref_w == 124 + 2*slot, "segmented width gains one slot per icon")
 	s0, _ := segm_seg_rect(&r.ctx, n, 0)
 	s1, _ := segm_seg_rect(&r.ctx, n, 1)
 	s2, _ := segm_seg_rect(&r.ctx, n, 2)
-	testing.expect(t, s0.w == 40+slot && s1.w == 40 && s2.w == 52+slot, "segmented icon slots widen only their segments")
+	testing.expect(t, s0.w == 36+slot && s1.w == 36 && s2.w == 48+slot, "segmented icon slots widen only their segments")
 	testing.expect(t, tab_icon_at(n.c_ph, 2).app == &onztabs_app_icon, "segmented app icon ref committed")
 	testing.expect(t, onztabs_icon_pixels(r, s0, 11) > 0, "segmented icon painted in its slot")
 	cx, cy := center_of(s2)

@@ -64,7 +64,7 @@ Menu_Item :: struct {
 // non-empty it drives the rows for Dropdown/Select/Context_Menu
 // instead, with Result.index counting into menu_items.
 // selected is the caller's current choice index for Select
-// (checkmark + initial highlight) and the initial highlight for
+// (chosen row + initial highlight) and the initial highlight for
 // Dropdown/Context_Menu. title/body are the Popover/Popup
 // heading and wrapped body text. confirm labels the accepting
 // action ("Dismiss" default for Popover, "OK" default for
@@ -154,6 +154,11 @@ MENU_ICON_GAP :: 8
 
 MENU_GAP :: 4 // px between anchor and an anchored panel
 ACTION_GAP :: 8 // px between info body text and the action row
+// The popup is a dialog: its padding, title size step and gaps.
+POPUP_PAD :: 16
+POPUP_TITLE_GROW :: 2
+POPUP_TITLE_GAP :: 4
+POPUP_ACTION_GAP :: 14
 EDGE_MARGIN :: 8 // px kept from the canvas edge when clamping
 
 @(private)

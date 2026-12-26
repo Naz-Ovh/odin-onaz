@@ -51,8 +51,8 @@ test_uif_sel_ink_resolution :: proc(t: ^testing.T) {
 	n: Node
 	n.c_active = 2
 	wash := canvas.Color(0x33204080)
-	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.accent_text)
-	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), r.theme.accent)
+	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.text)
+	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), r.theme.accent_sel)
 	n.c_style.bg = wash
 	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.text)
 	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), wash)
@@ -242,8 +242,8 @@ test_uif_text_field_icon_radius_heights :: proc(t: ^testing.T) {
 	fh := r.ctx.nodes[fi].c_rect.h
 	testing.expect_value(t, r.ctx.nodes[fp].c_rect.h, fh)
 	testing.expect_value(t, r.ctx.nodes[sel].c_rect.h, fh)
-	testing.expect_value(t, r.ctx.nodes[btn].c_rect.h, fh)
-	testing.expect_value(t, fh, scale_px(&r.ctx, 24))
+	testing.expect_value(t, r.ctx.nodes[btn].c_rect.h, scale_px(&r.ctx, 24))
+	testing.expect_value(t, fh, scale_px(&r.ctx, 28))
 	// Radius: the default field paints the radius_m token (14px
 	// corner stays clear of the border), a radius-0 style field
 	// has a square border corner.
@@ -252,7 +252,7 @@ test_uif_text_field_icon_radius_heights :: proc(t: ^testing.T) {
 	testing.expect(t, corner != u32(r.theme.border), "default field corner clear at radius_m")
 	srect := r.ctx.nodes[fs].c_rect
 	scorn := r.pixels[srect.y * 200 + srect.x]
-	testing.expect_value(t, scorn, u32(r.theme.border))
+	testing.expect_value(t, scorn, u32(r.theme.line_strong))
 }
 
 uif_get_row :: proc(user: rawptr, row: int, buf: []u8) -> string {

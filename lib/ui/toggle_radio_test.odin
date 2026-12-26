@@ -337,23 +337,23 @@ test_v1_toggle_radio_paint :: proc(t: ^testing.T) {
 	off_rect := r.ctx.nodes[find_id(&r.ctx, "tgl-off")].c_rect
 	dis_rect := r.ctx.nodes[find_id(&r.ctx, "tgl-dis")].c_rect
 	track_of :: proc(rect: canvas.Rect) -> canvas.Rect {
-		return {rect.x + 8, rect.y + (rect.h - 16) / 2, 32, 16}
+		return {rect.x + 8, rect.y + (rect.h - 18) / 2, 32, 18}
 	}
 	on_track := track_of(on_rect)
 	off_track := track_of(off_rect)
 	dis_track := track_of(dis_rect)
-	testing.expect(t, px_at(r, on_track.x + 4, on_track.y + 8) == u32(th.accent), "on toggle track left is accent")
-	testing.expect(t, px_at(r, on_track.x + 24, on_track.y + 8) == u32(th.accent_text), "on knob parked right in accent_text")
-	testing.expect(t, px_at(r, off_track.x + 4, off_track.y + 8) == u32(th.surface), "off toggle track left is surface")
+	testing.expect(t, px_at(r, on_track.x + 4, on_track.y + 9) == u32(th.accent), "on toggle track left is accent")
+	testing.expect(t, px_at(r, on_track.x + 24, on_track.y + 9) == u32(th.accent_text), "on knob parked right in accent_text")
+	testing.expect(t, px_at(r, off_track.x + 24, off_track.y + 9) == u32(th.control_outline), "off toggle track is the outline tone")
 	testing.expect(t, count_color_in(r, on_track, u32(th.accent)) > 100, "on track mostly accent")
 	testing.expect(t, count_color_in(r, off_track, u32(th.accent)) == 0, "off track has no accent")
 	testing.expect(t, count_color_in(r, dis_track, u32(th.accent)) == 0, "disabled on-toggle has no accent")
-	testing.expect(t, count_color_in(r, dis_track, u32(th.disabled)) > 20, "disabled knob/targets in disabled tone")
+	testing.expect(t, count_color_in(r, dis_track, over(canvas.Color(over(th.surface, faded(th.accent))), faded(th.accent_text))) > 20, "disabled knob/targets in disabled tone")
 	rad_on := r.ctx.nodes[find_id(&r.ctx, "rad-on")].c_rect
 	rad_off := r.ctx.nodes[find_id(&r.ctx, "rad-off")].c_rect
 	rcx := rad_on.x + 8 + 8
 	rcy := rad_on.y + rad_on.h / 2
-	testing.expect(t, px_at(r, rcx, rcy) == u32(th.accent), "selected radio dot centre is accent")
+	testing.expect(t, px_at(r, rcx, rcy) == u32(th.accent_text), "selected radio dot centre is white on the accent fill")
 	testing.expect(t, px_at(r, rad_off.x + 16, rad_off.y + rad_off.h / 2) == u32(th.surface), "unselected radio centre is surface")
 	testing.expect(t, count_color_in(r, {rad_off.x + 8, rad_off.y + 4, 16, 16}, u32(th.accent)) == 0, "unselected radio has no accent dot")
 	sep := r.ctx.nodes[find_id(&r.ctx, "sep")].c_rect

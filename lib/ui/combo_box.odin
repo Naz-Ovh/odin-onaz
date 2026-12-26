@@ -133,11 +133,12 @@ combo_max_visible :: proc(n: ^Node) -> i32 {
 }
 
 combo_row_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	h := scale_px(ctx, CONTROL_H)
-	if h <= 0 {
-		h = scale_px(ctx, 24)
-	}
-	return h
+	return scale_px(ctx, MENU_ITEM_H)
+}
+
+// combo_list_inset is the border plus padding around the rows.
+combo_list_inset :: proc(ctx: ^Context) -> i32 {
+	return scale_px(ctx, BORDER_W) + scale_px(ctx, MENU_PAD)
 }
 
 // combo_dropdown_rect is the painted panel for shown rows
@@ -148,8 +149,8 @@ combo_dropdown_rect :: proc(ctx: ^Context, n: ^Node, shown: i32) -> canvas.Rect 
 		return {}
 	}
 	rh := combo_row_h(ctx, n)
-	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
-	gap := scale_px(ctx, 2)
+	h := sat_add(sat_i32(i64(shown) * i64(rh)), 2 * combo_list_inset(ctx))
+	gap := scale_px(ctx, MENU_PAD)
 	below_y := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
 	win_h := ctx.dmg_h
 	if win_h > 0 && sat_add(below_y, h) > win_h {
@@ -347,7 +348,7 @@ combo_row_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 	if rh <= 0 {
 		return -1
 	}
-	rel := i64(y) - i64(panel.y) - i64(max(1, scale_px(ctx, 1)))
+	rel := i64(y) - i64(panel.y) - i64(combo_list_inset(ctx))
 	if rel < 0 {
 		return -1
 	}

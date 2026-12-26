@@ -49,7 +49,7 @@ icon_button :: proc(ctx: ^Context, id: string, icon: canvas.Icon, tooltip_text: 
 // measure_node applies the same fix, this keeps the measure
 // proc correct on its own.
 measure_icon_button :: proc(ctx: ^Context, n: ^Node) {
-	sz := scale_px(ctx, 24)
+	sz := scale_px(ctx, ICON_BUTTON_SIZE)
 	n.pref_w, n.min_w = sz, sz
 	n.pref_h, n.min_h = sz, sz
 	apply_style_sizes(ctx, n)

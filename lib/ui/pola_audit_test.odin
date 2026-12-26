@@ -113,7 +113,7 @@ test_pola_segmented_active_fill_visible :: proc(t: ^testing.T) {
 	iy := idle_rect.y + idle_rect.h / 2
 	testing.expect(t, px_at(r, ax, ay) == u32(r.theme.raised), "active segment interior paints the raised fill")
 	testing.expect(t, px_at(r, ix, iy) != px_at(r, ax, ay), "idle segment differs from the active fill")
-	testing.expect(t, px_at(r, ix, iy) == u32(r.theme.pressed), "idle segment shows the track fill")
+	testing.expect(t, px_at(r, ix, iy) == over(r.theme.surface, r.theme.hover_weak), "idle segment shows the track fill")
 	_ = canvas.Rect{}
 }
 
@@ -142,8 +142,8 @@ test_disabled_ghost_button_no_fill_or_border :: proc(t: ^testing.T) {
 	def_idx := find_id(&r.ctx, "def-btn")
 	testing.expect(t, def_idx >= 0, "disabled default button exists")
 	dr := r.ctx.nodes[def_idx].c_rect
-	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == u32(r.theme.border), "disabled default button keeps border")
-	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == u32(disabled_bg_of(&r.ctx)), "disabled default button keeps disabled fill")
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == over(r.theme.surface, faded(r.theme.line_strong)), "disabled default button keeps border")
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == over(r.theme.surface, faded(r.theme.control_bg)), "disabled default button keeps its faded fill")
 }
 
 flat_table_cols := [2]Table_Column{

@@ -10,7 +10,7 @@ import theme "onaz:ui/theme"
 cpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	v := n.c_pad
 	if v < 0 {
-		v = ctx.theme.pad
+		v = default_pad(ctx, n.kind)
 	}
 	return scale_px(ctx, v)
 }
@@ -246,6 +246,8 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	return paint_err
 }
 
+// With theme.focus_gap the ring lies that far outside the control;
+// otherwise it is centred on the border as described below.
 // focus_ring_geom returns the 1-logical-px border width (bw),
 // the total focus stroke width (ring), and how far it extends
 // outside the rect (outer), all in device px. The stroke is
@@ -255,9 +257,13 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 // the compact 2px (2*bw); a host focus_ring_w larger than that
 // grows only outward.
 focus_ring_geom :: proc(ctx: ^Context) -> (bw: i32, ring: i32, outer: i32) {
-	bw = max(1, scale_px(ctx, 1))
+	bw = max(1, scale_px(ctx, BORDER_W))
 	ring = max(2 * bw, scale_px(ctx, ctx.theme.focus_ring_w))
-	outer = ring - bw
+	if ctx.theme.focus_gap > 0 {
+		outer = scale_px(ctx, ctx.theme.focus_gap) + ring
+	} else {
+		outer = ring - bw
+	}
 	return
 }
 
@@ -294,6 +300,11 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 				return nil
 			}
 		}
+		// Before the node's own clip, so the shadow may leave a
+		// parent that is no bigger than the control.
+		if u32(ctx.theme.shadow_lift) != 0 && !n.c_style.plain {
+			paint_lift_shadow(ctx, n)
+		}
 		if ctx.nodes[n.c_parent].c_clip != n.c_clip {
 			pushed = dl.push_clip(ctx.dl, n.c_clip)
 			if !pushed {
@@ -306,26 +317,12 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			_ = dl.pop_clip(ctx.dl)
 		}
 	}
-	rect := n.c_rect
-	bg := widget_bg(ctx, n)
-	if rect_area(rect) && u32(bg) >> 24 != 0 && !bg_covered_by_child(ctx, n) {
-		if n.kind == .Button {
-			// Per-corner fill matches the per-corner border, so
-			// no square background corners poke out past it.
-			dl.fill_rounded_rect_corners(ctx.dl, rect, effective_button_corners(ctx, n), bg)
-		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Segmented || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Settings_Card {
-			dl.fill_rounded_rect_corners(ctx.dl, rect, container_corners(ctx, n, rect), bg)
-		} else if n.kind == .Text_Field {
-			dl.fill_rounded_rect(ctx.dl, rect, text_field_radius(ctx, n), bg)
-		} else if n.kind == .Text_Area || n.kind == .File_Picker {
-			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, ctx.theme.radius), bg)
-		} else if n.c_style.has_radius {
-			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
-		} else {
-			dl.fill_rect(ctx.dl, rect, bg)
-		}
+	first: Error
+	if n.c_style.plain {
+		first = paint_self_plain(ctx, idx)
+	} else {
+		first = paint_self(ctx, idx)
 	}
-	first := paint_widget(ctx, idx)
 	scroll_layer := false
 	if n.kind == .Scroll_Area && (n.content_h > n.c_rect.h || n.content_w > n.c_rect.w) && rect_area(n.c_rect) {
 		layer_rect := n.c_rect
@@ -365,6 +362,87 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	return first
+}
+
+// paint_lift_shadow records the small shadow of a button; ghost
+// buttons and other kinds cast none.
+paint_lift_shadow :: #force_inline proc(ctx: ^Context, n: ^Node) {
+	// A faded control would show the shadow through itself, and grouped
+	// buttons would shade their neighbour's seam.
+	if n.c_disabled || ctx.nodes[n.c_parent].kind == .Button_Group {
+		return
+	}
+	corners: canvas.Corner_Radii
+	#partial switch n.kind {
+	case .Button:
+		if n.c_ghost {
+			return
+		}
+		corners = effective_button_corners(ctx, n)
+	case .Icon_Button:
+		if n.c_ghost {
+			return
+		}
+		corners = own_button_corners(ctx, n.c_rounding, n.c_corners, n.c_rect)
+	case .Select_Button:
+		corners = container_corners(ctx, n, n.c_rect)
+	case:
+		return
+	}
+	radius := max(corners.tl, corners.tr, corners.br, corners.bl)
+	record_shadow(ctx.dl, n.c_rect, radius, scale_px(ctx, SHADOW_LIFT_Y), scale_px(ctx, SHADOW_LIFT_BLUR), ctx.theme.shadow_lift)
+}
+
+// fades_when_disabled kinds show disabled by painting their normal look
+// at DISABLED_OPACITY; other kinds use the disabled theme tones.
+fades_when_disabled :: #force_inline proc(kind: Kind) -> bool {
+	#partial switch kind {
+	case .Button, .Icon_Button, .Select_Button, .Stepper, .Text_Field, .Number_Input, .Text_Area, .Search_Field, .Combo_Box, .Checkbox, .Radio, .Toggle, .Toggle_Switch:
+		return true
+	}
+	return false
+}
+
+// paint_self records a node's background and widget, without children.
+paint_self :: #force_inline proc(ctx: ^Context, idx: i32) -> Error {
+	n := &ctx.nodes[idx]
+	faded := n.c_disabled && fades_when_disabled(n.kind) && dl.push_opacity(ctx.dl, DISABLED_OPACITY)
+	rect := n.c_rect
+	bg := widget_bg(ctx, n)
+	if rect_area(rect) && u32(bg) >> 24 != 0 && !bg_covered_by_child(ctx, n) {
+		if n.kind == .Button {
+			// Per-corner fill matches the per-corner border, so
+			// no square background corners poke out past it.
+			dl.fill_rounded_rect_corners(ctx.dl, rect, effective_button_corners(ctx, n), bg)
+		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Segmented || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Settings_Card {
+			dl.fill_rounded_rect_corners(ctx.dl, rect, container_corners(ctx, n, rect), bg)
+		} else if n.kind == .Text_Field || n.kind == .Number_Input {
+			dl.fill_rounded_rect(ctx.dl, rect, text_field_radius(ctx, n), bg)
+		} else if n.kind == .Text_Area || n.kind == .File_Picker {
+			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, ctx.theme.radius), bg)
+		} else if n.c_style.has_radius {
+			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
+		} else {
+			dl.fill_rect(ctx.dl, rect, bg)
+		}
+	}
+	first := paint_widget(ctx, idx)
+	if faded {
+		_ = dl.pop_opacity(ctx.dl)
+	}
+	return first
+}
+
+// paint_self_plain paints a PLAIN node with the plain form of the theme.
+// Not inlined: the theme copy stays off paint_node's recursive frame.
+paint_self_plain :: #force_no_inline proc(ctx: ^Context, idx: i32) -> Error {
+	styled := ctx.theme
+	plain := styled^
+	theme.to_plain(&plain)
+	ctx.theme = &plain
+	err := paint_self(ctx, idx)
+	ctx.theme = styled
+	return err
 }
 
 scroll_layer_key :: #force_inline proc(idx: i32, gen: u32) -> u64 {
@@ -413,7 +491,12 @@ paint_focus_outline :: proc(ctx: ^Context) {
 	if !rect_area(rect) {
 		return
 	}
-	_, ring, outer := focus_ring_geom(ctx)
+	// The default style rings the box or track, not the label.
+	mark, mark_radius, marked := focus_mark(ctx, n)
+	if marked {
+		rect = mark
+	}
+	bw, ring, outer := focus_ring_geom(ctx)
 	corners := canvas.corners_all(scale_px(ctx, ctx.theme.radius))
 	if n.kind == .Button {
 		corners = effective_button_corners(ctx, n)
@@ -423,11 +506,23 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		corners = canvas.corners_all(max(0, n.c_rect.h / 2))
 	}
 	band := ctx.theme.focus
+	// Styled fields show focus as an accent border and a thin ring.
+	field := ctx.theme.focus_gap > 0 && is_field_kind(n.kind)
+	if field {
+		ring, outer = bw, bw
+		band = danger_border_of(ctx) if n.c_invalid else ctx.theme.accent
+		corners = canvas.corners_all(text_field_radius(ctx, n))
+	} else if n.kind == .Nav_Row {
+		corners = canvas.corners_all(scale_px(ctx, theme.item_radius_of(ctx.theme)))
+	}
 	if n.c_style.has_radius {
 		corners = canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
 	}
+	if marked {
+		corners = canvas.corners_all(mark_radius)
+	}
 	bg := widget_bg(ctx, n)
-	if u32(bg) >> 24 != 0 && colors_close(band, bg) {
+	if ctx.theme.focus_gap <= 0 && u32(bg) >> 24 != 0 && colors_close(band, bg) {
 		// Focus tone would vanish against this fill (the
 		// default green focus on a green primary): switch
 		// to the contrasting ink directly against the fill.
@@ -450,9 +545,52 @@ paint_focus_outline :: proc(ctx: ^Context) {
 	if !dl.push_clip(ctx.dl, ancestor_clip_of(ctx, idx)) {
 		return
 	}
-	orect := focus_outset_rect(ctx, rect)
+	orect := inset_rect(rect, -outer)
 	dl.stroke_rounded_rect_corners(ctx.dl, orect, canvas.Corner_Radii{corners.tl + outer, corners.tr + outer, corners.br + outer, corners.bl + outer}, ring, band)
 	_ = dl.pop_clip(ctx.dl)
+}
+
+// is_field_kind kinds are the text entry boxes.
+is_field_kind :: proc(kind: Kind) -> bool {
+	#partial switch kind {
+	case .Text_Field, .Number_Input, .Text_Area, .Search_Field, .Combo_Box:
+		return true
+	}
+	return false
+}
+
+// primary_hover_of is the hover and pressed fill of accent buttons.
+primary_hover_of :: proc(ctx: ^Context) -> (hover: canvas.Color, press: canvas.Color) {
+	if u32(ctx.theme.accent_hover) != 0 {
+		return ctx.theme.accent_hover, ctx.theme.accent_hover
+	}
+	return tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100)
+}
+
+// button_fill is the fill of buttons and icon buttons; held is an
+// app-set pressed look. Disabled buttons fade, so they fill as at rest.
+button_fill :: proc(ctx: ^Context, n: ^Node, held: bool) -> canvas.Color {
+	if n.c_primary {
+		hover, press := primary_hover_of(ctx)
+		if held {
+			return press
+		}
+		return anim_state_color(ctx, n, ctx.theme.accent, hover, press)
+	}
+	if n.c_danger {
+		base := danger_bg_of(ctx)
+		if held {
+			return shade(base, 85, 100)
+		}
+		return anim_state_color(ctx, n, base, tint(base, 10), shade(base, 85, 100))
+	}
+	if held {
+		return ctx.theme.pressed
+	}
+	if n.c_ghost {
+		return anim_state_color(ctx, n, canvas.Color(0), theme.hover_weak_of(ctx.theme), ctx.theme.pressed)
+	}
+	return anim_state_color(ctx, n, theme.control_bg_of(ctx.theme), ctx.theme.hover, ctx.theme.pressed)
 }
 
 widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
@@ -472,21 +610,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		// damage rects are cleared to bg before every paint.
 		return canvas.Color(0)
 	case .Button:
-		if n.c_disabled {
-			return canvas.Color(0) if n.c_ghost else disabled_bg_of(ctx)
-		}
-		if n.c_primary {
-			return anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
-		}
-		if n.c_danger {
-			base := danger_bg_of(ctx)
-			return anim_state_color(ctx, n, base, tint(base, 10), shade(base, 85, 100))
-		}
-		base := ctx.theme.surface
-		if n.c_ghost {
-			base = canvas.Color(0) // transparent ghost; see Label
-		}
-		return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
+		return button_fill(ctx, n, false)
 	case .Container:
 		if u32(n.c_bg) != 0 {
 			return n.c_bg
@@ -508,31 +632,26 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		}
 		return anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
 	case .Segmented:
-		return theme.surface_2_of(ctx.theme)
+		return canvas.Color(0) if n.c_disabled else theme.hover_weak_of(ctx.theme)
 	case .Select_Button:
-		if n.c_disabled {
-			return disabled_bg_of(ctx)
-		}
-		return anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
+		return anim_state_color(ctx, n, theme.control_bg_of(ctx.theme), ctx.theme.hover, ctx.theme.pressed)
 	case .Nav_Row:
 		if n.c_disabled {
 			return canvas.Color(0)
 		}
-		if n.c_value && !n.pressed {
+		if n.c_value {
 			return theme.accent_weak_of(ctx.theme)
 		}
-		base := canvas.Color(0)
-		if n.c_value {
-			base = theme.accent_weak_of(ctx.theme)
-		}
-		return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
+		return anim_state_color(ctx, n, canvas.Color(0), theme.hover_weak_of(ctx.theme), ctx.theme.pressed)
 	case .Settings_Card:
 		return ctx.theme.surface
 	case .Toggle_Switch, .Settings_Row, .Stepper, .Search_Field, .Combo_Box, .Tree_View, .Collapsing_Header:
 		return canvas.Color(0) // paint their own rounded fill
 	case .Column, .Row:
 		return canvas.Color(0) if n.c_ghost else ctx.theme.surface
-	case .Checkbox, .Text_Field, .Text_Area, .Scroll_Area, .List, .Table, .File_Picker, .Number_Input:
+	case .Text_Field, .Text_Area, .Number_Input:
+		return theme.field_bg_of(ctx.theme)
+	case .Checkbox, .Scroll_Area, .List, .Table, .File_Picker:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg

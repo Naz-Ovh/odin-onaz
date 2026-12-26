@@ -129,7 +129,7 @@ test_v1_card_layout_title_and_paint :: proc(t: ^testing.T) {
 	testing.expect(t, barebody.c_rect.y == bare.c_rect.y + 8, "titleless body at pad inset")
 	top_mid := card_n.c_rect.x + card_n.c_rect.w / 2
 	testing.expect(t, px_at(r, top_mid, card_n.c_rect.y) == u32(r.theme.border), "card top edge is 1px theme border")
-	testing.expect(t, px_at(r, top_mid, card_n.c_rect.y + card_n.c_rect.h - 1) == u32(r.theme.border_bottom), "card bottom edge is darker bottom tone")
+	testing.expect(t, px_at(r, top_mid, card_n.c_rect.y + card_n.c_rect.h - 1) == u32(r.theme.border), "card bottom edge is the same line")
 	inner_x := card_n.c_rect.x + 10
 	inner_y := card_n.c_rect.y + 10
 	testing.expect(t, px_at(r, inner_x, inner_y) == u32(r.theme.surface) || px_at(r, inner_x, inner_y) == u32(r.theme.text), "card surface fill inside border or title ink")
@@ -160,7 +160,7 @@ test_v1_group_box_layout_and_paint :: proc(t: ^testing.T) {
 	testing.expect(t, inn2.c_rect.y == empty.c_rect.y + 6, "untitled body at pad inset")
 	top_mid := grp.c_rect.x + grp.c_rect.w / 2
 	testing.expect(t, px_at(r, top_mid, grp.c_rect.y) == u32(r.theme.border), "group_box top border")
-	testing.expect(t, px_at(r, top_mid, grp.c_rect.y + grp.c_rect.h - 1) == u32(r.theme.border_bottom), "group_box bottom edge darker tone")
+	testing.expect(t, px_at(r, top_mid, grp.c_rect.y + grp.c_rect.h - 1) == u32(r.theme.border), "group_box bottom edge is the same line")
 	title_rect := canvas.Rect{grp.c_rect.x + 6, grp.c_rect.y + 6, 40, 15}
 	testing.expect(t, count_px(r, title_rect, r.theme.muted) > 0, "group_box title paints muted ink")
 }

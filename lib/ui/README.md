@@ -272,49 +272,19 @@ one seam: outer corners come from the group's rounding/corners,
 inner corners are sharp, a single child keeps all four, and a
 hovered/pressed/focused child repaints on top at the seam.
 
-## Precision Compact skin (built-in defaults)
+## Default style (built-in)
 
-One shared desktop style for light and dark — no bevel, raised,
-inner-line, 3D or shadow painting anywhere. Flat near-square
-controls (`theme.radius` 2), 13px text, nominal 24px control
-height for buttons/fields/checkboxes (scaled with the frame and
-never below the real font line plus 4px vertical insets; primary
-buttons are measured bold because they paint bold), default
-spacing `gap` 6, 8px horizontal inset. Borders are a crisp
-continuous 1px stroke with a slightly darker bottom-edge tone
-(`theme.border_bottom`). At 1× the default focus outline replaces
-the border pixel and adds one pixel outside. Text, caret and padding
-stay in place. Ancestor clips still apply. Button/field backgrounds
-fill as rounded rects matching the border, so no square corners
-poke out. State fills are subtle
-(`hover`/`pressed`); primary hover is a derived 10% white tint
-of `accent`, pressed a derived shade, and when `focus` is too
-close to the primary fill to read (the default green on green)
-the band switches to the contrasting `accent_text` ink directly
-against the fill — a host focus colour far from the fill is kept.
-A disabled primary is flat neutral like a disabled default
-(`disabled_bg` fill, uniform `border`, `disabled` ink, no accent
-anywhere). Danger buttons (`Button_Kind.Danger`) paint the optional
-`danger_bg` fill with `danger_text` ink and a crisp 1px
-`danger_border` (steady across states, darker shade along the
-bottom edge), with hover/press fills derived from `danger_bg`
-(10% white tint / 85% shade, like primary) and fallbacks to
-`surface`/`text`/`border` when the tokens are unset; a disabled
-danger is flat neutral exactly like a disabled primary/default. Toggles paint a pill track with a sliding knob (emerald
-`accent` when on), radios a ring with an accent dot when selected,
-sliders an `accent` filled track with a draggable thumb, and
-separators a crisp 1px `border` line. Progress uses the emerald
-`accent` (pressed/checked/bottom tones are derived shades, so
-host accent overrides carry through), disabled controls use
-`disabled_bg` fill with `disabled` ink, progress is a thin 4px
-centred bar, and the checked box draws a real check mark in
-`accent_text`. Labels, ghost buttons and the progress slot are
-transparent (alpha-0 fill is a no-op in `onaz:gfx/canvas`; damage is
-cleared to `theme.bg` first, so no black/stale pixels appear) —
-they show the container surface beneath them. Focused fields
-caret in `theme.focus` and empty fields show their committed
-placeholder in `theme.muted`. Every token stays overridable via
-the `theme.Theme` value; no new caller fields are required.
+`theme.init` and `theme.init_dark` give the default look: compact,
+modern, mainly green. The values are locked in
+[`docs/design/final-style.md`](../../docs/design/final-style.md).
+Named sizes live in `metrics.odin`.
+
+- Remove the whole look with `theme.init_plain`.
+- Remove it from one primitive with `style = ui.PLAIN`.
+
+Both keep sizes, layout, keyboard, focus and accessibility. New theme
+tokens are optional: zero means unset, and painting falls back to an
+older token.
 
 ## Frame contract
 
@@ -646,7 +616,7 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 - Refresh primitives (primitives.odin, settings_card.odin):
   `chip` (dot + count), `segmented` (tab pending semantics),
   `select_button`, `nav_row` (icon/label/count/selected),
-  `toggle_switch` (bare 37x21 switch), `settings_card` +
+  `toggle_switch` (bare 32x18 switch), `settings_card` +
   `settings_row` (title/hint + trailing controls; an empty or
   whitespace-only hint means no hint line: the title alone
   centres against the trailing control — title/hint

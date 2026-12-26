@@ -26,7 +26,7 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 	}
 	n.c_gap_x = goal
 	n.c_gap_y = 1
-	line_h := ta_line_h(ctx)
+	line_h := para_line_height(ctx, style)
 	count := para_count(ctx, text, style, opts)
 	target := clamp(cur_line + dir, 0, max(0, i32(count) - 1))
 	if target == cur_line {
@@ -145,17 +145,7 @@ ta_total_h_for :: proc(ctx: ^Context, n: ^Node, text: string, wrap: bool) -> i32
 
 ta_paint_border :: proc(ctx: ^Context, n: ^Node, focused: bool) {
 	rect := n.c_rect
-	radius := scale_px(ctx, ctx.theme.radius)
-	if n.c_invalid && !n.c_disabled {
-		main := danger_border_of(ctx)
-		paint_border(ctx, rect, radius, main, shade(main, 85, 100))
-	} else if focused {
-		paint_border(ctx, rect, radius, ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
-	} else {
-		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
-	}
+	paint_field_border(ctx, n, rect, scale_px(ctx, ctx.theme.radius), focused)
 }
 
 // ta_paint_selection_line highlights [lo,hi] on one line; a

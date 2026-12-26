@@ -8,15 +8,21 @@ import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
+// even_inner grows inner by a pixel when needed so it centres in outer
+// on whole pixels.
+even_inner :: proc(outer, inner: i32) -> i32 {
+	return inner + ((outer - inner) & 1)
+}
+
 // toggle_track_geom returns the pill track rect inside n: the
-// 32x16 logical pill at the pad inset, clamped to the rect and
-// vertically centred, plus its corner radius (half the height).
+// logical pill at the pad inset, clamped to the rect and
+// vertically centred, plus its corner radius.
 toggle_track_geom :: proc(ctx: ^Context, n: ^Node) -> (track: canvas.Rect, radius: i32) {
 	rect := n.c_rect
 	pad := cpad_px(ctx, n)
 	avail_w := max(0, rect.w - 2 * pad)
-	tw := min(scale_px(ctx, 32), avail_w)
-	th := min(scale_px(ctx, 16), max(0, rect.h))
+	tw := min(scale_px(ctx, TOGGLE_W), avail_w)
+	th := min(scale_px(ctx, TOGGLE_H), max(0, rect.h))
 	if tw < 1 && avail_w > 0 {
 		tw = 1
 	}
@@ -24,8 +30,32 @@ toggle_track_geom :: proc(ctx: ^Context, n: ^Node) -> (track: canvas.Rect, radiu
 		th = 1
 	}
 	track = {rect.x + pad, rect.y + (rect.h - th) / 2, tw, th}
-	radius = th / 2
+	radius = round_radius(ctx, th)
 	return
+}
+
+// paint_switch draws the track and knob shared by both toggles.
+paint_switch :: proc(ctx: ^Context, n: ^Node, track: canvas.Rect, radius: i32) {
+	if track.w <= 0 || track.h <= 0 {
+		return
+	}
+	outline := theme.control_outline_of(ctx.theme)
+	hover, press := primary_hover_of(ctx)
+	on_fill := anim_state_color(ctx, n, ctx.theme.accent, hover, press)
+	dl.fill_rounded_rect(ctx.dl, track, radius, blend_color(outline, on_fill, anim_value_t(ctx, n)))
+	// The knob is parked left when off and right when on.
+	knob_d := clamp(even_inner(track.h, scale_px(ctx, TOGGLE_KNOB)), 1, max(1, min(track.w, track.h)))
+	inset := max(0, (track.h - knob_d) / 2)
+	kx_left := f32(track.x + inset)
+	kx_right := f32(track.x + track.w - inset - knob_d)
+	kx := kx_left + (kx_right - kx_left) * anim_value_t(ctx, n)
+	kr := f32(knob_d) / 2
+	kcy := f32(track.y + inset) + kr
+	if radius > 0 {
+		dl.fill_circle(ctx.dl, kx + kr, kcy, kr, ctx.theme.accent_text)
+	} else {
+		dl.fill_rect(ctx.dl, {i32(kx + 0.5), track.y + inset, knob_d, knob_d}, ctx.theme.accent_text)
+	}
 }
 
 paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
@@ -34,56 +64,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	track, radius := toggle_track_geom(ctx, n)
-	if track.w > 0 && track.h > 0 {
-		bw := max(1, scale_px(ctx, 1))
-		switch_t := anim_value_t(ctx, n)
-		fill: canvas.Color
-		if n.c_disabled {
-			fill = disabled_bg_of(ctx)
-			dl.fill_rounded_rect(ctx.dl, track, radius, fill)
-			paint_border(ctx, track, radius, ctx.theme.border, ctx.theme.border)
-		} else {
-			off_fill := anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
-			on_fill := anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
-			fill = blend_color(off_fill, on_fill, switch_t)
-			dl.fill_rounded_rect(ctx.dl, track, radius, fill)
-			outline := theme.control_outline_of(ctx.theme)
-			main_col := blend_color(outline, on_fill, switch_t)
-			bottom_col := blend_color(outline, shade(on_fill, 7, 10), switch_t)
-			paint_border(ctx, track, radius, main_col, bottom_col)
-		}
-		// Knob: track height less a 2 logical px inset per side,
-		// parked left when off and right when on.
-		inset := scale_px(ctx, 2)
-		knob_d := track.h - 2 * inset
-		if knob_d < 1 {
-			knob_d = 1
-		}
-		if knob_d > track.w {
-			knob_d = track.w
-		}
-		kx_left := f32(track.x + inset)
-		kx_right := f32(track.x + track.w - inset - knob_d)
-		kx := kx_left + (kx_right - kx_left) * anim_value_t(ctx, n)
-		kcx := kx + f32(knob_d) / 2
-		kcy := f32(track.y) + f32(track.h) / 2
-		kr := f32(knob_d) / 2
-		knob_fill := ctx.theme.surface
-		if n.c_disabled {
-			knob_fill = ctx.theme.disabled
-		} else {
-			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_value_t(ctx, n))
-		}
-		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
-		stroke_r := kr - f32(bw) / 2
-		if stroke_r > 0 {
-			stroke_col := theme.control_outline_of(ctx.theme)
-			if n.c_disabled {
-				stroke_col = ctx.theme.border
-			}
-			dl.stroke_circle(ctx.dl, kcx, kcy, stroke_r, f32(bw), stroke_col)
-		}
-	}
+	paint_switch(ctx, n, track, radius)
 	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	gap_v := scale_px(ctx, ctx.theme.gap)
@@ -98,7 +79,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 radio_geom :: proc(ctx: ^Context, n: ^Node) -> (cx: f32, cy: f32, r: f32, bx: i32, d: i32) {
 	rect := n.c_rect
 	pad := cpad_px(ctx, n)
-	d = min(scale_px(ctx, 16), max(0, rect.h))
+	d = min(scale_px(ctx, CHECK_SIZE), max(0, rect.h))
 	if d < 1 && rect.h > 0 {
 		d = 1
 	}
@@ -117,38 +98,28 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	cx, cy, r, bx, d := radio_geom(ctx, n)
 	if d > 0 {
-		bw := max(1, scale_px(ctx, 1))
-		fill := ctx.theme.surface
+		bw := max(1, scale_px(ctx, BORDER_W))
 		on_t := anim_value_t(ctx, n)
-		if n.c_disabled {
-			fill = disabled_bg_of(ctx)
-		} else if n.pressed {
+		fill := theme.field_bg_of(ctx.theme)
+		if n.pressed {
 			fill = ctx.theme.pressed
 		} else if n.hovered {
 			fill = ctx.theme.hover
 		}
+		fill = blend_color(fill, ctx.theme.accent, on_t)
 		dl.fill_circle(ctx.dl, cx, cy, r, fill)
-		stroke_col := theme.control_outline_of(ctx.theme)
-		if n.c_disabled {
-			stroke_col = ctx.theme.border
-		} else {
-			stroke_col = blend_color(stroke_col, ctx.theme.accent, on_t)
-		}
+		line := blend_color(theme.control_outline_of(ctx.theme), ctx.theme.accent, on_t)
 		stroke_r := r - f32(bw) / 2
 		if stroke_r > 0 {
-			dl.stroke_circle(ctx.dl, cx, cy, stroke_r, f32(bw), stroke_col)
+			dl.stroke_circle(ctx.dl, cx, cy, stroke_r, f32(bw), line)
 		}
 		if on_t > 0 {
-			dot_r := f32(scale_px(ctx, 4))
-			if dot_r >= r {
-				dot_r = r / 2
+			dot := even_inner(d, scale_px(ctx, OPTION_DOT))
+			if dot >= d {
+				dot = d / 2
 			}
-			if dot_r > 0 {
-				dot_col := blend_color(fill, ctx.theme.accent, on_t)
-				if n.c_disabled {
-					dot_col = ctx.theme.disabled
-				}
-				dl.fill_circle(ctx.dl, cx, cy, dot_r, dot_col)
+			if dot > 0 {
+				dl.fill_circle(ctx.dl, cx, cy, f32(dot) / 2, blend_color(fill, ctx.theme.accent_text, on_t))
 			}
 		}
 	}
@@ -166,7 +137,7 @@ paint_slider :: proc(ctx: ^Context, n: ^Node) {
 		return
 	}
 	if g.track.w > 0 && g.track.h > 0 {
-		radius := min(scale_px(ctx, ctx.theme.radius), g.track.h / 2)
+		radius := round_radius(ctx, g.track.h)
 		dl.fill_rounded_rect(ctx.dl, g.track, radius, ctx.theme.track)
 		filled := ctx.theme.accent
 		if n.c_disabled {
@@ -180,14 +151,19 @@ paint_slider :: proc(ctx: ^Context, n: ^Node) {
 		}
 	}
 	if g.thumb_r > 0 {
-		bw := max(1, scale_px(ctx, 1))
-		thumb_fill := ctx.theme.surface
+		bw := max(1, scale_px(ctx, BORDER_W))
+		thumb_fill := ctx.theme.accent_text
 		if n.c_disabled {
 			thumb_fill = disabled_bg_of(ctx)
 		} else if n.pressed {
 			thumb_fill = ctx.theme.pressed
 		} else if n.hovered {
 			thumb_fill = ctx.theme.hover
+		}
+		if u32(ctx.theme.shadow_tab) != 0 {
+			side := i32(g.thumb_r * 2)
+			box := canvas.Rect{i32(g.thumb_cx - g.thumb_r + 0.5), i32(g.thumb_cy - g.thumb_r + 0.5), side, side}
+			record_shadow(ctx.dl, box, side / 2, scale_px(ctx, SHADOW_LIFT_Y), scale_px(ctx, SHADOW_KNOB_BLUR), ctx.theme.shadow_tab)
 		}
 		dl.fill_circle(ctx.dl, g.thumb_cx, g.thumb_cy, g.thumb_r, thumb_fill)
 		stroke_r := g.thumb_r - f32(bw) / 2

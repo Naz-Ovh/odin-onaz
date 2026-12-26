@@ -63,7 +63,7 @@ record :: proc(s: ^State, l: ^dl.List, width, height: i32, text: ui.Text_Iface, 
 		y = clamp_axis(y, lay.h, height, margin_y)
 		rect := canvas.Rect{x, y, lay.w, lay.h}
 		slot := &s.slots[i]
-		group := ui.panel_begin(l, rect, motion.appear_step(&slot.appear, th.motion.slow, motion.SLOW_MS, OPEN_DROP, now_ns))
+		group := ui.panel_begin(l, ui.pop_shadow_bounds(rect, 1000, th.shadow_pop), motion.appear_step(&slot.appear, th.motion.slow, motion.SLOW_MS, OPEN_DROP, now_ns))
 		record_toast(l, s, slot, lay, rect, text, th)
 		ui.panel_end(l, group)
 	}
@@ -90,7 +90,7 @@ record_toast :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, rec
 	slot.action_rect = {}
 	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
 	content_y := sat_add(rect.y, sat_add(1, lay.pad_v))
-	btn_y := sat_add(content_y, max(0, (lay.content_h - lay.btn_h) / 2))
+	btn_y := sat_add(content_y, (lay.content_h - lay.btn_h) / 2)
 	cur_x := sat_add(inner_x, lay.msg_w)
 	if lay.action_w > 0 {
 		ax := sat_add(cur_x, lay.inner_gap)
@@ -99,10 +99,11 @@ record_toast :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, rec
 	}
 	dx := sat_add(cur_x, lay.inner_gap)
 	slot.dismiss_rect = {dx, btn_y, lay.btn_h, lay.btn_h}
-	dl.fill_rounded_rect(l, rect, lay.radius, th.surface)
+	ui.record_pop_shadow(l, rect, lay.radius, 1000, th.shadow_pop, th.shadow_pop_near)
+	t := th
+	dl.fill_rounded_rect(l, rect, lay.radius, theme.menu_bg_of(&t))
 	main_border := kind_border(slot.item.kind, th)
-	bottom_border := border_bottom_of(th) if slot.item.kind == .Info else shade(main_border, 85, 100)
-	record_panel_border(l, rect, lay.radius, main_border, bottom_border)
+	record_panel_border(l, rect, lay.radius, main_border, main_border)
 	style := ui.Text_Style{size_px = th.font_size}
 	ink := th.text
 	if slot.item.kind == .Error && u32(th.danger_text) != 0 {
@@ -122,22 +123,17 @@ record_action :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, te
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	pressed := s.armed && s.arm_id == slot.item.id && !s.arm_dismiss
-	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
-	fill := th.accent
-	if pressed {
-		fill = shade(th.accent, 85, 100)
-	} else if hovered {
-		fill = tint(th.accent, 10)
-	}
-	dl.fill_rounded_rect(l, rect, lay.radius, fill)
-	record_panel_border(l, rect, lay.radius, fill, shade(fill, 75, 100))
-	bold := ui.Text_Style{size_px = th.font_size, bold = true}
-	ascent, line_h := metrics_of(text, bold)
-	w := measure_w(text, slot.item.action, bold)
-	tx := sat_add(rect.x, max(lay.pad_h, (rect.w - w) / 2))
+	look := action_look(s, slot, th)
+	radius := max(0, th.radius)
+	ui.record_shadow(l, rect, radius, ui.SHADOW_LIFT_Y, ui.SHADOW_LIFT_BLUR, th.shadow_lift)
+	dl.fill_rounded_rect(l, rect, radius, look.fill)
+	record_panel_border(l, rect, radius, look.border, look.bottom)
+	style := ui.Text_Style{size_px = th.font_size, weight = ui.BUTTON_WEIGHT}
+	ascent, line_h := metrics_of(text, style)
+	w := measure_w(text, slot.item.action, style)
+	tx := sat_add(rect.x, max(ui.BUTTON_PAD_X, (rect.w - w) / 2))
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	ui.record_text(l, text, tx, base, slot.item.action, bold, th.accent_text, max(0, rect.w - 2 * lay.pad_h))
+	ui.record_text(l, text, tx, base, slot.item.action, style, look.ink, max(0, rect.w - 2 * ui.BUTTON_PAD_X))
 }
 
 @(private="file")
@@ -149,9 +145,9 @@ record_dismiss :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, t
 	pressed := s.armed && s.arm_id == slot.item.id && s.arm_dismiss
 	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
 	if pressed {
-		dl.fill_rounded_rect(l, rect, lay.radius, th.pressed)
+		dl.fill_rounded_rect(l, rect, max(0, th.radius), th.pressed)
 	} else if hovered {
-		dl.fill_rounded_rect(l, rect, lay.radius, th.hover)
+		dl.fill_rounded_rect(l, rect, max(0, th.radius), th.hover)
 	}
 	style := ui.Text_Style{size_px = th.font_size}
 	ascent, line_h := metrics_of(text, style)

@@ -11,6 +11,7 @@ package ui
 
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
+import theme "onaz:ui/theme"
 
 Menu_Bar_Opts :: struct {
 	a11y_name: string,
@@ -274,7 +275,7 @@ measure_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	n.pref_w = total
 	n.min_w = total
-	nominal_h(ctx, n)
+	nominal_h(ctx, n, BUTTON_H)
 	return nil
 }
 
@@ -297,7 +298,7 @@ paint_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 			continue
 		}
 		if i == open {
-			dl.fill_rect(ctx.dl, seg, ctx.theme.hover)
+			dl.fill_rect(ctx.dl, seg, theme.hover_weak_of(ctx.theme))
 		} else if focused && i == n.c_active {
 			dl.fill_rect(ctx.dl, seg, ctx.theme.selection)
 		}

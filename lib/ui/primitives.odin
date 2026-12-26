@@ -127,10 +127,10 @@ Segmented_Opts :: struct {
 	icons:    []Icon_Ref, // per item, parallel to labels; a short slice leaves the rest label-only, nil = label-only everywhere
 }
 
-SEGM_TRACK_PAD :: 2
-SEGM_GAP :: 2
-SEGM_SEG_PAD_X :: 11
-SEGM_H :: 28
+SEGM_TRACK_PAD :: 1
+SEGM_GAP :: 1
+SEGM_SEG_PAD_X :: 9
+SEGM_H :: BUTTON_H
 
 // segmented is the pill-track segmented control: one raised
 // segment at a time. Activation and pending values mirror
@@ -302,12 +302,12 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if terr != nil {
 		return Ui_Error.Text_Failed
 	}
-	w := sat_add(sat_add(max(0, tw), pad), sat_add(scale_px(ctx, 8), scale_px(ctx, 14)))
-	w = sat_add(w, scale_px(ctx, 8))
+	w := sat_add(sat_add(max(0, tw), pad), sat_add(scale_px(ctx, BUTTON_ICON_GAP), scale_px(ctx, SELECT_CHEV)))
+	w = sat_add(w, scale_px(ctx, SELECT_PAD_R + BORDER_W))
 	half_pad := max(1, style_vpad_px(ctx, n) / 2)
-	// Same nominal control height as button/text field at this
-	// density; a taller line/pad still wins.
-	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, sat_add(half_pad, half_pad)))
+	// The dropdown is as high as a text field; a taller
+	// line/pad still wins.
+	h := max(scale_px(ctx, FIELD_H), sat_add(line_h, sat_add(half_pad, half_pad) if n.s_style.has_pad_y else 2 * scale_px(ctx, BORDER_W)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
 	// Style width/height fix the measured axis (min too),
@@ -370,22 +370,19 @@ measure_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	style := staged_style(ctx, n, n.s_value)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
-	if !n.s_style.has_pad_x {
-		pad = scale_px(ctx, 9)
-	}
 	tw, terr := measure_w_cached(ctx, n.s_text, style)
 	if terr != nil {
 		return Ui_Error.Text_Failed
 	}
 	w := sat_add(max(0, tw), sat_add(pad, pad))
 	if n.s_indet {
-		w = sat_add(w, sat_add(scale_px(ctx, 16), scale_px(ctx, 9)))
+		w = sat_add(w, sat_add(scale_px(ctx, ICON_SIZE), scale_px(ctx, NAV_GAP)))
 	}
 	if n.s_cols >= 0 {
-		w = sat_add(w, sat_add(scale_px(ctx, 9), count_text_w(ctx, n, n.s_cols, n.s_value)))
+		w = sat_add(w, sat_add(scale_px(ctx, NAV_GAP), count_text_w(ctx, n, n.s_cols, n.s_value)))
 	}
 	half_pad := max(1, style_vpad_px(ctx, n) / 2)
-	h := max(scale_px(ctx, 29), sat_add(line_h, sat_add(half_pad, half_pad)))
+	h := max(scale_px(ctx, NAV_H), sat_add(line_h, sat_add(half_pad, half_pad) if n.s_style.has_pad_y else 0))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
 	return nil
@@ -404,7 +401,7 @@ Toggle_Switch_Opts :: struct {
 	style:    Style,
 }
 
-// toggle_switch is the bare switch: a 37x21 pill track with a
+// toggle_switch is the bare switch: a 32x18 pill track with a
 // round knob and no box label. changed follows toggle rule;
 // label is optional trailing text.
 @(require_results)
@@ -439,9 +436,9 @@ measure_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 	style := staged_style(ctx, n, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
-	w := sat_add(scale_px(ctx, 37), sat_add(pad, pad))
+	w := sat_add(scale_px(ctx, TOGGLE_W), sat_add(pad, pad))
 	half_pad := max(1, style_vpad_px(ctx, n) / 2)
-	h := scale_px(ctx, 21)
+	h := scale_px(ctx, TOGGLE_H)
 	if len(n.s_text) > 0 {
 		tw, terr := measure_w_cached(ctx, n.s_text, style)
 		if terr != nil {

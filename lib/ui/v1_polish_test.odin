@@ -302,7 +302,7 @@ test_vp_text_field_password_mask_measure :: proc(t: ^testing.T) {
 	testing.expect(t, vp_text(r, "f") == "pässw", "actual UTF-8 buffer preserved")
 	// 5 runes masked (5*6px) + theme pad 8px per side; the real
 	// buffer is 6 bytes and would measure 52px wide unmasked.
-	testing.expect(t, n.c_rect.w == 46, "measure uses the masked rune count")
+	testing.expect(t, n.c_rect.w == 48, "measure uses the masked rune count")
 	click(t, r, n.c_rect.x + 8 + 13, n.c_rect.y + n.c_rect.h / 2)
 	testing.expect(t, n.caret == 3 && n.anchor == 3, "pointer caret maps through the mask (2 runes = 3 bytes)")
 	draw_plain :: proc(r: ^Rig) {
@@ -311,7 +311,7 @@ test_vp_text_field_password_mask_measure :: proc(t: ^testing.T) {
 		_ = end(&r.ctx)
 	}
 	rig_frame(t, r, draw_plain)
-	testing.expect(t, vp_node(r, "f").c_rect.w == 52, "unmasked measures the byte length")
+	testing.expect(t, vp_node(r, "f").c_rect.w == 54, "unmasked measures the byte length")
 }
 
 @(test)
@@ -396,7 +396,7 @@ test_vp_text_field_invalid_danger_border :: proc(t: ^testing.T) {
 	testing.expect(t, n.c_invalid, "invalid flag commits")
 	topx := n.c_rect.x + n.c_rect.w / 2
 	testing.expect(t, px_at(r, topx, n.c_rect.y) == u32(r.theme.danger_border), "invalid paints the danger border")
-	testing.expect(t, px_at(r, topx, n.c_rect.y + n.c_rect.h - 1) == u32(shade(r.theme.danger_border, 85, 100)), "invalid bottom edge is the darker danger shade")
+	testing.expect(t, px_at(r, topx, n.c_rect.y + n.c_rect.h - 1) == u32(r.theme.danger_border), "invalid bottom edge is the danger border")
 	draw_ok :: proc(r: ^Rig) {
 		_ = column(&r.ctx, "root", {pad = 8})
 		_, _ = text_field(&r.ctx, "f", "bad")
@@ -404,7 +404,7 @@ test_vp_text_field_invalid_danger_border :: proc(t: ^testing.T) {
 	}
 	rig_frame(t, r, draw_ok)
 	n2 := vp_node(r, "f")
-	testing.expect(t, px_at(r, topx, n2.c_rect.y) == u32(r.theme.border), "valid field returns to the theme border")
+	testing.expect(t, px_at(r, topx, n2.c_rect.y) == u32(r.theme.line_strong), "valid field returns to the theme border")
 }
 
 @(test)

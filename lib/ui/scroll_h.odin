@@ -10,7 +10,6 @@
 // one lane when a lane shows; list/table bodies shrink alike.
 package ui
 
-import dl "onaz:gfx/display_list"
 
 H_SCROLL_LANE :: 12
 
@@ -289,8 +288,7 @@ paint_h_scrollbar :: proc(ctx: ^Context, idx: i32) {
 	if !ok {
 		return
 	}
-	dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
-	dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
+	paint_thumb(ctx, g.thumb)
 }
 
 scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {

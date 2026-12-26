@@ -85,68 +85,26 @@ record_panel_border :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, main: c
 }
 
 @(private="file")
-record_focus_ring :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, fill: canvas.Color, primary: bool, th: theme.Theme) {
-	bw: i32 = 1
-	ring := max(2 * bw, th.focus_ring_w)
-	if ring < 1 {
-		ring = 2 * bw
-	}
-	outer := ring - bw
-	band := th.focus
-	if u32(band) >> 24 != 0 && u32(fill) >> 24 != 0 && colors_close(band, fill) {
-		band = th.accent_text if primary else th.text
-	}
-	orect := canvas.Rect{sat_sub(rect.x, outer), sat_sub(rect.y, outer), sat_add(rect.w, 2 * outer), sat_add(rect.h, 2 * outer)}
-	dl.stroke_rounded_rect(l, orect, radius + outer, ring, band)
-}
-
-@(private="file")
 record_action_button :: proc(l: ^dl.List, rect: canvas.Rect, label: string, primary: bool, focused: bool, pressed: bool, hovered: bool, th: theme.Theme, text: ui.Text_Iface, sc: i32 = 1000) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
 	radius := spx(sc, max(0, th.radius))
-	fill := th.surface
-	if primary {
-		fill = th.accent
-		if pressed {
-			fill = shade(th.accent, 85, 100)
-		} else if hovered {
-			fill = tint(th.accent, 10)
-		}
-	} else if pressed {
-		fill = th.pressed
-	} else if hovered {
-		fill = th.hover
-	}
-	dl.fill_rounded_rect(l, rect, radius, fill)
-	if primary {
-		record_panel_border(l, rect, radius, fill, shade(fill, 3, 4))
-	} else {
-		main := th.border
-		bottom := border_bottom_of(th)
-		if pressed {
-			main = bottom
-		}
-		record_panel_border(l, rect, radius, main, bottom)
-	}
+	look := ui.panel_button_look(th, primary, false, pressed, hovered)
+	ui.record_shadow(l, rect, radius, spx(sc, ui.SHADOW_LIFT_Y), spx(sc, ui.SHADOW_LIFT_BLUR), th.shadow_lift)
+	dl.fill_rounded_rect(l, rect, radius, look.fill)
+	record_panel_border(l, rect, radius, look.border, look.bottom)
 	if focused {
-		record_focus_ring(l, rect, radius, fill, primary, th)
+		ring := ui.panel_focus_ring(th, rect, radius, look.fill, primary, sc)
+		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
 	}
-	style := ui.Text_Style{size_px = spx(sc, th.font_size), bold = primary}
+	style := ui.Text_Style{size_px = spx(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
 	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
-	pad_h := spx(sc, max(8, th.pad))
+	pad_h := spx(sc, ui.BUTTON_PAD_X)
 	tx := rect.x + max(pad_h, (rect.w - w) / 2)
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	color := th.text
-	if primary {
-		color = th.accent_text
-		if theme.contrast_ratio(color, fill) < 4.5 {
-			color = theme.on_accent_ink(fill)
-		}
-	}
-	ui.record_text(l, text, tx, base, label, style, color, max(0, rect.w - 2 * pad_h))
+	ui.record_text(l, text, tx, base, label, style, look.ink, max(0, rect.w - 2 * pad_h))
 }
 
 @(private="file")
@@ -156,12 +114,11 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 		sc = 1000
 	}
 	normal := ui.Text_Style{size_px = spx(sc, th.font_size)}
-	bold := ui.Text_Style{size_px = spx(sc, th.font_size), bold = true}
 	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
 	cur_y := sat_add(rect.y, sat_add(1, lay.pad_y))
 	if lay.title_h > 0 {
 		base := baseline_in(cur_y, lay.title_h, lay.ascent_b, lay.line_b)
-		ui.record_text(l, text, inner_x, base, cfg.title, bold, th.text, lay.inner_w)
+		ui.record_text(l, text, inner_x, base, cfg.title, lay.title, th.text, lay.inner_w)
 		cur_y = sat_add(cur_y, sat_add(lay.title_h, lay.gap))
 	}
 	if lay.lines > 0 {
@@ -172,7 +129,7 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 				break
 			}
 			base := baseline_in(cur_y, lay.line_n, lay.ascent_n, lay.line_n)
-			ui.record_text(l, text, inner_x, base, line, normal, th.text, lay.inner_w)
+			ui.record_text(l, text, inner_x, base, line, normal, lay.body_ink, lay.inner_w)
 			cur_y = sat_add(cur_y, lay.line_n)
 		}
 	}
@@ -199,16 +156,15 @@ record_info_panel :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config
 	if lay.is_popup {
 		speed, default_ms = th.motion.slow, motion.SLOW_MS
 	}
-	group := ui.panel_begin(l, rect, motion.appear_step(&s.appear, speed, default_ms, -spx(s.scale, OPEN_RISE), now_ns))
+	group := ui.panel_begin(l, ui.pop_shadow_bounds(rect, s.scale, th.shadow_pop), motion.appear_step(&s.appear, speed, default_ms, -spx(s.scale, OPEN_RISE), now_ns))
 	defer ui.panel_end(l, group)
-	dl.fill_rounded_rect(l, rect, lay.radius, th.surface)
+	ui.record_pop_shadow(l, rect, lay.radius, s.scale, th.shadow_pop, th.shadow_pop_near)
+	dl.fill_rounded_rect(l, rect, lay.radius, lay.bg)
 	record_info_text(s, l, cfg, text, th, lay, rect)
 	record_action_button(l, s.btn0, lay.label0, false, s.focus_act == 0, s.arm == .Action && s.arm_index == 0, s.hover_act == 0, th, text, s.scale)
 	if lay.is_popup {
 		record_action_button(l, s.btn1, lay.label1, true, s.focus_act == 1, s.arm == .Action && s.arm_index == 1, s.hover_act == 1, th, text, s.scale)
 	}
-	thc := th
-	panel_outline := theme.control_outline_of(&thc)
-	record_panel_border(l, rect, lay.radius, panel_outline, panel_outline)
+	record_panel_border(l, rect, lay.radius, th.border, th.border)
 	return true
 }

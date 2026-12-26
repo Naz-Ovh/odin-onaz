@@ -76,25 +76,13 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	corners := container_corners(ctx, n, rect)
-	border_col := ctx.theme.border
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
-		border_col = n.c_style.border
+		paint_border_corners(ctx, rect, corners, n.c_style.border, n.c_style.border)
 	}
-	// Track fill first: the raised active pill below reads
-	// against it in both themes (white-on-white was invisible
-	// in light when the track stayed transparent).
-	track_fill := ctx.theme.pressed
-	if u32(track_fill) == 0 {
-		track_fill = theme.surface_2_of(ctx.theme)
-	}
-	if !n.c_disabled {
-		dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, 9), track_fill)
-	}
-	paint_border_corners(ctx, rect, corners, border_col, border_col)
 	count := tabs_count_committed(n)
 	active := n.c_active // -1 = no segment active (no raised pill)
 	seg_pad := scale_px(ctx, SEGM_SEG_PAD_X)
-	seg_rad := scale_px(ctx, 7)
+	seg_rad := scale_px(ctx, max(0, ctx.theme.radius - 1))
 	var_err: Error = nil
 	for i: i32 = 0; i < count; i += 1 {
 		seg, ok := segm_seg_rect(ctx, n, i)
@@ -103,15 +91,14 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		is_active := i == active && count > 0
 		if !n.c_disabled && is_active {
+			if u32(ctx.theme.shadow_tab) != 0 {
+				record_shadow(ctx.dl, seg, seg_rad, scale_px(ctx, SHADOW_LIFT_Y), scale_px(ctx, SHADOW_LIFT_BLUR), ctx.theme.shadow_tab)
+			}
 			dl.fill_rounded_rect(ctx.dl, seg, seg_rad, theme.raised_of(ctx.theme))
 		} else if !n.c_disabled && n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y) {
-			dl.fill_rounded_rect(ctx.dl, seg, seg_rad, ctx.theme.hover)
+			dl.fill_rounded_rect(ctx.dl, seg, seg_rad, theme.hover_weak_of(ctx.theme))
 		}
 		style := committed_style(ctx, n, false)
-		if is_active && n.c_style.font_weight == 0 {
-			style.weight = 600
-			style.bold = true
-		}
 		col := ctx.theme.muted
 		if is_active {
 			col = ctx.theme.text
@@ -172,34 +159,26 @@ paint_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	corners := container_corners(ctx, n, rect)
 	border_col := theme.line_strong_of(ctx.theme)
-	if u32(n.c_style.border) != 0 && !n.c_disabled {
+	if u32(n.c_style.border) != 0 {
 		border_col = n.c_style.border
-	}
-	if n.c_disabled {
-		border_col = ctx.theme.border
 	}
 	paint_border_corners(ctx, rect, corners, border_col, border_col)
 	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	col := ctx.theme.text
-	if n.c_disabled {
-		col = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 {
+	if u32(n.c_style.ink) != 0 {
 		col = n.c_style.ink
 	}
-	chev := scale_px(ctx, 14)
-	text_avail := max(0, rect.w - pad - scale_px(ctx, 8) - chev - scale_px(ctx, 8))
+	chev := scale_px(ctx, SELECT_CHEV)
+	right := scale_px(ctx, SELECT_PAD_R + BORDER_W)
+	text_avail := max(0, rect.w - pad - scale_px(ctx, BUTTON_ICON_GAP) - chev - right)
 	base := baseline_for(ctx, rect, style)
 	if err := draw_text(ctx, rect.x + pad, base, n.c_text, style, col, text_avail); err != nil {
 		return err
 	}
-	ccol := theme.faint_of(ctx.theme)
-	if n.c_disabled {
-		ccol = ctx.theme.disabled
-	}
-	cx := rect.x + rect.w - scale_px(ctx, 8) - chev
+	cx := rect.x + rect.w - right - chev
 	cy := rect.y + (rect.h - chev) / 2
-	record_chevron_down(ctx.dl, cx, cy, chev, ccol)
+	record_chevron_down(ctx.dl, cx, cy, chev, ctx.theme.muted)
 	return nil
 }
 
@@ -209,20 +188,12 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	style := committed_style(ctx, n, false)
-	if n.c_value && n.c_style.font_weight == 0 {
-		style.weight = 600
-		style.bold = true
-	}
 	pad := cpad_px(ctx, n)
-	if !n.c_style.has_pad_x {
-		pad = scale_px(ctx, 9)
-	}
-	ink := ctx.theme.muted
-	icon_col := ctx.theme.muted
+	ink := ctx.theme.text
 	if n.c_value {
-		ink = ctx.theme.text
-		icon_col = ctx.theme.text
+		ink = theme.accent_ink_of(ctx.theme)
 	}
+	icon_col := ink
 	if n.c_disabled {
 		ink = ctx.theme.disabled
 		icon_col = ctx.theme.disabled
@@ -232,11 +203,11 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	x := rect.x + pad
 	if n.c_indet {
-		size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
+		size := min(scale_px(ctx, ICON_SIZE), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		if size > 0 {
 			record_icon_ref(ctx.dl, comm_icon_ref(n), x, rect.y + (rect.h - size) / 2, size, icon_col)
 		}
-		x += max(0, size) + scale_px(ctx, 9)
+		x += max(0, size) + scale_px(ctx, NAV_GAP)
 	}
 	base := baseline_for(ctx, rect, style)
 	avail := max(0, rect.x + rect.w - pad - x)
@@ -247,7 +218,7 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 		m = count_format(buf[:], n.c_cols)
 		cw, _ := measure_w_cached(ctx, string(buf[:m]), style)
 		count_w = max(0, cw)
-		avail = max(0, avail - count_w - scale_px(ctx, 9))
+		avail = max(0, avail - count_w - scale_px(ctx, NAV_GAP))
 	}
 	if err := draw_text(ctx, x, base, n.c_text, style, ink, avail); err != nil {
 		return err
@@ -269,57 +240,8 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	pad := cpad_px(ctx, n)
-	avail_w := max(0, rect.w - pad)
-	track_w := min(scale_px(ctx, 37), avail_w)
-	track_h := min(scale_px(ctx, 21), max(0, rect.h))
-	if track_w < 1 && avail_w > 0 {
-		track_w = 1
-	}
-	if track_h < 1 && rect.h > 0 {
-		track_h = 1
-	}
-	track := canvas.Rect{rect.x + pad, rect.y + (rect.h - track_h) / 2, track_w, track_h}
-	radius := track_h / 2
-	if track.w > 0 && track.h > 0 {
-		fill: canvas.Color
-		if n.c_disabled {
-			fill = disabled_bg_of(ctx)
-		} else {
-			off_fill := anim_state_color(ctx, n, theme.line_strong_of(ctx.theme), tint(theme.line_strong_of(ctx.theme), 10), ctx.theme.pressed)
-			on_fill := anim_state_color(ctx, n, ctx.theme.accent, theme.accent_hover_of(ctx.theme), shade(ctx.theme.accent, 85, 100))
-			fill = blend_color(off_fill, on_fill, anim_value_t(ctx, n))
-		}
-		if u32(n.c_style.bg) != 0 && !n.c_disabled {
-			// A style bg fills the node rect in paint_node; the
-			// track keeps its state colour over it.
-		}
-		dl.fill_rounded_rect(ctx.dl, track, radius, fill)
-		border_col := fill
-		if n.c_disabled || !n.c_value {
-			border_col = fill
-		}
-		paint_border_corners(ctx, track, canvas.corners_all(radius), border_col, shade(border_col, 85, 100))
-		knob_d := track.h - scale_px(ctx, 5)
-		if knob_d < 1 {
-			knob_d = 1
-		}
-		if knob_d > track.w {
-			knob_d = track.w
-		}
-		kx_left := f32(track.x + scale_px(ctx, 3))
-		kx_right := f32(track.x + track.w - scale_px(ctx, 3) - knob_d)
-		kx := kx_left + (kx_right - kx_left) * anim_value_t(ctx, n)
-		kcx := kx + f32(knob_d) / 2
-		kcy := f32(track.y) + f32(track.h) / 2
-		kr := f32(knob_d) / 2
-		knob_fill := ctx.theme.surface
-		if n.c_disabled {
-			knob_fill = ctx.theme.disabled
-		} else {
-			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_value_t(ctx, n))
-		}
-		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
-	}
+	track := switch_track(ctx, n)
+	paint_switch(ctx, n, track, round_radius(ctx, track.h))
 	if len(n.c_text) == 0 {
 		return nil
 	}
@@ -339,7 +261,12 @@ paint_settings_card :: proc(ctx: ^Context, n: ^Node) {
 	if u32(n.c_style.border) != 0 {
 		border_col = n.c_style.border
 	}
-	paint_border_corners(ctx, rect, corners, border_col, border_bottom_of(ctx))
+	paint_border_corners(ctx, rect, corners, border_col, border_col)
+}
+
+// hint_size is the small text under a label, in logical px.
+hint_size :: proc(ctx: ^Context, logical: i32) -> i32 {
+	return max(8, min(logical, theme.type_muted_of(ctx.theme)))
 }
 
 settings_has_next_sibling :: proc(ctx: ^Context, n: ^Node) -> bool {
@@ -368,7 +295,7 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	tasc, _, th := ctx.text.metrics(ctx.text.ctx, tstyle)
 	logical := n.c_style.font_size if n.c_style.font_size > 0 else ctx.theme.font_size
 	hstyle := tstyle
-	hstyle.size_px = scale_px(ctx, max(8, logical - 2))
+	hstyle.size_px = scale_px(ctx, hint_size(ctx, logical))
 	hstyle.weight = 0
 	hstyle.bold = false
 	hh: i32 = 0
@@ -380,7 +307,8 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 		block_h = sat_add(block_h, sat_add(scale_px(ctx, 1), max(0, hh)))
 	}
 	content_h := max(0, rect.h - 2 * vpad)
-	top := rect.y + vpad + max(0, (content_h - block_h) / 2)
+	// Half a pixel rounds down, toward where glyphs sit in their line.
+	top := rect.y + vpad + max(0, (content_h - block_h + 1) / 2)
 	base := top + tasc
 	var_err: Error = nil
 	text_avail := max(0, rect.w - 2 * pad)

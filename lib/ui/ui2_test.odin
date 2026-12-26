@@ -239,7 +239,7 @@ test_multiselect_virtual_10k :: proc(t: ^testing.T) {
 		testing.expect(t, e2 == nil, "ms up")
 	}
 	row_y :: proc(rect: canvas.Rect, row: i32) -> i32 {
-		return rect.y + row * 24 + 12
+		return rect.y + row * 28 + 14
 	}
 	// Plain click row 1 selects only it.
 	press(t, ctx, rect.x + 20, row_y(rect, 1), {})

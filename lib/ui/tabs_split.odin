@@ -193,8 +193,7 @@ tabs_label_at :: proc(packed: string, idx: i32) -> string {
 // as paint draws it.
 tabs_segment_w :: proc(ctx: ^Context, n: ^Node, label: string, idx: i32) -> i32 {
 	pad := cpad_px(ctx, n)
-	bold := n.kind == .Tabs && tabs_underline(tabs_style_committed(n)) && idx == n.c_active
-	style := text_style(ctx, bold)
+	style := committed_style(ctx, n, false)
 	tw, _ := measure_w_cached(ctx, label, style)
 	w := sat_add(max(0, tw), sat_add(pad, pad))
 	w = sat_add(w, icon_slot_w(ctx, tab_icon_at(n.c_ph, idx), TAB_ICON_SIZE))
@@ -208,8 +207,10 @@ tabs_seg_rect :: proc(ctx: ^Context, n: ^Node, idx: i32) -> (canvas.Rect, bool) 
 		return {}, false
 	}
 	x := n.c_rect.x
+	// Menu titles share the segments but sit edge to edge.
+	gap := scale_px(ctx, TAB_GAP) if n.kind == .Tabs else 0
 	for i: i32 = 0; i < idx; i += 1 {
-		x = sat_add(x, tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i), i))
+		x = sat_add(x, sat_add(tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i), i), gap))
 	}
 	w := tabs_segment_w(ctx, n, tabs_label_at(n.c_text, idx), idx)
 	return {x, n.c_rect.y, w, n.c_rect.h}, true
@@ -360,18 +361,22 @@ measure_tabs_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	// Staged labels live in s_text packed; measure each segment.
 	for i: i32 = 0; i < count; i += 1 {
 		lab := tabs_label_at(n.s_text, i)
-		bold := tabs_underline(tabs_style_staged(n)) && i == n.s_active
-		tw, terr := measure_w_cached(ctx, lab, text_style(ctx, bold))
+		tw, terr := measure_w_cached(ctx, lab, staged_style(ctx, n, false))
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}
 		seg_w := sat_add(max(0, tw), sat_add(pad, pad))
 		seg_w = sat_add(seg_w, icon_slot_w(ctx, tab_icon_at(n.s_ph, i), TAB_ICON_SIZE))
 		total = sat_add(total, seg_w)
+		if i > 0 {
+			total = sat_add(total, scale_px(ctx, TAB_GAP))
+		}
 	}
 	n.pref_w = total
 	n.min_w = total
-	nominal_h(ctx, n)
+	_, _, line_h := ctx.text.metrics(ctx.text.ctx, staged_style(ctx, n, false))
+	n.pref_h = max(scale_px(ctx, TAB_H), line_h)
+	n.min_h = n.pref_h
 	return nil
 }
 

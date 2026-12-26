@@ -69,7 +69,7 @@ test_submenu_keyboard_activate_leaf_path :: proc(t: ^testing.T) {
 
 @(test)
 test_submenu_hover_delay_and_safe_triangle :: proc(t: ^testing.T) {
-	r := rig_make(t)
+	r := rig_make(t, 480, 240)
 	defer rig_free(r)
 	sub_items[1].children = sub_children[:]
 	sub_open(r, sub_items[:])

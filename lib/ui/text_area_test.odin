@@ -163,7 +163,7 @@ test_ta_click_line2_and_drag_selection :: proc(t: ^testing.T) {
 	tar_frame(t, r, "abcd\nefgh\nijkl", {rows = 4})
 	rect := tar_node(r).c_rect
 	pad := cpad_px(&r.ctx, tar_node(r))
-	half := ta_half_pad(pad)
+	half := ta_pad_y(&r.ctx, tar_node(r).c_pad)
 	lh := tar_line_h(r)
 	// Click line 2 at column 2 (fake text: 6px per byte).
 	cx := rect.x + pad + 2*r.fake.char_w + 1
@@ -253,14 +253,14 @@ test_ta_invalid_border_placeholder_and_rows :: proc(t: ^testing.T) {
 	tar_frame(t, r, "", {placeholder = "type here", invalid = true})
 	n := tar_node(r)
 	lh := tar_line_h(r)
-	testing.expect(t, n.pref_h == sat_add(4*lh, sat_add(ta_half_pad(cpad_px(&r.ctx, n)), ta_half_pad(cpad_px(&r.ctx, n)))), "default rows is 4 lines")
+	testing.expect(t, n.pref_h == sat_add(4*lh, sat_add(ta_pad_y(&r.ctx, n.c_pad), ta_pad_y(&r.ctx, n.c_pad))), "default rows is 4 lines")
 	mid_x := n.c_rect.x + n.c_rect.w/2
 	testing.expect(t, px_at(r, mid_x, n.c_rect.y) == u32(danger_border_of(&r.ctx)), "invalid paints the danger border")
 	pad := cpad_px(&r.ctx, n)
-	inner := canvas.Rect{n.c_rect.x + pad, n.c_rect.y + ta_half_pad(pad), n.c_rect.w - 2*pad, lh}
+	inner := canvas.Rect{n.c_rect.x + pad, n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad), n.c_rect.w - 2*pad, lh}
 	testing.expect(t, count_px(r, inner, r.theme.muted) > 0, "placeholder paints muted when empty")
 	tar_frame(t, r, "x", {rows = 2})
-	testing.expect(t, tar_node(r).pref_h == sat_add(2*lh, sat_add(ta_half_pad(pad), ta_half_pad(pad))), "rows=2 sizes two lines")
+	testing.expect(t, tar_node(r).pref_h == sat_add(2*lh, sat_add(ta_pad_y(&r.ctx, n.c_pad), ta_pad_y(&r.ctx, n.c_pad))), "rows=2 sizes two lines")
 }
 
 @(test)
@@ -293,7 +293,7 @@ test_ta_selection_paint_and_focus_loss :: proc(t: ^testing.T) {
 	pad := cpad_px(&r.ctx, n)
 	lh := tar_line_h(r)
 	probe_x := n.c_rect.x + pad + 1
-	probe_y := n.c_rect.y + ta_half_pad(pad) + lh + 1
+	probe_y := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + lh + 1
 	want := te_over(u32(r.theme.surface), u32(r.theme.selection))
 	testing.expect(t, px_at(r, probe_x, probe_y) == want, "line 2 selection highlight painted")
 	eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))

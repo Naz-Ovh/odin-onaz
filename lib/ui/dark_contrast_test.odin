@@ -96,9 +96,8 @@ test_pold_light_control_outline_unchanged :: proc(t: ^testing.T) {
 	light, dark: theme.Theme
 	theme.init(&light)
 	theme.init_dark(&dark)
-	// Light keeps the shipped border_bottom tone, so light
-	// checkbox/radio/toggle pixels are unchanged.
-	testing.expect_value(t, theme.control_outline_of(&light), light.border_bottom)
+	// The locked light tone of checkbox borders and an off toggle.
+	testing.expect_value(t, theme.control_outline_of(&light), canvas.Color(0xff_7f_89_83))
 	testing.expect(t, theme.control_outline_of(&dark) != dark.border_bottom, "dark outline is stronger than the old border_bottom tone")
 	// Unset token (pre-token hand-built themes) falls back to
 	// border_bottom, then border.

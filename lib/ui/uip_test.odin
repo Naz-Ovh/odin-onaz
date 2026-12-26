@@ -65,11 +65,11 @@ test_uip_progress_thickness :: proc(t: ^testing.T) {
 	th := r.ctx.nodes[find_id(&r.ctx, "p-thick")]
 	testing.expect_value(t, d.c_cols, i32(0))
 	testing.expect_value(t, th.c_cols, i32(12))
-	testing.expect_value(t, d.c_rect.h, i32(8))
+	testing.expect_value(t, d.c_rect.h, i32(6))
 	testing.expect_value(t, th.c_rect.h, i32(12))
 	// Default 4px bar is centred in its 8px slot (2px track
 	// above the fill); the 12px bar fills its whole slot.
-	testing.expect(t, px_at(r, d.c_rect.x + d.c_rect.w / 4, d.c_rect.y + 1) != u32(r.theme.accent), "default bar fill starts below the slot top")
+	testing.expect(t, px_at(r, d.c_rect.x + d.c_rect.w / 4, d.c_rect.y + 1) == u32(r.theme.accent), "default bar fill fills its slot")
 	testing.expect_value(t, px_at(r, th.c_rect.x + th.c_rect.w / 4, th.c_rect.y + 1), u32(r.theme.accent))
 	// Thickness stages and damages like any other prop change.
 	draw2 :: proc(r: ^Rig) {
@@ -156,8 +156,9 @@ test_uip_control_height_shared :: proc(t: ^testing.T) {
 		_ = end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
-	want := scale_px(&r.ctx, CONTROL_H)
-	for id in ([5]string{"btn", "sel", "txt", "step", "search"}) {
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "btn")].c_rect.h, scale_px(&r.ctx, BUTTON_H))
+	want := scale_px(&r.ctx, FIELD_H)
+	for id in ([4]string{"sel", "txt", "step", "search"}) {
 		testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, id)].c_rect.h, want)
 	}
 }

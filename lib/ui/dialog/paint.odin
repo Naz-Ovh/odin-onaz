@@ -94,9 +94,12 @@ border_bottom_of :: proc(th: theme.Theme) -> canvas.Color {
 	return th.border
 }
 
-// backdrop_color is a single translucent wash derived from the
-// theme bg, composited once per draw (as in overlay Popup).
+// backdrop_color is the theme backdrop, or a wash of the theme bg when
+// unset; composited once per draw (as in overlay Popup).
 backdrop_color :: proc(th: theme.Theme) -> canvas.Color {
+	if u32(th.backdrop) != 0 {
+		return th.backdrop
+	}
 	v := u32(th.bg)
 	a := v >> 24
 	if a == 0 {
@@ -162,28 +165,48 @@ panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: ca
 	}
 }
 
-// draw_focus_ring paints the centred 2px focus stroke around a
-// button rect, switching to the contrasting ink when the focus
-// tone would vanish against the fill (primary buttons).
+// draw_focus_ring strokes the ring outside a button.
 draw_focus_ring :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, fill: canvas.Color, primary: bool, th: theme.Theme) {
-	bw: i32 = 1
-	ring := max(2 * bw, th.focus_ring_w)
-	if ring < 1 {
-		ring = 2 * bw
-	}
-	outer := ring - bw
-	band := th.focus
-	if u32(band) >> 24 != 0 && u32(fill) >> 24 != 0 && colors_close(band, fill) {
-		band = th.accent_text if primary else th.text
-	}
-	orect := canvas.Rect{sat_sub(rect.x, outer), sat_sub(rect.y, outer), sat_add(rect.w, 2 * outer), sat_add(rect.h, 2 * outer)}
-	canvas.stroke_rounded_rect(c, orect, radius + outer, ring, band)
+	ring := ui.panel_focus_ring(th, rect, radius, fill, primary, 1000)
+	canvas.stroke_rounded_rect(c, ring.rect, ring.radius, ring.width, ring.color)
 }
 
+// corner_squares are the panel corners: outside the rounded panel they
+// belong to the backdrop, which otherwise leaves the whole panel rect.
+corner_squares :: proc(r: canvas.Rect, rad: i32) -> [4]canvas.Rect {
+	right := sat_sub(sat_add(r.x, r.w), rad)
+	bottom := sat_sub(sat_add(r.y, r.h), rad)
+	return {{r.x, r.y, rad, rad}, {right, r.y, rad, rad}, {r.x, bottom, rad, rad}, {right, bottom, rad, rad}}
+}
+
+// shadow_strips splits the area the panel shadow covers into strips
+// around the content rect, which belongs to the app. No content, one strip.
+shadow_strips :: proc(bounds, content: canvas.Rect, color: canvas.Color) -> (strips: [4]canvas.Rect, n: int) {
+	area := ui.pop_shadow_bounds(bounds, 1000, color)
+	hole := canvas.intersect(content, bounds)
+	if hole.w <= 0 || hole.h <= 0 {
+		strips[0] = area
+		return strips, 1
+	}
+	strips = {
+		{area.x, area.y, area.w, sat_sub(hole.y, area.y)},
+		{area.x, sat_add(hole.y, hole.h), area.w, sat_sub(sat_add(area.y, area.h), sat_add(hole.y, hole.h))},
+		{area.x, hole.y, sat_sub(hole.x, area.x), hole.h},
+		{sat_add(hole.x, hole.w), hole.y, sat_sub(sat_add(area.x, area.w), sat_add(hole.x, hole.w)), hole.h},
+	}
+	return strips, 4
+}
+
+// radius_for is the panel corner, no more than half the rect.
 radius_for :: proc(r: canvas.Rect, th: theme.Theme) -> i32 {
-	rad := max(0, th.radius)
+	t := th
 	half := min(max(0, r.w), max(0, r.h)) / 2
-	return min(rad, half)
+	return min(theme.dialog_radius_of(&t), half)
+}
+
+// button_radius is the corner of the buttons inside the panel.
+button_radius :: proc(r: canvas.Rect, th: theme.Theme) -> i32 {
+	return min(max(0, th.radius), min(max(0, r.w), max(0, r.h)) / 2)
 }
 
 // paint_surface_excluding fills bounds WITHOUT
@@ -262,35 +285,41 @@ draw_frame :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		// caller content painted inside the content rect
 		// before draw_frame is neither washed nor covered.
 		paint_surface_excluding(&cc, {0, 0, cc.width, cc.height}, s.bounds_rect, 0, backdrop_color(th), false)
+		for corner in corner_squares(s.bounds_rect, radius_for(s.bounds_rect, th)) {
+			canvas.fill_rect(&cc, corner, backdrop_color(th))
+		}
 	}
 	rad := radius_for(s.bounds_rect, th)
-	paint_surface_excluding(&cc, s.bounds_rect, s.content_r, rad, th.surface, true)
-	paint_header(s, &cc, cfg, text, th, rad)
-	paint_footer(s, &cc, cfg, text, th, rad)
-	panel_border(&cc, s.bounds_rect, rad, th.border, border_bottom_of(th))
+	strips, n := shadow_strips(s.bounds_rect, s.content_r, th.shadow_pop)
+	for strip in strips[:n] {
+		if strip.w > 0 && strip.h > 0 && canvas.canvas_push_clip_rect(&cc, strip) {
+			ui.draw_pop_shadow(&cc, s.bounds_rect, rad, 1000, th.shadow_pop, th.shadow_pop_near)
+			_ = canvas.canvas_pop_clip(&cc)
+		}
+	}
+	t := th
+	paint_surface_excluding(&cc, s.bounds_rect, s.content_r, rad, theme.dialog_bg_of(&t), true)
+	paint_header(s, &cc, cfg, text, th)
+	paint_footer(s, &cc, cfg, text, th)
+	panel_border(&cc, s.bounds_rect, rad, th.border, th.border)
 	return s.content_r, true
 }
 
 compute_geometry :: proc(s: ^State, cfg: Config, canvas_w: i32, canvas_h: i32, text: ui.Text_Iface, th: theme.Theme) {
 	s.cfg = cfg
 	fs := font_size_of(th)
-	pad_h := max(8, th.pad)
-	pad_v := max(4, th.pad / 2)
-	section_gap := max(6, th.gap)
-	normal := ui.Text_Style{size_px = fs}
-	bold := ui.Text_Style{size_px = fs, bold = true}
-	_, line_n := metrics_of(text, normal)
-	_, line_b := metrics_of(text, bold)
-	line_h := max(line_n, line_b)
-	if line_h <= 0 {
-		line_h = fs * 6 / 5
+	_, line_n := metrics_of(text, {size_px = fs})
+	_, line_t := metrics_of(text, title_style(th))
+	if line_t <= 0 {
+		line_t = fs * 6 / 5
 	}
-	row_h := max(24, sat_add(line_h, 2 * pad_v))
-	header_h := max(32, sat_add(sat_add(line_h, 2 * pad_v), 6))
+	btn_h := max(ui.BUTTON_H, line_n)
+	// The header is the border, the padding and the title line.
+	header_h := sat_add(ui.BORDER_W + DIALOG_PAD, line_t)
 	has_footer := len(cfg.primary_label) > 0 || len(cfg.secondary_label) > 0
 	footer_h: i32 = 0
 	if has_footer {
-		footer_h = sat_add(row_h, 2 * pad_v)
+		footer_h = sat_add(btn_h, DIALOG_PAD)
 	}
 	desired_w := cfg.width if cfg.width > 0 else DEFAULT_WIDTH
 	desired_h := cfg.height if cfg.height > 0 else DEFAULT_HEIGHT
@@ -313,22 +342,21 @@ compute_geometry :: proc(s: ^State, cfg: Config, canvas_w: i32, canvas_h: i32, t
 	} else {
 		s.footer_rect = {sat_add(x, 1), sat_add(y, h), inner_w, 0}
 	}
-	place_content(s, cfg, pad_h, pad_v, section_gap, has_footer)
-	place_close(s, cfg)
-	place_footer_buttons(s, cfg, text, th, pad_h, pad_v, row_h, has_footer)
+	place_content(s, has_footer)
+	place_close(s, cfg, line_t)
+	place_footer_buttons(s, cfg, text, th, btn_h, has_footer)
 	if s.focus == .None || !target_available(cfg, s.focus) {
 		s.focus = default_focus(cfg)
 	}
 	s.geom_valid = true
 }
 
-place_content :: proc(s: ^State, cfg: Config, pad_h: i32, pad_v: i32, section_gap: i32, has_footer: bool) {
-	_ = cfg
+place_content :: proc(s: ^State, has_footer: bool) {
 	b := s.bounds_rect
-	top := sat_add(sat_add(s.header_rect.y, s.header_rect.h), section_gap)
-	limit := sat_sub(sat_sub(sat_add(b.y, b.h), 1), pad_v)
+	top := sat_add(sat_add(s.header_rect.y, s.header_rect.h), TITLE_GAP)
+	limit := sat_sub(sat_sub(sat_add(b.y, b.h), 1), DIALOG_PAD)
 	if has_footer {
-		limit = sat_sub(s.footer_rect.y, section_gap)
+		limit = sat_sub(s.footer_rect.y, ACTIONS_GAP)
 	}
 	if top < b.y {
 		top = b.y
@@ -343,26 +371,25 @@ place_content :: proc(s: ^State, cfg: Config, pad_h: i32, pad_v: i32, section_ga
 	if limit > bottom_lim {
 		limit = bottom_lim
 	}
-	cw := max(0, sat_sub(sat_sub(b.w, 2), 2 * pad_h))
+	cw := max(0, sat_sub(sat_sub(b.w, 2), 2 * DIALOG_PAD))
 	ch := max(0, sat_sub(limit, top))
-	s.content_r = {sat_add(sat_add(b.x, 1), pad_h), top, cw, ch}
+	s.content_r = {sat_add(sat_add(b.x, 1), DIALOG_PAD), top, cw, ch}
 }
 
-place_close :: proc(s: ^State, cfg: Config) {
+// place_close centres the close button on the title line.
+place_close :: proc(s: ^State, cfg: Config, line_t: i32) {
 	s.close_r = {}
 	if !cfg.show_close || s.header_rect.w <= 0 || s.header_rect.h <= 0 {
 		return
 	}
-	size := min(28, max(0, sat_sub(s.header_rect.h, 8)))
-	if size <= 0 {
-		size = s.header_rect.h
-	}
-	right := sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), 4)
-	r := canvas.Rect{sat_sub(right, size), sat_add(s.header_rect.y, max(0, (s.header_rect.h - size) / 2)), size, size}
+	size := min(ui.ICON_BUTTON_SIZE, s.header_rect.h)
+	right := sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), CLOSE_INSET)
+	line_y := sat_sub(sat_add(s.header_rect.y, s.header_rect.h), line_t)
+	r := canvas.Rect{sat_sub(right, size), sat_add(line_y, (line_t - size) / 2), size, size}
 	s.close_r = canvas.intersect(r, s.bounds_rect)
 }
 
-place_footer_buttons :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: theme.Theme, pad_h: i32, pad_v: i32, row_h: i32, has_footer: bool) {
+place_footer_buttons :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: theme.Theme, row_h: i32, has_footer: bool) {
 	s.primary_r = {}
 	s.secondary_r = {}
 	s.has_primary = false
@@ -370,18 +397,13 @@ place_footer_buttons :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: th
 	if !has_footer || s.footer_rect.h <= 0 {
 		return
 	}
-	fs := font_size_of(th)
 	btn_gap := max(6, th.gap)
-	btn_h := min(row_h, max(0, sat_sub(s.footer_rect.h, 2 * pad_v)))
-	if btn_h <= 0 {
-		btn_h = min(row_h, s.footer_rect.h)
-	}
-	by := sat_add(s.footer_rect.y, max(0, (s.footer_rect.h - btn_h) / 2))
-	inner_w := max(0, sat_sub(sat_sub(s.bounds_rect.w, 2), 2 * pad_h))
-	bold := ui.Text_Style{size_px = fs, bold = true}
-	normal := ui.Text_Style{size_px = fs}
-	pref_p := sat_add(measure_w(text, cfg.primary_label, bold), 2 * pad_h)
-	pref_s := sat_add(measure_w(text, cfg.secondary_label, normal), 2 * pad_h)
+	btn_h := min(row_h, s.footer_rect.h)
+	by := s.footer_rect.y
+	inner_w := max(0, sat_sub(sat_sub(s.bounds_rect.w, 2), 2 * DIALOG_PAD))
+	style := button_style(th)
+	pref_p := sat_add(measure_w(text, cfg.primary_label, style), 2 * ui.BUTTON_PAD_X)
+	pref_s := sat_add(measure_w(text, cfg.secondary_label, style), 2 * ui.BUTTON_PAD_X)
 	has_p := len(cfg.primary_label) > 0
 	has_s := len(cfg.secondary_label) > 0
 	pw: i32
@@ -394,7 +416,7 @@ place_footer_buttons :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: th
 	} else if has_s {
 		sw = min(pref_s, inner_w)
 	}
-	right_edge := sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), pad_h)
+	right_edge := sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), DIALOG_PAD)
 	if has_p && pw > 0 {
 		s.primary_r = canvas.intersect({sat_sub(right_edge, pw), by, pw, btn_h}, s.bounds_rect)
 	}
@@ -409,50 +431,45 @@ place_footer_buttons :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: th
 	s.has_secondary = s.secondary_r.w > 0 && s.secondary_r.h > 0
 }
 
-paint_header :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, rad: i32) {
+// title_style is the larger bold text of the heading.
+title_style :: proc(th: theme.Theme) -> ui.Text_Style {
+	return {size_px = font_size_of(th) + TITLE_GROW, bold = true}
+}
+
+// button_style is the text of the footer buttons.
+button_style :: proc(th: theme.Theme) -> ui.Text_Style {
+	return {size_px = font_size_of(th), weight = ui.BUTTON_WEIGHT}
+}
+
+// title_line places the title: its x, baseline and widest width.
+title_line :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (x, baseline, max_w: i32) {
+	ascent, line_h := metrics_of(text, title_style(th))
+	max_w = sat_sub(s.header_rect.w, 2 * DIALOG_PAD)
+	if cfg.show_close && s.close_r.w > 0 {
+		max_w = sat_sub(max_w, sat_add(s.close_r.w, max(6, th.gap)))
+	}
+	line_y := sat_sub(sat_add(s.header_rect.y, s.header_rect.h), line_h)
+	return sat_add(s.header_rect.x, DIALOG_PAD), baseline_in(line_y, line_h, ascent, line_h), max(0, max_w)
+}
+
+paint_header :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
 	if s.header_rect.w <= 0 || s.header_rect.h <= 0 {
 		return
 	}
-	draw_horizontal_rule(c, s.bounds_rect, sat_add(s.header_rect.y, s.header_rect.h), rad, th.border)
 	if cfg.show_close && s.close_r.w > 0 && s.close_r.h > 0 {
 		paint_close_button(s, c, th, text)
 	}
 	if len(cfg.title) == 0 {
 		return
 	}
-	pad_h := max(8, th.pad)
-	bold := ui.Text_Style{size_px = font_size_of(th), bold = true}
-	ascent, line_h := metrics_of(text, bold)
-	avail_w := sat_sub(s.header_rect.w, 2 * pad_h)
-	if cfg.show_close && s.close_r.w > 0 {
-		gap := max(6, th.gap)
-		avail_w = sat_sub(avail_w, sat_add(s.close_r.w, gap))
-	}
-	avail_w = max(0, avail_w)
-	tw := measure_w(text, cfg.title, bold)
-	draw_w := min(tw, avail_w)
-	tx := sat_add(s.header_rect.x, sat_add(pad_h, max(0, (avail_w - draw_w) / 2)))
-	base := baseline_in(s.header_rect.y, s.header_rect.h, ascent, line_h)
-	draw_line(c, text, cfg.title, tx, base, bold, th.text, avail_w)
+	x, base, max_w := title_line(s, cfg, text, th)
+	draw_line(c, text, cfg.title, x, base, title_style(th), th.text, max_w)
 }
 
-draw_horizontal_rule :: proc(c: ^canvas.Canvas, bounds: canvas.Rect, y: i32, rad: i32, color: canvas.Color) {
-	if bounds.w <= 2 || y < bounds.y || y >= sat_add(bounds.y, bounds.h) {
-		return
-	}
-	x0 := sat_add(bounds.x, sat_add(1, rad))
-	x1 := sat_sub(sat_sub(sat_add(bounds.x, bounds.w), 1), rad)
-	if x1 < x0 {
-		return
-	}
-	canvas.stroke_line(c, f32(x0), f32(y) - 0.5, f32(x1), f32(y) - 0.5, 1, color)
-}
-
-paint_footer :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, rad: i32) {
+paint_footer :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
 	if s.footer_rect.h <= 0 || s.footer_rect.w <= 0 {
 		return
 	}
-	draw_horizontal_rule(c, s.bounds_rect, s.footer_rect.y, rad, th.border)
 	if s.has_secondary {
 		paint_footer_button(s, c, s.secondary_r, cfg.secondary_label, false, cfg, text, th)
 	}
@@ -461,92 +478,31 @@ paint_footer :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_If
 	}
 }
 
-// danger_*_of resolve the Danger tokens with the same
-// fallbacks as onaz:ui buttons: surface / text / border.
-danger_bg_of :: proc(th: theme.Theme) -> canvas.Color {
-	if u32(th.danger_bg) != 0 {
-		return th.danger_bg
-	}
-	return th.surface
-}
-
-danger_text_of :: proc(th: theme.Theme) -> canvas.Color {
-	if u32(th.danger_text) != 0 {
-		return th.danger_text
-	}
-	return th.text
-}
-
-danger_border_of :: proc(th: theme.Theme) -> canvas.Color {
-	if u32(th.danger_border) != 0 {
-		return th.danger_border
-	}
-	return th.border
-}
-
-primary_fill :: proc(cfg: Config, th: theme.Theme, pressed: bool, hovered: bool) -> canvas.Color {
-	fill := th.accent
-	if cfg.danger_primary {
-		fill = danger_bg_of(th)
-	}
-	if pressed {
-		return shade(fill, 85, 100)
-	}
-	if hovered {
-		return tint(fill, 10)
-	}
-	return fill
+// footer_button_look is the colours of one footer button.
+footer_button_look :: proc(s: ^State, rect: canvas.Rect, primary: bool, cfg: Config, th: theme.Theme) -> (look: ui.Panel_Button, focused: bool) {
+	tgt := Target.Primary if primary else Target.Secondary
+	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
+	return ui.panel_button_look(th, primary, primary && cfg.danger_primary, s.arm == tgt, hovered), s.focus == tgt
 }
 
 paint_footer_button :: proc(s: ^State, c: ^canvas.Canvas, rect: canvas.Rect, label: string, primary: bool, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	tgt := Target.Primary if primary else Target.Secondary
-	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
-	pressed := s.arm == tgt
-	focused := s.focus == tgt
-	rad := radius_for(rect, th)
-	fill := th.surface
-	ink := th.text
-	if primary {
-		fill = primary_fill(cfg, th, pressed, hovered)
-		if cfg.danger_primary {
-			ink = danger_text_of(th)
-		} else {
-			ink = th.accent_text
-		}
-	} else if pressed {
-		fill = th.pressed
-	} else if hovered {
-		fill = th.hover
-	}
-	canvas.fill_rounded_rect(c, rect, rad, fill)
-	if primary {
-		if cfg.danger_primary {
-			main := danger_border_of(th)
-			panel_border(c, rect, rad, main, shade(main, 85, 100))
-		} else {
-			panel_border(c, rect, rad, fill, shade(fill, 3, 4))
-		}
-	} else {
-		main := th.border
-		bottom := border_bottom_of(th)
-		if pressed {
-			main = bottom
-		}
-		panel_border(c, rect, rad, main, bottom)
-	}
+	look, focused := footer_button_look(s, rect, primary, cfg, th)
+	rad := button_radius(rect, th)
+	ui.draw_shadow(c, rect, rad, ui.SHADOW_LIFT_Y, ui.SHADOW_LIFT_BLUR, th.shadow_lift)
+	canvas.fill_rounded_rect(c, rect, rad, look.fill)
+	panel_border(c, rect, rad, look.border, look.bottom)
 	if focused {
-		draw_focus_ring(c, rect, rad, fill, primary, th)
+		draw_focus_ring(c, rect, rad, look.fill, primary, th)
 	}
-	style := ui.Text_Style{size_px = font_size_of(th), bold = primary}
+	style := button_style(th)
 	ascent, line_h := metrics_of(text, style)
-	pad_h := max(8, th.pad)
 	w := measure_w(text, label, style)
-	tx := sat_add(rect.x, max(pad_h, (rect.w - w) / 2))
+	tx := sat_add(rect.x, max(ui.BUTTON_PAD_X, (rect.w - w) / 2))
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	draw_line(c, text, label, tx, base, style, ink, max(0, sat_sub(rect.w, 2 * pad_h)))
+	draw_line(c, text, label, tx, base, style, look.ink, max(0, sat_sub(rect.w, 2 * ui.BUTTON_PAD_X)))
 }
 
 paint_close_button :: proc(s: ^State, c: ^canvas.Canvas, th: theme.Theme, text: ui.Text_Iface) {
@@ -556,14 +512,15 @@ paint_close_button :: proc(s: ^State, c: ^canvas.Canvas, th: theme.Theme, text: 
 	}
 	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
 	pressed := s.arm == .Close
-	rad := min(radius_for(rect, th), min(rect.w, rect.h) / 2)
+	rad := button_radius(rect, th)
 	if pressed {
 		canvas.fill_rounded_rect(c, rect, rad, th.pressed)
 	} else if hovered {
 		canvas.fill_rounded_rect(c, rect, rad, th.hover)
 	}
 	if s.focus == .Close {
-		fill := th.surface
+		t := th
+		fill := theme.dialog_bg_of(&t)
 		if pressed {
 			fill = th.pressed
 		} else if hovered {

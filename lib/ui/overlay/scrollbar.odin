@@ -47,7 +47,7 @@ scrollbar_at :: proc(s: ^State, x: i32, y: i32) -> (in_lane: bool, on_thumb: boo
 // scrollbar_drag_to maps a pointer y during a thumb drag to
 // a scroll offset (ui.list thumb-drag maths, row based).
 scrollbar_drag_to :: proc(s: ^State, y: i32) {
-	visible_h := max(0, sat_sub(s.bounds_rect.h, 2))
+	visible_h := s.sb_lane.h
 	total_h := menu_total_height(s, s.row_h)
 	_, thumb_h, ok := menu_thumb_geom(total_h, visible_h, menu_scroll_px(s))
 	if !ok {

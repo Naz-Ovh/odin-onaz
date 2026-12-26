@@ -182,12 +182,14 @@ panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: ca
 	}
 }
 
-// kind_border resolves the semantic 1px border tint for a
-// toast kind, falling back to the neutral border when a
-// kind token is unset (zero) in the theme.
+// kind_border tints the 1px border by toast kind, falling back to the
+// neutral line when a kind token is unset (zero) in the theme.
 kind_border :: proc(kind: Kind, th: theme.Theme) -> canvas.Color {
 	switch kind {
 	case .Success:
+		if u32(th.success) != 0 {
+			return th.success
+		}
 		if u32(th.accent) != 0 {
 			return th.accent
 		}
@@ -199,10 +201,16 @@ kind_border :: proc(kind: Kind, th: theme.Theme) -> canvas.Color {
 			return th.danger_text
 		}
 	case .Warning:
-		return WARNING_BORDER
+		return th.warning if u32(th.warning) != 0 else WARNING_BORDER
 	case .Info:
 	}
 	return th.border
+}
+
+// toast_radius is the card corner.
+toast_radius :: proc(th: theme.Theme) -> i32 {
+	t := th
+	return max(0, theme.radius_l_of(&t))
 }
 
 // Toast_Layout is the measured geometry of one card: size,
@@ -225,18 +233,18 @@ Toast_Layout :: struct {
 
 toast_layout :: proc(slot: ^Slot, c: ^canvas.Canvas, text: ui.Text_Iface, th: theme.Theme, ascent: i32, line_h: i32) -> Toast_Layout {
 	lay: Toast_Layout
-	lay.pad_h = max(8, th.pad)
-	lay.pad_v = max(4, th.pad / 2)
-	lay.radius = max(0, th.radius)
-	lay.inner_gap = max(6, th.gap)
-	lay.btn_h = max(24, sat_add(line_h, 2 * lay.pad_v))
+	lay.pad_h = TOAST_PAD_X
+	lay.pad_v = TOAST_PAD_Y
+	lay.radius = toast_radius(th)
+	lay.inner_gap = TOAST_GAP
+	lay.btn_h = max(ui.BUTTON_H, line_h)
 	lay.ascent = ascent
 	lay.line_h = line_h
 	style := ui.Text_Style{size_px = th.font_size}
-	bold := ui.Text_Style{size_px = th.font_size, bold = true}
+	button := ui.Text_Style{size_px = th.font_size, weight = ui.BUTTON_WEIGHT}
 	msg_nat := measure_w(text, slot.item.message, style)
 	if len(slot.item.action) > 0 {
-		lay.action_w = sat_add(measure_w(text, slot.item.action, bold), 2 * lay.pad_h)
+		lay.action_w = sat_add(measure_w(text, slot.item.action, button), 2 * ui.BUTTON_PAD_X)
 	}
 	desired := sat_add(sat_add(2, 2 * lay.pad_h), msg_nat)
 	if lay.action_w > 0 {
@@ -254,7 +262,9 @@ toast_layout :: proc(slot: ^Slot, c: ^canvas.Canvas, text: ui.Text_Iface, th: th
 		lay.msg_w = sat_sub(lay.msg_w, sat_add(lay.inner_gap, lay.action_w))
 	}
 	lay.msg_w = max(0, lay.msg_w)
-	lay.content_h = max(line_h, lay.btn_h)
+	// Without an action the card is as high as its line; the dismiss
+	// box reaches into the padding.
+	lay.content_h = max(line_h, lay.btn_h if lay.action_w > 0 else TOAST_LINE_H)
 	lay.h = sat_add(sat_add(2, 2 * lay.pad_v), lay.content_h)
 	return lay
 }
@@ -264,7 +274,7 @@ paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout
 	slot.action_rect = {}
 	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
 	content_y := sat_add(rect.y, sat_add(1, lay.pad_v))
-	btn_y := sat_add(content_y, max(0, (lay.content_h - lay.btn_h) / 2))
+	btn_y := sat_add(content_y, (lay.content_h - lay.btn_h) / 2)
 	cur_x := sat_add(inner_x, lay.msg_w)
 	if lay.action_w > 0 {
 		ax := sat_add(cur_x, lay.inner_gap)
@@ -273,10 +283,11 @@ paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout
 	}
 	dx := sat_add(cur_x, lay.inner_gap)
 	slot.dismiss_rect = {dx, btn_y, lay.btn_h, lay.btn_h}
-	canvas.fill_rounded_rect(c, rect, lay.radius, th.surface)
+	ui.draw_pop_shadow(c, rect, lay.radius, 1000, th.shadow_pop, th.shadow_pop_near)
+	t := th
+	canvas.fill_rounded_rect(c, rect, lay.radius, theme.menu_bg_of(&t))
 	main_border := kind_border(slot.item.kind, th)
-	bottom_border := border_bottom_of(th) if slot.item.kind == .Info else shade(main_border, 85, 100)
-	panel_border(c, rect, lay.radius, main_border, bottom_border)
+	panel_border(c, rect, lay.radius, main_border, main_border)
 	style := ui.Text_Style{size_px = th.font_size}
 	ink := th.text
 	if slot.item.kind == .Error && u32(th.danger_text) != 0 {
@@ -290,27 +301,29 @@ paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout
 	paint_dismiss(c, s, slot, lay, text, th)
 }
 
+// action_look is the colours of the action button.
+action_look :: proc(s: ^State, slot: ^Slot, th: theme.Theme) -> ui.Panel_Button {
+	pressed := s.armed && s.arm_id == slot.item.id && !s.arm_dismiss
+	hovered := s.ptr_valid && point_in(slot.action_rect, s.ptr_x, s.ptr_y)
+	return ui.panel_button_look(th, true, false, pressed, hovered)
+}
+
 paint_action :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout, text: ui.Text_Iface, th: theme.Theme) {
 	rect := slot.action_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	pressed := s.armed && s.arm_id == slot.item.id && !s.arm_dismiss
-	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
-	fill := th.accent
-	if pressed {
-		fill = shade(th.accent, 85, 100)
-	} else if hovered {
-		fill = tint(th.accent, 10)
-	}
-	canvas.fill_rounded_rect(c, rect, lay.radius, fill)
-	panel_border(c, rect, lay.radius, fill, shade(fill, 75, 100))
-	bold := ui.Text_Style{size_px = th.font_size, bold = true}
-	ascent, line_h := metrics_of(text, bold)
-	w := measure_w(text, slot.item.action, bold)
-	tx := sat_add(rect.x, max(lay.pad_h, (rect.w - w) / 2))
+	look := action_look(s, slot, th)
+	radius := max(0, th.radius)
+	ui.draw_shadow(c, rect, radius, ui.SHADOW_LIFT_Y, ui.SHADOW_LIFT_BLUR, th.shadow_lift)
+	canvas.fill_rounded_rect(c, rect, radius, look.fill)
+	panel_border(c, rect, radius, look.border, look.bottom)
+	style := ui.Text_Style{size_px = th.font_size, weight = ui.BUTTON_WEIGHT}
+	ascent, line_h := metrics_of(text, style)
+	w := measure_w(text, slot.item.action, style)
+	tx := sat_add(rect.x, max(ui.BUTTON_PAD_X, (rect.w - w) / 2))
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	draw_line(c, text, slot.item.action, tx, base, bold, th.accent_text, max(0, rect.w - 2 * lay.pad_h))
+	draw_line(c, text, slot.item.action, tx, base, style, look.ink, max(0, rect.w - 2 * ui.BUTTON_PAD_X))
 }
 
 paint_dismiss :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout, text: ui.Text_Iface, th: theme.Theme) {
@@ -321,9 +334,9 @@ paint_dismiss :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layo
 	pressed := s.armed && s.arm_id == slot.item.id && s.arm_dismiss
 	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
 	if pressed {
-		canvas.fill_rounded_rect(c, rect, lay.radius, th.pressed)
+		canvas.fill_rounded_rect(c, rect, max(0, th.radius), th.pressed)
 	} else if hovered {
-		canvas.fill_rounded_rect(c, rect, lay.radius, th.hover)
+		canvas.fill_rounded_rect(c, rect, max(0, th.radius), th.hover)
 	}
 	style := ui.Text_Style{size_px = th.font_size}
 	ascent, line_h := metrics_of(text, style)

@@ -178,7 +178,7 @@ paint_progress_indeterminate :: proc(ctx: ^Context, n: ^Node, bar: canvas.Rect) 
 	}
 	off := i32(prog_phase_wrap(n.c_phase) * f32(bar.w - seg_w) + 0.5)
 	seg := canvas.Rect{sat_i32(i64(bar.x) + i64(off)), bar.y, seg_w, bar.h}
-	radius := min(scale_px(ctx, ctx.theme.radius), bar.h / 2)
+	radius := round_radius(ctx, bar.h)
 	accent := ctx.theme.accent
 	if n.c_disabled {
 		accent = ctx.theme.disabled

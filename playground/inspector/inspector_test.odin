@@ -371,13 +371,18 @@ test_scroll_drag_over_stretched_content :: proc(t: ^testing.T) {
 	v := area.c_rect
 	x := v.x + v.w - r.s.th.scrollbar_w / 2
 	y := v.y + 10
-	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.thumb), "press on the painted thumb")
+	// The lane below the thumb shows the bare background.
+	bare := pixel_at(r, x, v.y + v.h - 3)
+	under := [1]u32{bare}
+	probe := canvas.Canvas{pixels = under[:], width = 1, height = 1, stride = 1, clip = {0, 0, 1, 1}}
+	canvas.fill_rect(&probe, {0, 0, 1, 1}, r.s.th.thumb)
+	testing.expect(t, pixel_at(r, x, y) == under[0], "press on the painted thumb")
 	send(t, r, ui.Event(ui.Pointer_Down{x = x, y = y, button = 1, serial = 7}))
 	pump(t, r)
 	send(t, r, ui.Event(ui.Pointer_Move{x = x - 30, y = y + 30, buttons = 1}))
 	pump(t, r)
 	testing.expect(t, area.scroll_y > 0, "thumb retains capture off the track")
-	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.track), "thumb moved with the pointer")
+	testing.expect(t, pixel_at(r, x, y) == bare, "thumb moved with the pointer")
 	send(t, r, ui.Event(ui.Pointer_Up{x = x - 30, y = y + 30, button = 1, serial = 8}))
 	pump(t, r)
 	offset := area.scroll_y

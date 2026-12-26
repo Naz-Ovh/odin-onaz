@@ -38,14 +38,20 @@ ta_norm_rows :: proc(rows: i32) -> i32 {
 	return rows
 }
 
+// ta_line_h is the line advance of a text area.
 ta_line_h :: proc(ctx: ^Context) -> i32 {
 	style := text_style(ctx, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	return line_h
+	return max(line_h, scale_px(ctx, TEXT_AREA_LINE_H))
 }
 
-ta_half_pad :: proc(pad: i32) -> i32 {
-	return max(1, pad/2)
+// ta_pad_y is the space above and below the text, border included;
+// an explicit node pad (logical px, -1 = unset) gives half of it.
+ta_pad_y :: proc(ctx: ^Context, pad: i32) -> i32 {
+	if pad >= 0 {
+		return max(1, scale_px(ctx, pad) / 2)
+	}
+	return scale_px(ctx, TEXT_AREA_PAD_Y + BORDER_W)
 }
 
 // ---- line model: lines split on '\n' (the byte belongs to the
@@ -149,7 +155,7 @@ ta_off_for_px :: proc(ctx: ^Context, text: string, start: i32, end: i32, target_
 // ---- committed scroll geometry ----
 
 ta_view_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	return max(0, sat_i32(i64(n.c_rect.h) - 2*i64(ta_half_pad(cpad_px(ctx, n)))))
+	return max(0, sat_i32(i64(n.c_rect.h) - 2*i64(ta_pad_y(ctx, n.c_pad))))
 }
 
 ta_total_h :: proc(ctx: ^Context, text: string) -> i32 {
@@ -316,9 +322,9 @@ ta_line_widths :: proc(ctx: ^Context, src: string, style: Text_Style) -> (wide: 
 // width follows the widest line (placeholder when empty).
 measure_text_area_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	style := text_style(ctx, false)
-	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	line_h := ta_line_h(ctx)
 	pad := pad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.s_pad)
 	src := staged_text(ctx, n)
 	if len(src) == 0 {
 		src = n.s_ph
@@ -358,7 +364,7 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	if sw <= 0 || rect.w <= sw {
 		return g, false
 	}
-	lane_y := sat_add(rect.y, ta_half_pad(cpad_px(ctx, n)))
+	lane_y := sat_add(rect.y, ta_pad_y(ctx, n.c_pad))
 	max64 := i64(total) - i64(view)
 	thumb64 := i64(view) * i64(view) / i64(total)
 	if min_thumb := i64(scale_px(ctx, 12)); thumb64 < min_thumb {
@@ -374,10 +380,7 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	scroll64 := clamp(i64(ta_eff_scroll(ctx, n)), 0, max64)
 	thumb_off := i32((travel64 * scroll64 + max64 / 2) / max64)
 	lane_x := sat_i32(i64(rect.x) + i64(rect.w) - i64(sw))
-	paint_w := i32((i64(sw) + 1) / 2)
-	if paint_w < 1 {
-		paint_w = 1
-	}
+	paint_w := scrollbar_thumb_w(ctx, sw)
 	paint_x := sat_i32(i64(lane_x) + i64(sw - paint_w) / 2)
 	thumb_y := sat_i32(i64(lane_y) + i64(thumb_off))
 	g.lane = {lane_x, lane_y, sw, view}
@@ -475,25 +478,22 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
 	ta_paint_border(ctx, n, focused)
 	pad := cpad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	style := text_style(ctx, false)
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	ascent, _, glyph_h := ctx.text.metrics(ctx.text.ctx, style)
+	line_h := ta_line_h(ctx)
+	ascent += (line_h - glyph_h) / 2
 	text := committed_text(ctx, n)
 	display := text
 	comp_buf: [4096]u8
 	color := ctx.theme.text
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	}
 	if _, _, ime_on := ime_range(ctx, n); ime_on {
 		// Composed display (prefix + preedit + suffix); the
 		// placeholder only shows with no composition active.
 		display = ime_compose_text_area(ctx, n, text, comp_buf[:])
 	} else if len(text) == 0 {
 		display = n.c_ph
-		if !n.c_disabled {
-			color = ctx.theme.muted
-		}
+		color = ctx.theme.muted
 	}
 	lane_w: i32 = 0
 	g, has_bar := ta_scrollbar_geom(ctx, idx)
@@ -516,8 +516,7 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	if has_bar {
-		dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
-		dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
+		paint_thumb(ctx, g.thumb)
 	}
 	return err
 }
@@ -532,11 +531,14 @@ ta_caret_from_xy :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 		return clamp(n.caret, 0, i32(len(text)))
 	}
 	pad := cpad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	rel := i64(y) - i64(n.c_rect.y) - i64(half_pad) + i64(ta_eff_scroll(ctx, n))
 	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 		rx := i64(x) - i64(n.c_rect.x) - i64(pad)
-		return para_offset_for_pt(ctx, text, style, ta_para_opts(ctx, n, text), i32(rx), i32(rel))
+		// The paragraph layout works in glyph-line heights.
+		glyph_h := para_line_height(ctx, style)
+		ry := i32(max(0, rel) / i64(line_h)) * glyph_h + glyph_h / 2
+		return para_offset_for_pt(ctx, text, style, ta_para_opts(ctx, n, text), i32(rx), ry)
 	}
 	line := clamp(i32(rel / i64(line_h)), 0, max(0, ta_count_lines(text)-1))
 	start, end := ta_bounds_of_line(text, line)

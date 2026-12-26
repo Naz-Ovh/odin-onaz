@@ -314,15 +314,10 @@ measure_check_like :: proc(ctx: ^Context, n: ^Node, ctrl_w: i32, ctrl_h: i32) ->
 // axis (120 preferred / 48 minimum logical px) with a nominal
 // control height that also covers the thumb and font line.
 measure_slider_node :: proc(ctx: ^Context, n: ^Node) -> Error {
-	style := text_style(ctx, false)
-	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	pad := pad_px(ctx, n)
-	half_pad := max(1, pad / 2)
 	n.pref_w = scale_px(ctx, 120)
 	n.min_w = scale_px(ctx, 48)
-	n.pref_h = max(0, sat_add(max(line_h, scale_px(ctx, 14)), sat_add(half_pad, half_pad)))
+	n.pref_h = scale_px(ctx, SLIDER_H)
 	n.min_h = n.pref_h
-	nominal_h(ctx, n)
 	return nil
 }
 
@@ -367,13 +362,13 @@ slider_geom :: proc(ctx: ^Context, n: ^Node) -> (Slider_Geom, bool) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return g, false
 	}
-	thumb_d := min(scale_px(ctx, 14), rect.h)
+	thumb_d := min(scale_px(ctx, SLIDER_KNOB), rect.h)
 	thumb_d = min(thumb_d, rect.w)
 	if thumb_d < 1 {
 		thumb_d = 1
 	}
 	track_w := max(0, rect.w - thumb_d)
-	track_h := min(rect.h, max(1, scale_px(ctx, 4)))
+	track_h := min(rect.h, max(1, scale_px(ctx, SLIDER_TRACK)))
 	track_x := sat_i32(i64(rect.x) + i64(thumb_d) / 2)
 	track_y := rect.y + (rect.h - track_h) / 2
 	frac := slider_frac_value(n.c_min_val, n.c_max_val, n.c_slider_val)

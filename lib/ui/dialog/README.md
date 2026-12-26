@@ -28,7 +28,7 @@ footer, around a caller-filled content rect. No OS code, no
 
 - `Config{title, width, height, modal, dismiss_on_backdrop,
   show_close, primary_label, secondary_label, danger_primary}`:
-  `width`/`height <= 0` use 420x260, clamped to the canvas minus
+  `width`/`height <= 0` use 360x260, clamped to the canvas minus
   an 8px edge margin. `show_close` adds a compact `×` button at
   the header's right edge. Non-empty `primary_label`/
   `secondary_label` paint footer buttons (secondary left of

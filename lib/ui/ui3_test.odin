@@ -129,7 +129,7 @@ test_ta_wrap_click_hits_second_line :: proc(t: ^testing.T) {
 	pad := cpad_px(&r.ctx, n)
 	line_h := ta_line_h(&r.ctx)
 	x := n.c_rect.x + pad + 13
-	y := n.c_rect.y + ta_half_pad(pad) + line_h + 2
+	y := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + line_h + 2
 	_, derr := dispatch(&r.ctx, Event(Pointer_Down{x = x, y = y, button = 1}))
 	testing.expect(t, derr == nil, "pointer dispatch")
 	testing.expect(t, tar_node(r).caret == 27, "click maps to visual line 2 offset 27")

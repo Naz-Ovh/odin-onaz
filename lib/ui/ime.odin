@@ -285,7 +285,7 @@ ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool) {
 		line_h = scale_px(ctx, 13)
 	}
 	if n.kind == .Text_Area {
-		return ime_caret_rect_area(ctx, n, rect, pad, style, line_h)
+		return ime_caret_rect_area(ctx, n, rect, pad, style, ta_line_h(ctx))
 	}
 	x := text_x_for_ime_caret(ctx, n, rect, pad, style)
 	top := rect.y + max(0, (rect.h-line_h)/2)
@@ -295,7 +295,7 @@ ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool) {
 
 ime_caret_rect_area :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, style: Text_Style, line_h: i32) -> (canvas.Rect, bool) {
 	text := committed_text(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	interior := canvas.Rect{rect.x + pad, rect.y + half_pad, max(0, rect.w - 2 * pad), max(0, rect.h - 2 * half_pad)}
 	scroll := ta_eff_scroll(ctx, n)
 	w := max(1, scale_px(ctx, 1))

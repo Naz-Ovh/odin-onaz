@@ -26,11 +26,19 @@ import "onaz:ui/motion"
 // DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when
 // Config.width/height are <= 0 (clamped to the canvas minus the
 // edge margin on small canvases).
-DEFAULT_WIDTH :: 420
+DEFAULT_WIDTH :: 360
 DEFAULT_HEIGHT :: 260
 
 // EDGE_MARGIN is the px kept from the canvas edge when clamping
 // the panel (8px, matching overlay).
+// Padding inside the border, gaps under the title and above the buttons,
+// how much larger the title text is, and the close button inset.
+DIALOG_PAD :: 16
+TITLE_GAP :: 4
+ACTIONS_GAP :: 14
+TITLE_GROW :: 2
+CLOSE_INSET :: 8
+
 EDGE_MARGIN :: 8
 
 // Config is supplied on open() and on every layout()/draw_frame().

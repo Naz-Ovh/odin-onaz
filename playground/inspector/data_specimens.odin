@@ -14,6 +14,7 @@ package inspector
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import dialog "onaz:ui/dialog"
+import theme "onaz:ui/theme"
 import ui "onaz:ui"
 
 // record_separators records 1px theme-border hairlines into l.
@@ -576,7 +577,7 @@ record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 		return
 	}
 	// The dialog leaves its content area to the app.
-	dl.fill_rect(l, content, s.th.surface)
+	dl.fill_rect(l, content, theme.dialog_bg_of(&s.th))
 	baseline := content.y + ascent + 2
 	for line in lines {
 		if baseline > content.y + content.h {

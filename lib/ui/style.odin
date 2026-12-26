@@ -35,7 +35,12 @@ Style :: struct {
 	has_radius: bool,
 	has_italic: bool,
 	italic:     bool,
+	plain:      bool, // paint without the default style (see PLAIN)
 }
+
+// PLAIN removes the default style from one primitive: no accent, shadow
+// or rounded corners. Sizes, keyboard, focus and accessibility stay.
+PLAIN :: Style{plain = true, has_radius = true}
 
 // is_box_container_kind reports whether kind is a layout container
 // whose horizontal/vertical padding are resolved independently.
@@ -64,28 +69,34 @@ set_node_style :: proc(ctx: ^Context, n: ^Node, style: Style) {
 // its staged/committed Style over the theme default. bold is the
 // widget's own bold rule (e.g. enabled primary); a font_weight
 // override replaces it and sets bold from the weight.
-resolve_style :: proc(ctx: ^Context, style: Style, bold: bool) -> Text_Style {
+resolve_style :: #force_inline proc(ctx: ^Context, style: Style, bold: bool, unset_weight: i16 = 0) -> Text_Style {
 	size := ctx.theme.font_size
 	if style.font_size > 0 {
 		size = style.font_size
 	}
-	out := Text_Style{size_px = scale_px(ctx, size), bold = bold}
+	weight, heavy := unset_weight, bold && unset_weight == 0
 	if style.font_weight > 0 {
-		out.weight = style.font_weight
-		out.bold = style.font_weight >= 600
+		weight, heavy = style.font_weight, style.font_weight >= 600
 	}
-	if style.has_italic {
-		out.italic = style.italic
-	}
-	return out
+	// One literal: patching fields afterwards stalls the load of the
+	// whole value on every measure.
+	return {size_px = scale_px(ctx, size), bold = heavy, italic = style.has_italic && style.italic, weight = weight}
+}
+
+MEDIUM_KINDS :: bit_set[Kind;u64]{.Button, .Select_Button, .Nav_Row, .Segmented, .Tabs}
+
+// control_style gives button-like kinds the medium weight of the default
+// style; an explicit font_weight wins.
+control_style :: #force_inline proc(ctx: ^Context, kind: Kind, style: Style, bold: bool) -> Text_Style {
+	return resolve_style(ctx, style, bold, BUTTON_WEIGHT if kind in MEDIUM_KINDS else 0)
 }
 
 staged_style :: proc(ctx: ^Context, n: ^Node, bold: bool) -> Text_Style {
-	return resolve_style(ctx, n.s_style, bold)
+	return control_style(ctx, n.kind, n.s_style, bold)
 }
 
 committed_style :: proc(ctx: ^Context, n: ^Node, bold: bool) -> Text_Style {
-	return resolve_style(ctx, n.c_style, bold)
+	return control_style(ctx, n.kind, n.c_style, bold)
 }
 
 // style_radius reports the override corner radius in device px.
@@ -150,12 +161,12 @@ style_fixed_cross :: proc(n: ^Node, cross_is_width: bool) -> bool {
 }
 
 // style_vpad_px is the leaf vertical pad in device px: pad_y
-// when set, else the pad_x/theme pad the width already used.
+// when set, else the node's own pad or the theme pad.
 style_vpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	if n.s_style.has_pad_y {
 		return scale_px(ctx, max(0, n.s_style.pad_y))
 	}
-	return pad_px(ctx, n)
+	return scale_px(ctx, n.s_pad if n.s_pad >= 0 else ctx.theme.pad)
 }
 
 style_pad_x_px :: proc(ctx: ^Context, n: ^Node) -> i32 {

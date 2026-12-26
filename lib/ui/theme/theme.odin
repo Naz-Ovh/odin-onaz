@@ -54,6 +54,17 @@ Theme :: struct {
 	control_outline:                    canvas.Color,
 	// Animation shape and times; zero is the default style.
 	motion:                             motion.Set,
+	// Default-style tokens (optional, appended last): zero means
+	// unset and the accessors in style_tokens.odin fall back.
+	control_bg, field_bg:               canvas.Color, // button and field fills
+	hover_weak:                         canvas.Color, // translucent row and item hover
+	on_danger:                          canvas.Color, // ink on a danger_bg button
+	menu_bg, dialog_bg:                 canvas.Color,
+	tooltip_bg, tooltip_text:           canvas.Color,
+	backdrop:                           canvas.Color, // behind a modal dialog
+	shadow_lift, shadow_tab:            canvas.Color, // zero = no shadow
+	shadow_pop, shadow_pop_near:        canvas.Color, // zero = no shadow
+	focus_gap:                          i32, // 0 = ring over the control border
 }
 
 @(private)
@@ -73,95 +84,97 @@ metric_in :: proc(v, lo, hi: i32) -> bool {
 	return v >= lo && v <= hi
 }
 
-// init fills t with the built-in light defaults (metrics shared with
-// dark), overwriting any previous value. t may be nil (a no-op).
+// init fills t with the locked default style, light (the values of
+// docs/design/final-style.md), overwriting any previous value. t may
+// be nil (a no-op).
 init :: proc(t: ^Theme) {
 	if t == nil {
 		return
 	}
 	t^ = Theme{
-		// Precision Compact (light): flat near-square controls,
-		// crisp 1px border with a slightly darker bottom tone,
-		// deep emerald accent, subtle state fills. Geometry and
-		// neutral tones follow the approved sheet; hosts may
-		// override any field after init.
-		bg = opaque(0xf6f7f6), surface = opaque(0xffffff),
-		text = opaque(0x26303a), muted = opaque(0x5a646c),
-		accent = opaque(0x087b47), accent_text = opaque(0xffffff),
-		border = opaque(0xcdd3d9),
-		hover = opaque(0xf0f3f5),
-		pressed = opaque(0xe9eef2),
-		focus = opaque(0x087b47),
-		selection = canvas.rgba(0x08, 0x7b, 0x47, 0x33),
-		track = opaque(0xdee4e8),
-		thumb = opaque(0xa9b1bb), disabled = opaque(0x9aa5ad),
-		font_size = 13, pad = 8, gap = 6,
-		radius = 2, focus_ring_w = 2, scrollbar_w = 12,
-		border_bottom = opaque(0xa9b1bb),
-		disabled_bg = opaque(0xeceff1),
-		danger_bg = opaque(0xfdecec), danger_text = opaque(0xa61c1c),
-		danger_border = opaque(0xe8b4b4),
-		surface_2 = opaque(0xf8f9f9), chrome = opaque(0xf3f5f5),
-		raised = opaque(0xffffff), faint = opaque(0x939c9e),
-		accent_hover = opaque(0x099268), accent_ink = opaque(0x087f5b),
-		accent_stroke = opaque(0x099268),
-		accent_weak = canvas.rgba(0x20, 0xc9, 0x97, 0x1f),
-		accent_sel = canvas.rgba(0x20, 0xc9, 0x97, 0x1c),
-		line_strong = canvas.rgba(0x0d, 0x1b, 0x1e, 0x26),
-		grid_line = canvas.rgba(0x0d, 0x1b, 0x1e, 0x12),
-		success = opaque(0x12b886), warning = opaque(0xd08700),
-		danger = opaque(0xe03e5c),
+		bg = opaque(0xf2f5f3), surface = opaque(0xffffff),
+		text = opaque(0x1a241f), muted = opaque(0x5b6660),
+		accent = opaque(0x00884b), accent_text = opaque(0xffffff),
+		border = opaque(0xe0e4e1),
+		hover = opaque(0xf1f4f2),
+		pressed = opaque(0xe6ebe8),
+		focus = opaque(0x007338),
+		selection = canvas.rgba(0x00, 0x89, 0x49, 0x1c),
+		track = opaque(0xe0e4e1),
+		thumb = canvas.rgba(0x7f, 0x89, 0x83, 0x8c), disabled = opaque(0x9aa39e),
+		font_size = 13, pad = 8, gap = 8,
+		radius = 5, focus_ring_w = 2, scrollbar_w = 10,
+		border_bottom = opaque(0xced4d0),
+		disabled_bg = opaque(0xeef1ef),
+		danger_bg = opaque(0xc52b30), danger_text = opaque(0xbe222a),
+		danger_border = opaque(0xbe222a),
+		surface_2 = opaque(0xf2f5f3), chrome = opaque(0xf2f5f3),
+		raised = opaque(0xffffff), faint = opaque(0x7f8983),
+		accent_hover = opaque(0x00763a), accent_ink = opaque(0x007338),
+		accent_stroke = opaque(0x00884b),
+		accent_weak = canvas.rgba(0x00, 0x89, 0x49, 0x1c),
+		accent_sel = canvas.rgba(0x00, 0x89, 0x49, 0x1c),
+		line_strong = opaque(0xced4d0),
+		grid_line = opaque(0xe0e4e1),
+		success = opaque(0x0b7743), warning = opaque(0x905c08),
+		danger = opaque(0xbe222a),
 		tile_folder = opaque(0xd39a1f), tile_video = opaque(0xe0573f),
 		tile_music = opaque(0xd14d8b), tile_document = opaque(0x3a7bd5),
 		tile_program = opaque(0x7559e0), tile_archive = opaque(0xc27a1a),
 		tile_general = opaque(0x6b807a),
-		radius_s = 6, radius_m = 8, radius_l = 12, window_radius = 10,
+		radius_s = 4, radius_m = 5, radius_l = 9, window_radius = 10,
 		type_title = 20, type_row = 13, type_muted = 12, type_upper = 11,
-		control_outline = opaque(0xa9b1bb),
+		control_outline = opaque(0x7f8983),
+		control_bg = opaque(0xffffff), field_bg = opaque(0xffffff),
+		hover_weak = canvas.rgba(0x1a, 0x24, 0x1f, 0x0d),
+		on_danger = opaque(0xffffff),
+		menu_bg = opaque(0xffffff), dialog_bg = opaque(0xffffff),
+		tooltip_bg = opaque(0x222825), tooltip_text = opaque(0xffffff),
+		backdrop = canvas.rgba(0x00, 0x00, 0x00, 0x6b),
+		shadow_lift = canvas.rgba(0x20, 0x33, 0x28, 0x17),
+		shadow_tab = canvas.rgba(0x00, 0x00, 0x00, 0x21),
+		shadow_pop = canvas.rgba(0x1b, 0x34, 0x27, 0x29),
+		shadow_pop_near = canvas.rgba(0x1b, 0x34, 0x27, 0x14),
+		focus_gap = 2,
 	}
 }
 
-// init_dark fills t with the built-in dark defaults, overwriting any
-// previous value. Metrics are identical to init; only colours differ.
-// t may be nil (a no-op).
+// init_dark fills t with the locked default style, dark. Metrics are
+// identical to init; only colours differ. t may be nil (a no-op).
 init_dark :: proc(t: ^Theme) {
 	if t == nil {
 		return
 	}
 	init(t)
-	t.bg = opaque(0x1f2329)
-	t.surface = opaque(0x262c34)
-	t.text = opaque(0xe8edf2)
-	t.muted = opaque(0x9aa6b2)
-	t.accent = opaque(0x49d68b)
-	t.accent_text = opaque(0x06281a)
-	t.border = opaque(0x4a545f)
-	t.hover = opaque(0x2f3946)
-	t.pressed = opaque(0x232830)
-	t.focus = opaque(0x49d68b)
-	t.selection = canvas.rgba(0x49, 0xd6, 0x8b, 0x40)
-	t.track = opaque(0x313842)
-	t.thumb = opaque(0x7d8894)
-	t.disabled = opaque(0x6e7a86)
-	t.border_bottom = opaque(0x39424c)
-	t.disabled_bg = opaque(0x252b32)
-	t.danger_bg = opaque(0x3a2024)
-	t.danger_text = opaque(0xff8a8a)
-	t.danger_border = opaque(0x6e363c)
-	t.surface_2 = opaque(0x222933)
-	t.chrome = opaque(0x111618)
-	t.raised = opaque(0x192124)
-	t.faint = opaque(0x5f6b69)
-	t.accent_hover = opaque(0x3dd6a6)
-	t.accent_ink = opaque(0x45e0b0)
-	t.accent_stroke = opaque(0x17b586)
-	t.accent_weak = canvas.rgba(0x20, 0xc9, 0x97, 0x1f)
-	t.accent_sel = canvas.rgba(0x20, 0xc9, 0x97, 0x24)
-	t.line_strong = canvas.rgba(0xff, 0xff, 0xff, 0x21)
-	t.grid_line = canvas.rgba(0xe8, 0xee, 0xec, 0x12)
-	t.success = opaque(0x20c997)
-	t.warning = opaque(0xf5a524)
-	t.danger = opaque(0xf2617c)
+	t.bg = opaque(0x101411)
+	t.surface = opaque(0x191e1b)
+	t.text = opaque(0xe8ecea)
+	t.muted = opaque(0x9ea7a2)
+	t.border = opaque(0x2c322f)
+	t.hover = opaque(0x323934)
+	t.pressed = opaque(0x212724)
+	t.focus = opaque(0x9cd3af)
+	t.selection = canvas.rgba(0x40, 0xb2, 0x72, 0x38)
+	t.track = opaque(0x2c322f)
+	t.thumb = canvas.rgba(0x79, 0x83, 0x7d, 0x8c)
+	t.disabled = opaque(0x6a736e)
+	t.border_bottom = opaque(0x3e4641)
+	t.disabled_bg = opaque(0x212724)
+	t.danger_text = opaque(0xfda19e)
+	t.danger_border = opaque(0xfda19e)
+	t.surface_2 = opaque(0x212724)
+	t.chrome = opaque(0x101411)
+	t.raised = opaque(0x212724)
+	t.faint = opaque(0x79837d)
+	t.accent_hover = opaque(0x1c985a)
+	t.accent_ink = opaque(0x9cd3af)
+	t.accent_weak = canvas.rgba(0x40, 0xb2, 0x72, 0x38)
+	t.accent_sel = canvas.rgba(0x40, 0xb2, 0x72, 0x38)
+	t.line_strong = opaque(0x3e4641)
+	t.grid_line = opaque(0x2c322f)
+	t.success = opaque(0x72d699)
+	t.warning = opaque(0xf3bd5c)
+	t.danger = opaque(0xfda19e)
 	t.tile_folder = opaque(0xf0bd52)
 	t.tile_video = opaque(0xff8a72)
 	t.tile_music = opaque(0xf07ab3)
@@ -169,10 +182,51 @@ init_dark :: proc(t: ^Theme) {
 	t.tile_program = opaque(0xa48bff)
 	t.tile_archive = opaque(0xe0a45a)
 	t.tile_general = opaque(0x9bb0aa)
-	// 0x7d8894 meets 3:1 against dark surface, bg, track and
-	// hover (see dark_contrast_test.odin); light keeps the
-	// border_bottom tone above.
-	t.control_outline = opaque(0x7d8894)
+	t.control_outline = opaque(0x79837d)
+	t.control_bg = opaque(0x272e2a)
+	t.field_bg = opaque(0x121614)
+	t.hover_weak = canvas.rgba(0xff, 0xff, 0xff, 0x0f)
+	t.menu_bg = opaque(0x272e2a)
+	t.dialog_bg = opaque(0x1e231f)
+	t.tooltip_bg = opaque(0xe2e6e2)
+	t.tooltip_text = opaque(0x171717)
+	t.shadow_lift = canvas.rgba(0x00, 0x00, 0x00, 0x4d)
+	t.shadow_pop = canvas.rgba(0x00, 0x00, 0x00, 0x80)
+	t.shadow_pop_near = canvas.rgba(0x00, 0x00, 0x00, 0x4d)
+}
+
+// init_plain fills t with a look without the default style: see
+// to_plain. t may be nil (a no-op).
+init_plain :: proc(t: ^Theme) {
+	if t == nil {
+		return
+	}
+	init(t)
+	t.bg = t.surface
+	to_plain(t)
+}
+
+// to_plain removes the style from t: ink on surface, grey lines, square
+// corners, no shadows and no accent. Sizes, ink and the focus ring stay.
+// t may be nil (a no-op).
+to_plain :: proc(t: ^Theme) {
+	if t == nil {
+		return
+	}
+	grey := t.muted
+	wash := canvas.rgba(0x80, 0x80, 0x80, 0x30)
+	t.accent, t.accent_hover, t.accent_ink, t.accent_stroke = t.text, t.muted, t.text, t.text
+	t.accent_text = t.surface
+	t.focus = t.text
+	t.selection, t.accent_weak, t.accent_sel, t.hover_weak = wash, wash, wash, wash
+	t.hover, t.pressed = wash, wash
+	t.border, t.border_bottom, t.line_strong, t.control_outline = grey, grey, grey, grey
+	t.danger_border = grey
+	t.control_bg, t.field_bg, t.menu_bg, t.dialog_bg, t.raised = t.surface, t.surface, t.surface, t.surface, t.surface
+	t.danger_bg, t.on_danger = t.surface, t.danger_text
+	t.tooltip_bg, t.tooltip_text = t.surface, t.text
+	t.radius, t.radius_s, t.radius_m, t.radius_l, t.window_radius = 0, 0, 0, 0, 0
+	t.shadow_lift, t.shadow_tab, t.shadow_pop, t.shadow_pop_near = {}, {}, {}, {}
 }
 
 // valid reports whether t is usable: non-nil, every colour a visible
@@ -202,8 +256,19 @@ valid :: proc(t: ^Theme) -> bool {
 	if !opt_metric(t.radius_s, 0, 64) || !opt_metric(t.radius_m, 0, 64) ||
 	   !opt_metric(t.radius_l, 0, 64) || !opt_metric(t.window_radius, 0, 64) ||
 	   !opt_metric(t.type_title, 8, 128) || !opt_metric(t.type_row, 8, 128) ||
-	   !opt_metric(t.type_muted, 8, 128) || !opt_metric(t.type_upper, 8, 128) {
+	   !opt_metric(t.type_muted, 8, 128) || !opt_metric(t.type_upper, 8, 128) ||
+	   !opt_metric(t.focus_gap, 0, 16) {
 		return false
+	}
+	added := [?]canvas.Color{
+		t.control_bg, t.field_bg, t.hover_weak, t.on_danger, t.menu_bg, t.dialog_bg,
+		t.tooltip_bg, t.tooltip_text, t.backdrop, t.shadow_lift, t.shadow_tab,
+		t.shadow_pop, t.shadow_pop_near,
+	}
+	for c in added {
+		if !opt_ok(c) {
+			return false
+		}
 	}
 	return color_valid(t.bg) && color_valid(t.surface) && color_valid(t.text) &&
 	       color_valid(t.muted) && color_valid(t.accent) && color_valid(t.accent_text) &&

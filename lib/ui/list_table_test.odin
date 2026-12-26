@@ -155,7 +155,7 @@ test_list_virtualization_visible_only :: proc(t: ^testing.T) {
 	testing.expect(t, st.calls > 0 && st.calls <= 25, "10k rows: frame queries only visible rows")
 	testing.expect(t, st.min_row == 0 && st.max_row < 25, "visible range starts at top")
 	idx := lt_idx(t, r, "list")
-	testing.expect(t, r.ctx.nodes[idx].content_h == 10000 * 24, "content height covers all rows")
+	testing.expect(t, r.ctx.nodes[idx].content_h == 10000 * 28, "content height covers all rows")
 	st.calls = 0
 	lt_frame_list(t, r, &st)
 	testing.expect(t, st.calls <= 25, "idle frame re-queries at most the visible range")
@@ -176,7 +176,7 @@ test_list_wheel_and_scrollbar_drag :: proc(t: ^testing.T) {
 	testing.expect(t, handled && r.ctx.nodes[idx].scroll_y == 48, "wheel scrolls list by dy")
 	st.calls, st.min_row, st.max_row = 0, -1, -1
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.min_row == 2, "visible range follows wheel scroll")
+	testing.expect(t, st.min_row == 1, "visible range follows wheel scroll")
 	_ = lt_send(t, r, Event(Pointer_Wheel{x = rect.x + 20, y = rect.y + 20, dy = -48}))
 	testing.expect(t, r.ctx.nodes[idx].scroll_y == 0, "wheel up returns to top")
 	g0, _ := lt_scrollbar_geom(&r.ctx, idx)
@@ -250,7 +250,7 @@ test_table_sort_toggle_and_divider_drag :: proc(t: ^testing.T) {
 	lt_frame_table(t, r, &st)
 	idx := lt_idx(t, r, "table")
 	rect := r.ctx.nodes[idx].c_rect
-	testing.expect(t, lt_header_h(&r.ctx) == 26, "sticky header is 26 logical px")
+	testing.expect(t, lt_header_h(&r.ctx) == 28, "sticky header is 28 logical px")
 	testing.expect(t, lt_divider_at(&r.ctx, &r.ctx.nodes[idx], rect.x + 80, rect.y + 13) == 0, "divider at col0/col1 boundary")
 	lt_down_up(t, r, rect.x + 80 + 40, rect.y + 13)
 	lt_frame_table(t, r, &st)

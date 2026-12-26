@@ -36,14 +36,6 @@ lt_rich_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) -> ca
 		if u32(n.c_style.ink) != 0 {
 			return n.c_style.ink
 		}
-		if u32(n.c_style.bg) != 0 {
-			// Custom wash: normal ink (cell tint still applies).
-			if u32(cell.tint) != 0 {
-				return cell.tint
-			}
-			return ctx.theme.text
-		}
-		return primary_ink(ctx, ctx.theme.accent)
 	}
 	if u32(cell.tint) != 0 {
 		return cell.tint
@@ -60,13 +52,6 @@ lt_rich_icon_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) 
 		if u32(n.c_style.ink) != 0 {
 			return n.c_style.ink
 		}
-		if u32(n.c_style.bg) != 0 {
-			if u32(cell.tint) != 0 {
-				return cell.tint
-			}
-			return ctx.theme.muted
-		}
-		return primary_ink(ctx, ctx.theme.accent)
 	}
 	if u32(cell.tint) != 0 {
 		return cell.tint

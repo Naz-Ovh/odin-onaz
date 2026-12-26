@@ -7,7 +7,6 @@
 // until the next draw), props, feedback and the trigger chevron.
 package inspector
 
-import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
@@ -248,24 +247,12 @@ record_trigger_chevrons :: proc(s: ^State, l: ^dl.List) {
 	}
 	n := &s.ctx.nodes[idx]
 	r := n.c_rect
-	if r.w < 24 || r.h <= 2 {
+	if r.w < 24 {
 		return
 	}
-	strip := canvas.Rect{r.x + r.w - 18, r.y + 1, 17, r.h - 2}
-	dl.fill_rect(l, strip, s.th.surface)
-	bg := s.th.surface
-	if n.c_disabled {
-		bg = s.th.disabled
-	} else if n.pressed {
-		bg = s.th.pressed
-	} else if n.hovered {
-		bg = s.th.hover
-	}
-	if bg != s.th.surface {
-		dl.fill_rect(l, strip, bg)
-	}
+	// Only the chevron: a filled strip would cut the button corners.
 	col := s.th.disabled if n.c_disabled else s.th.text
-	cx := f32(strip.x + strip.w / 2)
+	cx := f32(r.x + r.w - 10)
 	cy := f32(r.y + r.h / 2)
 	dir: f32 = -1 if overlay.is_open(&s.ov) else 1
 	dl.stroke_line(l, cx - 4, cy - 2 * dir, cx, cy + 2 * dir, f32(3) / 2, col)

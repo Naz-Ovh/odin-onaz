@@ -49,7 +49,7 @@ test_v1_slider_layout_and_click_jump :: proc(t: ^testing.T) {
 	v1_frame(t, r, &st)
 	idx := v1_slider_idx(t, r)
 	rect := r.ctx.nodes[idx].c_rect
-	testing.expect(t, rect.w == 184 && rect.h == 24, "slider stretched width, nominal 24 height")
+	testing.expect(t, rect.w == 184 && rect.h == 16, "slider stretched width, nominal 16 height")
 	testing.expect(t, v1_approx(st.slider_new, 0) && !st.slider_changed, "idle slider echoes normalised input")
 	mid_x, mid_y := v1_slider_point(t, r, 1, 2)
 	click(t, r, mid_x, mid_y)

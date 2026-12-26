@@ -55,8 +55,10 @@ test_hover_list_damages_only_rows :: proc(t: ^testing.T) {
 	idx := find_id(&r.ctx, "list")
 	testing.expect(t, idx > 0, "list committed")
 	n := &r.ctx.nodes[idx]
-	row1 := hp_visible_rect(n, lt_row_rect(&r.ctx, n, 1))
-	row2 := hp_visible_rect(n, lt_row_rect(&r.ctx, n, 2))
+	// Row fills stay one border inside the frame.
+	in_frame := inset_rect(n.c_rect, 1)
+	row1 := rect_inter(hp_visible_rect(n, lt_row_rect(&r.ctx, n, 1)), in_frame)
+	row2 := rect_inter(hp_visible_rect(n, lt_row_rect(&r.ctx, n, 2)), in_frame)
 	testing.expect(t, rect_area(row1) && rect_area(row2), "visible rows")
 	row1_area := hp_rect_area(row1)
 	row2_area := hp_rect_area(row2)
@@ -145,7 +147,9 @@ test_hover_tabs_damages_only_segments :: proc(t: ^testing.T) {
 	testing.expect(t, e == nil, "enter tab 0")
 	testing.expect(t, r.ctx.hover_idx == idx, "hover tab 0")
 	hp_build_tabs_no_ack(t, r)
-	testing.expect(t, hp_damage_area(&r.ctx) == a0, "enter damages exactly tab 0")
+	// Hover only brightens the label, so its box is the whole damage.
+	dmg := canvas.damage_rects(&r.ctx.damage)
+	testing.expect(t, len(dmg) == 1 && dmg[0] == {r0.x + 8, r0.y, 22, 26} && hp_damage_area(&r.ctx) < a0, "enter damages exactly tab 0")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack tab 0")
 	_, e = dispatch(&r.ctx, Event(Pointer_Move{x = r0.x + 2, y = r0.y + r0.h / 2}))
 	testing.expect(t, e == nil, "move inside tab 0")

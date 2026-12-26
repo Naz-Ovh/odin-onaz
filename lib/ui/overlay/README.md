@@ -55,8 +55,8 @@ package is imported only by hosts that use it.
   widgets — text size, pads, row/separator heights, icon and
   check columns, minimum width and edge margins; unset falls
   back to `shortcut_ctx`'s frame scale (`ui.scale_of`), then
-  1000. A menu with any checkable/radio/checked row (or a
-  Select) reserves one fixed check column for all rows, with
+  1000. A menu with any checkable/radio/checked row
+  reserves one fixed check column for all rows, with
   the icon column after it. The `menu_items`
   slice header is retained in `State` by reference (no copy,
   no allocation, no item-count cap beyond the caller's
@@ -120,8 +120,9 @@ package is imported only by hosts that use it.
 - Dropdown and Context_Menu are action menus (activating
   returns the item index, no persistent check). Select
   persists one choice:
-  the `selected` row carries an accent check mark, rows keep
-  a reserved check column so labels align.
+  the `selected` row has the selected fill and `accent_ink`
+  text, with no check column, so row text lines up with the
+  button's text. The list is at least as wide as the button.
 - Popover focus starts on its dismiss action (accepted on
   activation). Popup is modal over one subtle backdrop wash
   (composited once per draw) with Cancel (initial keyboard

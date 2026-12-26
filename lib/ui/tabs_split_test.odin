@@ -72,15 +72,20 @@ test_v1_tabs_layout_and_click :: proc(t: ^testing.T) {
 	idx := find_id(&r.ctx, "tabs")
 	testing.expect(t, idx >= 0, "tabs exist")
 	rect := r.ctx.nodes[idx].c_rect
-	// Segments: 18+16, 18+16, 30+16 = 114 wide, nominal 24 high.
-	testing.expect(t, rect.w == 114 && rect.h == 24, "tabs bar sized to segments at nominal height")
+	// Segments: 18+20, 18+20, 30+20 and two 2px gaps = 130 wide, nominal 30 high.
+	testing.expect(t, rect.w == 130 && rect.h == 30, "tabs bar sized to segments at nominal height")
 	testing.expect(t, st.new_active == 0 && !st.changed, "idle tabs echo active 0")
 	s0, ok0 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 0)
 	s1, ok1 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 1)
 	s2, ok2 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 2)
 	testing.expect(t, ok0 && ok1 && ok2, "three committed segments")
-	testing.expect(t, s0.w == 34 && s1.w == 34 && s2.w == 46, "segment widths are text plus pad insets")
-	testing.expect(t, s1.x == s0.x + s0.w && s2.x == s1.x + s1.w, "segments are adjacent")
+	testing.expect(t, s0.w == 38 && s1.w == 38 && s2.w == 50, "segment widths are text plus pad insets")
+	testing.expect(t, s1.x == s0.x + s0.w + 2 && s2.x == s1.x + s1.w + 2, "segments sit 2px apart")
+	n := &r.ctx.nodes[idx]
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w - 1), 0)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w), -1)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w + 1), -1)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s1.x), 1)
 	cx, cy := center_of(s2)
 	click(t, r, cx, cy)
 	ts_tabs_frame(t, r, &st)
@@ -410,7 +415,7 @@ test_v1_icon_button_paint_kinds :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, top_mid_x, rect.y + 2) == u32(r.theme.accent), "primary icon fill is accent inside top edge")
 	st.icon_kind = .Danger
 	ts_icon_frame(t, r, &st)
-	testing.expect(t, px_at(r, top_mid_x, rect.y) == u32(r.theme.danger_border), "danger icon top edge is danger border")
+	testing.expect(t, px_at(r, top_mid_x, rect.y) == u32(r.theme.danger_bg), "danger icon top edge is the danger fill")
 	st.icon_kind = .Default
 	st.icon_pressed = true
 	ts_icon_frame(t, r, &st)

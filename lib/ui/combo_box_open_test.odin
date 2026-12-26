@@ -18,7 +18,7 @@ open_click :: proc(t: ^testing.T, r: ^Rig, row: i32 = -1) {
 	x, y := n.c_rect.x + n.c_rect.w - 8, n.c_rect.y + n.c_rect.h / 2
 	if row >= 0 {
 		panel := combo_dropdown_rect(&r.ctx, n, 4)
-		x, y = panel.x + 10, panel.y + row * combo_row_h(&r.ctx, n) + 4
+		x, y = panel.x + 10, panel.y + combo_list_inset(&r.ctx) + row * combo_row_h(&r.ctx, n) + 4
 	}
 	_, err := dispatch(&r.ctx, Event(Pointer_Down{x = x, y = y, button = 1}))
 	testing.expect(t, err == nil)

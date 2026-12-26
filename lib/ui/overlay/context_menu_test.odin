@@ -46,7 +46,7 @@ test_context_menu_placement :: proc(t: ^testing.T) {
 	testing.expect(t, draw_cfg(r, cfg), "context menu draws")
 	b := bounds(&r.st)
 	testing.expect(t, b.x == 50 && b.y == 40, "context menu at pointer point, no gap")
-	testing.expect(t, b.h == 4 * 24 + 2, "context menu height from items fallback")
+	testing.expect(t, b.h == 4 * 26 + 10, "context menu height from items fallback")
 	// Right-edge flip only.
 	cfg.anchor = {300, 40, 0, 0}
 	open(&r.st, cfg)
@@ -84,7 +84,7 @@ test_context_menu_rich_activation :: proc(t: ^testing.T) {
 	_ = draw_cfg(r, cfg)
 	b := bounds(&r.st)
 	testing.expect(t, b.x == 60 && b.y == 50, "rich context menu at pointer")
-	testing.expect(t, b.h == (24 + 24 + SEPARATOR_HEIGHT + 24 + 24) + 2, "rich height counts compact separator")
+	testing.expect(t, b.h == (26 + 26 + SEPARATOR_HEIGHT + 26 + 26) + 10, "rich height counts compact separator")
 	_ = send_key(r, .Down)
 	testing.expect(t, r.st.highlight == 3, "Down skips disabled and separator")
 	res := send_key(r, .Enter)
@@ -194,7 +194,7 @@ test_rich_paint_separator_disabled_shortcut :: proc(t: ^testing.T) {
 test_rich_shortcut_width_sizing :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	long_label := "CopySelectionToClipboard"
+	long_label := "CopySelectionToClipboardNow"
 	plain := [1]Menu_Item{{label = long_label}}
 	hinted := [1]Menu_Item{{label = long_label, shortcut = "Ctrl+C"}}
 	cfg_plain := Config{kind = .Dropdown, anchor = {20, 20, 0, 0}, menu_items = plain[:]}
@@ -207,7 +207,7 @@ test_rich_shortcut_width_sizing :: proc(t: ^testing.T) {
 	w_hint := bounds(&r.st).w
 	// Fake text: "Ctrl+C" is 6 chars * 6px, plus SHORTCUT_GAP.
 	testing.expect(t, w_hint == w_plain + 6 * 6 + SHORTCUT_GAP, "shortcut width widens the menu")
-	testing.expect(t, w_hint > 120, "hinted menu exceeds the 120px minimum")
+	testing.expect(t, w_hint > MENU_MIN_W, "hinted menu exceeds the 180px minimum")
 }
 
 @(test)
@@ -223,7 +223,7 @@ test_rich_all_disabled :: proc(t: ^testing.T) {
 	open(&r.st, cfg)
 	testing.expect(t, r.st.highlight == -1, "all ineligible: highlight is -1")
 	_ = draw_cfg(r, cfg)
-	testing.expect(t, bounds(&r.st).h == (24 + SEPARATOR_HEIGHT + 24) + 2, "all-disabled menu still draws sized panel")
+	testing.expect(t, bounds(&r.st).h == (26 + SEPARATOR_HEIGHT + 26) + 10, "all-disabled menu still draws sized panel")
 	_ = send_key(r, .Down)
 	testing.expect(t, r.st.highlight == -1, "Down stays -1 when nothing selectable")
 	_ = send_key(r, .Up)
@@ -246,14 +246,14 @@ test_rich_all_disabled :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_rich_select_checkmark :: proc(t: ^testing.T) {
+test_rich_select_chosen_row :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	cfg := rich_cfg(.Select, 3)
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
-	testing.expect(t, count_color_in(r, rich_row_rect(r, 3), u32(r.th.accent)) > 0, "check accent on selected Gamma row")
-	testing.expect(t, count_color_in(r, rich_row_rect(r, 0), u32(r.th.accent)) == 0, "no check accent on Alpha row")
+	expect_chosen(t, r, rich_row_rect(r, 3))
+	expect_plain(t, r, rich_row_rect(r, 0))
 	_ = send_key(r, .Down)
 	res := send_key(r, .Enter)
 	testing.expect(t, res.closed && res.accepted && res.index == 4, "rich Select returns new menu_items index")
@@ -301,11 +301,11 @@ test_pola_overlay_scale_scales_metrics :: proc(t: ^testing.T) {
 	_ = draw_cfg(r, cfg)
 	base_h := bounds(&r.st).h
 	base_row_h := r.st.row0.h
-	testing.expect(t, base_row_h == 24, "1x row height is the shipped 24px")
+	testing.expect(t, base_row_h == 26, "1x row height is the shipped 26px")
 	cfg.scale = 1800
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
-	testing.expect(t, r.st.row0.h == 43, "180% row height scales like base widgets")
+	testing.expect(t, r.st.row0.h == 47, "180% row height scales like base widgets")
 	testing.expect(t, r.st.sep_h == 16, "180% separator height scales (9 -> 16)")
 	testing.expect(t, bounds(&r.st).h > base_h, "180% panel grows with scaled rows")
 	testing.expect(t, r.st.row_h == r.st.row0.h, "stored row height matches drawn rows")
@@ -326,9 +326,9 @@ test_pola_menu_check_column_separate_from_icon :: proc(t: ^testing.T) {
 	// One fixed check column (16 + gap 6) for every row, then
 	// the icon slot (16 + 8) after it.
 	items := pola_check_items()
-	testing.expect(t, menu_check_col(items[:], false, 1000, 6) == 22, "fixed check column width")
+	testing.expect(t, menu_check_col(items[:], 1000, 6) == 22, "fixed check column width")
 	testing.expect(t, menu_icon_slot(items[:], 1000) == 24, "icon slot after the check column")
-	testing.expect(t, menu_check_col(items[:], false, 1800, 11) == 40, "check column scales")
+	testing.expect(t, menu_check_col(items[:], 1800, 11) == 40, "check column scales")
 	cfg := Config{kind = .Context_Menu, anchor = {20, 20, 0, 0}, menu_items = items[:], selected = 0}
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)

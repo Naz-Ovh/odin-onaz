@@ -116,7 +116,7 @@ test_uis_segmented_click :: proc(t: ^testing.T) {
 	}
 	rig_frame(t, r, draw)
 	rect := r.ctx.nodes[find_id(&r.ctx, "seg")].c_rect
-	testing.expect(t, rect.h == 28, "segmented height 28")
+	testing.expect(t, rect.h == 24, "segmented height 24")
 	click(t, r, rect.x + rect.w - 6, rect.y + rect.h / 2)
 	rig_frame(t, r, draw)
 	testing.expect(t, r.step == 2, "last segment activated")
@@ -143,7 +143,7 @@ test_uis_switch_select_nav_clicks :: proc(t: ^testing.T) {
 	}
 	rig_frame(t, r, draw)
 	sw := r.ctx.nodes[find_id(&r.ctx, "sw")].c_rect
-	testing.expect(t, sw.h == 21, "switch height is the design 21")
+	testing.expect(t, sw.h == 18, "switch height is the design 18")
 	cx, cy := center_of(sw)
 	click(t, r, cx, cy)
 	rig_frame(t, r, draw)
@@ -154,7 +154,7 @@ test_uis_switch_select_nav_clicks :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw)
 	testing.expect(t, r.step == 2, "select button clicked")
 	nav := r.ctx.nodes[find_id(&r.ctx, "nav")].c_rect
-	testing.expect(t, nav.h == 29, "nav row height is the design 29")
+	testing.expect(t, nav.h == 26, "nav row height is the design 26")
 	cx3, cy3 := center_of(nav)
 	click(t, r, cx3, cy3)
 	rig_frame(t, r, draw)

@@ -81,10 +81,10 @@ test_refresh_uif_pieces :: proc(t: ^testing.T) {
 	if name_idx >= 0 {
 		nn := &r.s.ctx.nodes[name_idx]
 		testing.expect(t, nn.c_icon_ref.has_builtin, "leading icon staged")
-		// Nominal 24px control height at this density (the plain
+		// Nominal 28px field height at this density (the plain
 		// select/button parity is asserted in ui/uif_test.odin;
 		// r-sel carries a pad_x style, so it sizes taller).
-		testing.expect_value(t, nn.c_rect.h, i32(24))
+		testing.expect_value(t, nn.c_rect.h, i32(28))
 	}
 	rich_idx := find_node(r.s, "r-rich")
 	testing.expect(t, rich_idx >= 0, "UIF styled rich table mounted")
@@ -124,8 +124,13 @@ test_refresh_uip_pieces :: proc(t: ^testing.T) {
 	if pt >= 0 {
 		testing.expect_value(t, r.s.ctx.nodes[pt].c_cols, i32(12))
 	}
-	// Shared single-line control height at one density.
-	ids := [5]string{"r-h-btn", "r-h-sel", "r-h-txt", "r-h-step", "r-h-search"}
+	// Buttons are 24px; fields and dropdowns share 28px.
+	btn := find_node(r.s, "r-h-btn")
+	testing.expect(t, btn >= 0, "height specimen mounted")
+	if btn >= 0 {
+		testing.expect_value(t, r.s.ctx.nodes[btn].c_rect.h, i32(24))
+	}
+	ids := [4]string{"r-h-sel", "r-h-txt", "r-h-step", "r-h-search"}
 	h0: i32 = -1
 	for id in ids {
 		idx := find_node(r.s, id)
@@ -138,7 +143,7 @@ test_refresh_uip_pieces :: proc(t: ^testing.T) {
 			testing.expect_value(t, h, h0)
 		}
 	}
-	testing.expect_value(t, h0, i32(24))
+	testing.expect_value(t, h0, i32(28))
 }
 
 @(test)

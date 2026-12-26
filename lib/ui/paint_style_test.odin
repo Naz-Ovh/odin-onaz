@@ -15,6 +15,23 @@ shipped :: proc(r: ^Rig) {
 	theme.init(&r.theme)
 }
 
+// faded is a colour as a disabled control records it: at 45%.
+faded :: proc(c: canvas.Color) -> canvas.Color {
+	out: u32
+	for shift := u32(0); shift < 32; shift += 8 {
+		out |= ((u32(c) >> shift & 0xff) * DISABLED_OPACITY + 127) / 255 << shift
+	}
+	return canvas.Color(out)
+}
+
+// over is the pixel a translucent colour leaves on an opaque one.
+over :: proc(under, c: canvas.Color) -> u32 {
+	px := [1]u32{u32(under)}
+	cv := canvas.Canvas{pixels = px[:], width = 1, height = 1, stride = 1, clip = {0, 0, 1, 1}}
+	canvas.fill_rect(&cv, {0, 0, 1, 1}, c)
+	return px[0]
+}
+
 px_at :: proc(r: ^Rig, x: i32, y: i32) -> u32 {
 	return r.pixels[int(y) * 200 + int(x)]
 }
@@ -37,7 +54,7 @@ test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_ = label(&r.ctx, "lab", "Label")
 		_, _ = button(&r.ctx, "btn", "B")
 		_, _ = text_field(&r.ctx, "fld", "x")
@@ -52,10 +69,10 @@ test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	lab := r.ctx.nodes[find_id(&r.ctx, "lab")]
 	prg := r.ctx.nodes[find_id(&r.ctx, "prg")]
 	testing.expect(t, btn.c_rect.h == 24, "button nominal 24px height")
-	testing.expect(t, fld.c_rect.h == 24, "field nominal 24px height")
+	testing.expect(t, fld.c_rect.h == 28, "field nominal 28px height")
 	testing.expect(t, chk.c_rect.h == 24, "checkbox nominal 24px height")
 	testing.expect(t, lab.c_rect.h == 23, "label height follows real line metrics")
-	testing.expect(t, prg.c_rect.h == 8, "progress slot stays 8px (bar painted thinner)")
+	testing.expect(t, prg.c_rect.h == 6, "progress slot is the 6px bar")
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 100, 100, 2000) == nil)
 	draw(r)
 	cm, fe := frame_end(&r.ctx)
@@ -72,7 +89,7 @@ test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw_row)
 	b1 := r.ctx.nodes[find_id(&r.ctx, "b1")]
 	b2 := r.ctx.nodes[find_id(&r.ctx, "b2")]
-	testing.expect(t, b2.c_rect.x - b1.c_rect.x - b1.c_rect.w == 6, "default gap is 6px")
+	testing.expect(t, b2.c_rect.x - b1.c_rect.x - b1.c_rect.w == 8, "default gap is 8px")
 	r.ctx.scale = 1000
 	st := text_style(&r.ctx, false)
 	testing.expect(t, baseline_for(&r.ctx, {5, 7, 100, 24}, st) == 21, "baseline centred 24px rect")
@@ -89,7 +106,7 @@ test_precision_button_edges :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
 		_, _ = button(&r.ctx, "def", "Cancel")
 		_, _ = button(&r.ctx, "dis", "Apply", {disabled = true})
@@ -105,17 +122,17 @@ test_precision_button_edges :: proc(t: ^testing.T) {
 	midx := pri.x + pri.w / 2
 	testing.expect(t, px_at(r, pri.x + 2, pri.y + 2) == u32(th.accent), "primary interior is accent")
 	testing.expect(t, px_at(r, midx, pri.y) == u32(th.accent), "primary top row is accent")
-	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) == u32(shade(th.accent, 3, 4)), "primary bottom row darker tone")
-	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) != u32(th.accent), "primary bottom differs from fill")
+	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) == u32(th.accent), "primary bottom row is outlined with the fill")
+	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) != u32(shade(th.accent, 3, 4)), "primary bottom has no darker tone")
 	defx := def.x + def.w / 2
-	testing.expect(t, px_at(r, defx, def.y) == u32(th.border), "default top border 1px")
+	testing.expect(t, px_at(r, defx, def.y) == u32(th.line_strong), "default top border 1px")
 	testing.expect(t, px_at(r, defx, def.y + def.h - 1) == u32(th.border_bottom), "default bottom border tone")
-	testing.expect(t, px_at(r, def.x + 2, def.y + 2) == u32(th.surface), "default interior surface")
+	testing.expect(t, px_at(r, def.x + 4, def.y + 4) == u32(th.surface), "default interior surface")
 	testing.expect(t, px_at(r, defx, def.y + 1) == u32(th.surface), "no inner line under default border")
 	disx := dis.x + dis.w / 2
-	testing.expect(t, px_at(r, dis.x + 2, dis.y + 2) == u32(th.disabled_bg), "disabled interior disabled_bg")
-	testing.expect(t, px_at(r, disx, dis.y) == u32(th.border), "disabled top border")
-	testing.expect(t, px_at(r, disx, dis.y + dis.h - 1) == u32(th.border), "disabled bottom uniform")
+	testing.expect(t, px_at(r, dis.x + 4, dis.y + 4) == over(th.surface, faded(th.control_bg)), "disabled interior is the faded button")
+	testing.expect(t, px_at(r, disx, dis.y) == over(th.surface, faded(th.line_strong)), "disabled top border")
+	testing.expect(t, px_at(r, disx, dis.y + dis.h - 1) == over(th.surface, faded(th.line_strong)), "disabled bottom uniform")
 	testing.expect(t, px_at(r, lab.x + lab.w - 2, lab.y + 1) == u32(th.surface), "label transparent over surface")
 }
 
@@ -125,7 +142,7 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = checkbox(&r.ctx, "on", "On", true)
 		_, _ = checkbox(&r.ctx, "off", "Off", false)
 		_, _ = checkbox(&r.ctx, "dis", "Dis", true, {disabled = true})
@@ -154,16 +171,16 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, mark_n > 0, "real check mark pixels in checked box")
-	testing.expect(t, px_at(r, bx + 8, by + 15) == u32(shade(th.accent, 7, 10)), "checked box bottom darker tone")
+	testing.expect(t, px_at(r, bx + 8, by + 15) == u32(th.accent), "checked box bottom is the fill")
 	bx2, by2 := box_of(off)
 	testing.expect(t, px_at(r, bx2 + 3, by2 + 3) == u32(th.surface), "unchecked box surface fill")
-	testing.expect(t, px_at(r, bx2 + 8, by2) == u32(th.border_bottom), "unchecked box border tone")
+	testing.expect(t, px_at(r, bx2 + 8, by2) == u32(th.control_outline), "unchecked box border tone")
 	bx3, by3 := box_of(dis)
-	testing.expect(t, px_at(r, bx3 + 3, by3 + 3) == u32(th.disabled_bg), "disabled checked box fill")
+	testing.expect(t, px_at(r, bx3 + 3, by3 + 3) == over(th.surface, faded(th.accent)), "disabled checked box fill")
 	dmark_n := 0
 	for yy in by3..<by3 + 16 {
 		for xx in bx3..<bx3 + 16 {
-			if px_at(r, xx, yy) == u32(th.disabled) {
+			if px_at(r, xx, yy) == over(canvas.Color(over(th.surface, faded(th.accent))), faded(th.accent_text)) {
 				dmark_n += 1
 			}
 		}
@@ -172,10 +189,10 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 	bar_y := prg.y + (prg.h - 4) / 2
 	testing.expect(t, px_at(r, prg.x + 2, bar_y + 1) == u32(th.accent), "progress fill is accent")
 	testing.expect(t, px_at(r, prg.x + prg.w - 3, bar_y + 1) == u32(th.track), "progress track right of fill")
-	testing.expect(t, px_at(r, prg.x + 2, prg.y) == u32(th.surface), "progress slot above bar is container surface")
-	testing.expect(t, px_at(r, prg.x + 2, prg.y + prg.h - 1) == u32(th.surface), "progress slot below bar is surface")
+	testing.expect(t, px_at(r, prg.x + 2, prg.y - 1) == u32(th.surface), "above the progress bar is container surface")
+	testing.expect(t, px_at(r, prg.x + 2, prg.y + prg.h) == u32(th.surface), "below the progress bar is surface")
 	fx := fld.x + fld.w / 2
-	testing.expect(t, px_at(r, fx, fld.y) == u32(th.border), "field top border")
+	testing.expect(t, px_at(r, fx, fld.y) == u32(th.line_strong), "field top border")
 	testing.expect(t, px_at(r, fx, fld.y + fld.h - 1) == u32(th.border_bottom), "field bottom border tone")
 	// Focusables in this draw: on, off, fld (disabled skipped).
 	for _ in 0..<3 {
@@ -189,15 +206,15 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 	focus_n := 0
 	for yy in fld2.y..<fld2.y + fld2.h {
 		for xx in fld2.x..<fld2.x + fld2.w {
-			if px_at(r, xx, yy) == u32(th.focus) {
+			if px_at(r, xx, yy) == u32(th.accent) {
 				focus_n += 1
 			}
 		}
 	}
-	testing.expect(t, px_at(r, fx2, fld2.y) == u32(th.focus), "focused field border row replaced by focus tone")
-	testing.expect(t, px_at(r, fx2, fld2.y - 1) == u32(th.focus), "focus stroke outer pixel above field")
-	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h) == u32(th.focus), "focus stroke outer pixel below field")
-	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h - 1) == u32(th.focus), "focused field bottom border row")
+	testing.expect(t, px_at(r, fx2, fld2.y) == u32(th.accent), "focused field border row replaced by focus tone")
+	testing.expect(t, px_at(r, fx2, fld2.y - 1) == u32(th.accent), "focus stroke outer pixel above field")
+	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h) == u32(th.accent), "focus stroke outer pixel below field")
+	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h - 1) == u32(th.accent), "focused field bottom border row")
 	testing.expect(t, px_at(r, fx2, fld2.y + 1) == u32(th.surface), "no focus pixel inward of border row")
 	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h - 2) == u32(th.surface), "no focus pixel inward of bottom border row")
 	testing.expect(t, focus_n > 40, "focus border+band+caret pixels present")
@@ -205,7 +222,7 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 
 step_draw :: proc(r: ^Rig) {
 	on := r.step >= 1
-	_ = column(&r.ctx, "root", {pad = 8})
+	_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 	_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
 	_, _ = checkbox(&r.ctx, "chk", "check", on)
 	_ = progress(&r.ctx, "prg", f32(0.25) + f32(r.step) * f32(0.25))
@@ -268,7 +285,7 @@ test_precision_incremental_vs_forced_and_hits :: proc(t: ^testing.T) {
 	clicks := 0
 	hit_frame :: proc(t: ^testing.T, r: ^Rig, clicks: ^int) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		c, _ := button(&r.ctx, "go", "Go")
 		if c {
 			clicks^ += 1
@@ -293,7 +310,7 @@ test_precision_incremental_vs_forced_and_hits :: proc(t: ^testing.T) {
 	cx2, cy2 := center_of(a.ctx.nodes[ci].c_rect)
 	click(t, a, cx2, cy2)
 	testing.expect(t, frame_begin(&a.ctx, rig_canvas(a), 200, 200, 1000) == nil)
-	_ = column(&a.ctx, "root", {pad = 8})
+	_ = column(&a.ctx, "root", {pad = 8, gap = 8})
 	_, _ = button(&a.ctx, "go", "Go")
 	vv, _ := checkbox(&a.ctx, "c", "agree", false)
 	_ = end(&a.ctx)
@@ -309,7 +326,7 @@ test_precision_paint_no_alloc :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
 		_, _ = checkbox(&r.ctx, "chk", "check", true)
 		_ = progress(&r.ctx, "prg", 0.5)
@@ -340,7 +357,7 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
 		_, _ = button(&r.ctx, "def", "Cancel")
 		_, _ = button(&r.ctx, "dpri", "Apply", {kind = .Primary, disabled = true})
@@ -357,13 +374,13 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = pcx, y = pcy}))
 	rig_frame(t, r, draw)
 	pri_h := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
-	hover_fill := tint(th.accent, 10)
+	hover_fill := th.accent_hover
 	midx := pri_h.x + pri_h.w / 2
 	testing.expect(t, px_at(r, pri_h.x + 2, pri_h.y + 2) == u32(hover_fill), "primary hover fill tinted")
 	testing.expect(t, px_at(r, pri_h.x + 2, pri_h.y + 2) != u32(th.accent), "primary hover differs from rest")
 	testing.expect(t, px_at(r, midx, pri_h.y) == u32(hover_fill), "primary hover top border tracks fill")
-	testing.expect(t, px_at(r, midx, pri_h.y + pri_h.h - 1) == u32(shade(hover_fill, 3, 4)), "primary hover bottom darker shade")
-	testing.expect(t, px_at(r, def.x + 2, def.y + 2) == u32(th.surface), "unhovered default stays surface")
+	testing.expect(t, px_at(r, midx, pri_h.y + pri_h.h - 1) == u32(hover_fill), "primary hover bottom tracks fill")
+	testing.expect(t, px_at(r, def.x + 4, def.y + 4) == u32(th.surface), "unhovered default stays surface")
 	// Keyboard-focus the primary (first focusable): the band
 	// directly inside the border contrasts against the fill.
 	fh, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
@@ -372,22 +389,22 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw)
 	pri_f := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
 	fmidx := pri_f.x + pri_f.w / 2
-	testing.expect(t, px_at(r, fmidx, pri_f.y - 1) == u32(th.accent_text), "primary focus outer pixel is contrasting ink")
-	testing.expect(t, px_at(r, fmidx, pri_f.y) == u32(th.accent_text), "primary focus replaces border row with ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y - 3) == u32(th.focus), "primary focus ring is outside the gap")
+	testing.expect(t, px_at(r, fmidx, pri_f.y) == u32(hover_fill), "primary focus keeps the border row")
 	testing.expect(t, px_at(r, fmidx, pri_f.y - 1) != u32(th.focus), "primary focus stroke is not the invisible green")
 	testing.expect(t, px_at(r, fmidx, pri_f.y + 1) == u32(hover_fill), "primary focus never inward of border row")
-	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 1) == u32(th.accent_text), "primary focus bottom border row ink")
-	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h) == u32(th.accent_text), "primary focus bottom outer pixel ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 1) == u32(hover_fill), "primary focus keeps the bottom border row")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h + 2) == u32(th.focus), "primary focus bottom ring")
 	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 2) == u32(hover_fill), "primary focus bottom interior untouched")
-	testing.expect(t, px_at(r, pri_f.x + 4, pri_f.y + 4) == u32(hover_fill), "primary ink band only at edges, fill intact inside")
+	testing.expect(t, px_at(r, pri_f.x + 4, pri_f.y + 4) == u32(hover_fill), "primary ring stays outside, fill intact inside")
 	// Disabled primary: flat neutral, zero accent pixels in rect.
 	dx := dpri.x + dpri.w / 2
-	testing.expect(t, px_at(r, dpri.x + 2, dpri.y + 2) == u32(th.disabled_bg), "disabled primary fill neutral")
-	testing.expect(t, px_at(r, dx, dpri.y) == u32(th.border), "disabled primary top border neutral")
-	testing.expect(t, px_at(r, dx, dpri.y + dpri.h - 1) == u32(th.border), "disabled primary bottom border neutral")
+	testing.expect(t, px_at(r, dpri.x + 4, dpri.y + 4) == over(th.surface, faded(th.accent)), "disabled primary fill is faded")
+	testing.expect(t, px_at(r, dx, dpri.y) == over(canvas.Color(over(th.surface, faded(th.accent))), faded(th.accent)), "disabled primary top border is faded")
+	testing.expect(t, px_at(r, dx, dpri.y + dpri.h - 1) == over(canvas.Color(over(th.surface, faded(th.accent))), faded(th.accent)), "disabled primary bottom border is faded")
 	accent_n, ink_n, disink_n := 0, 0, 0
-	for yy in dpri.y..<dpri.y + dpri.h {
-		for xx in dpri.x..<dpri.x + dpri.w {
+	for yy in dpri.y + 4..<dpri.y + dpri.h - 4 {
+		for xx in dpri.x + 6..<dpri.x + dpri.w - 6 {
 			p := px_at(r, xx, yy)
 			if p == u32(th.accent) || p == u32(th.accent_text) {
 				accent_n += 1
@@ -395,7 +412,7 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 			if p == u32(th.focus) {
 				ink_n += 1
 			}
-			if p == u32(th.disabled) {
+			if p == over(canvas.Color(over(th.surface, faded(th.accent))), faded(th.accent_text)) {
 				disink_n += 1
 			}
 		}
@@ -410,8 +427,8 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	testing.expect(t, dh, "tab to default")
 	rig_frame(t, r, draw)
 	def_f := r.ctx.nodes[find_id(&r.ctx, "def")].c_rect
-	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y - 1) == u32(th.focus), "default focus outer pixel keeps focus tone")
-	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y) == u32(th.focus), "default focus replaces border row")
+	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y - 3) == u32(th.focus), "default focus outer pixel keeps focus tone")
+	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y) == u32(th.line_strong), "default focus keeps the border row")
 	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y + 1) == u32(th.surface), "default focus interior untouched")
 	_ = th2
 }
@@ -424,7 +441,7 @@ test_precision_rounded_corners_no_poke :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	shipped(r)
-	r.theme.radius = 10 // host override; shipped default is 2
+	r.theme.radius = 10 // host override; shipped default is 5
 	draw :: proc(r: ^Rig) {
 		// Root-level widgets: backdrop is theme.bg, not a column.
 		_, _ = button(&r.ctx, "pri", "PrimaryLongLabel", {kind = .Primary})
@@ -436,10 +453,10 @@ test_precision_rounded_corners_no_poke :: proc(t: ^testing.T) {
 	ids := [3]string{"pri", "def", "fld"}
 	for id in ids {
 		rect := r.ctx.nodes[find_id(&r.ctx, id)].c_rect
-		testing.expect(t, px_at(r, rect.x + 1, rect.y + 1) == u32(th.bg), "top-left corner cut to bg")
-		testing.expect(t, px_at(r, rect.x + rect.w - 2, rect.y + 1) == u32(th.bg), "top-right corner cut to bg")
-		testing.expect(t, px_at(r, rect.x + 1, rect.y + rect.h - 2) == u32(th.bg), "bottom-left corner cut to bg")
-		testing.expect(t, px_at(r, rect.x + rect.w - 2, rect.y + rect.h - 2) == u32(th.bg), "bottom-right corner cut to bg")
+		testing.expect(t, px_at(r, rect.x, rect.y) == u32(th.bg), "top-left corner cut to bg")
+		testing.expect(t, px_at(r, rect.x + rect.w - 1, rect.y) == u32(th.bg), "top-right corner cut to bg")
+		testing.expect(t, px_at(r, rect.x, rect.y + rect.h - 1) == u32(th.bg), "bottom-left corner cut to bg")
+		testing.expect(t, px_at(r, rect.x + rect.w - 1, rect.y + rect.h - 1) == u32(th.bg), "bottom-right corner cut to bg")
 	}
 	pri := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
 	testing.expect(t, px_at(r, pri.x + 8, pri.y + 5) == u32(th.accent), "primary fill full inside corner radius")
@@ -458,8 +475,9 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	shipped(r)
 	custom := canvas.Color(0xff_8a_5a_00)
 	r.theme.accent = custom
+	r.theme.accent_hover = {} // an unset hover tone is derived
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
 		_ = end(&r.ctx)
 	}
@@ -467,7 +485,7 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	pri := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
 	midx := pri.x + pri.w / 2
 	testing.expect(t, px_at(r, pri.x + 2, pri.y + 2) == u32(custom), "override accent fill")
-	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) == u32(shade(custom, 3, 4)), "override accent bottom shade derived")
+	testing.expect(t, px_at(r, midx, pri.y + pri.h - 1) == u32(custom), "override accent bottom outlines with it")
 	pcx, pcy := center_of(pri)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = pcx, y = pcy}))
 	rig_frame(t, r, draw)
@@ -478,8 +496,8 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
 	rig_frame(t, r, draw)
 	pri_f := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
-	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y - 1) == u32(host_focus), "host focus outer pixel honoured on primary")
-	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y) == u32(host_focus), "host focus replaces primary border row")
+	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y - 3) == u32(host_focus), "host focus outer pixel honoured on primary")
+	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y) == u32(tint(custom, 10)), "host focus leaves the primary border row")
 	// Dark palette: bright green fill, dark ink text and band.
 	theme.init_dark(&r.theme)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 1, y = 1}))
@@ -495,10 +513,10 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, ink_n > 0, "dark primary ink pixels present (band and/or text)")
-	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y - 1) == u32(r.theme.accent_text), "dark primary focus outer pixel dark ink on bright green")
-	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y) == u32(r.theme.accent_text), "dark primary focus border row dark ink")
-	testing.expect(t, u32(r.theme.accent) == 0xff_49_d6_8b, "dark accent constant")
-	testing.expect(t, u32(r.theme.accent_text) == 0xff_06_28_1a, "dark accent ink constant")
+	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y - 3) == u32(r.theme.focus), "dark primary focus ring in the dark focus tone")
+	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y) == u32(r.theme.accent), "dark primary focus keeps the border row")
+	testing.expect(t, u32(r.theme.accent) == 0xff_00_88_4b, "dark accent constant")
+	testing.expect(t, u32(r.theme.accent_text) == 0xff_ff_ff_ff, "dark accent ink constant")
 }
 
 // T8: Danger buttons paint the danger tokens (light-red fill,
@@ -511,7 +529,7 @@ test_precision_danger_light_states :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
 		_, _ = button(&r.ctx, "ddel", "Delete", {kind = .Danger, disabled = true})
 		_ = end(&r.ctx)
@@ -522,25 +540,25 @@ test_precision_danger_light_states :: proc(t: ^testing.T) {
 	ddel := r.ctx.nodes[find_id(&r.ctx, "ddel")].c_rect
 	midx := del.x + del.w / 2
 	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.danger_bg), "danger rest fill is danger_bg")
-	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "danger top border is danger_border")
-	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.danger_border, 85, 100)), "danger bottom border darker shade")
-	testing.expect(t, count_px(r, del, th.danger_text) > 0, "danger ink pixels are danger_text")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_bg), "danger top border is the fill")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(th.danger_bg), "danger bottom border is the fill")
+	testing.expect(t, count_px(r, del, th.on_danger) > 0, "danger ink pixels are on_danger")
 	testing.expect(t, px_at(r, del.x + 2, del.y + 2) != u32(th.surface), "danger fill is not plain surface")
 	// Disabled danger is flat neutral before any focus stroke.
 	dx := ddel.x + ddel.w / 2
-	testing.expect(t, px_at(r, ddel.x + 2, ddel.y + 2) == u32(th.disabled_bg), "disabled danger fill neutral")
-	testing.expect(t, px_at(r, dx, ddel.y) == u32(th.border), "disabled danger top border neutral")
-	testing.expect(t, px_at(r, dx, ddel.y + ddel.h - 1) == u32(th.border), "disabled danger bottom border neutral")
+	testing.expect(t, px_at(r, ddel.x + 4, ddel.y + 4) == over(th.surface, faded(th.danger_bg)), "disabled danger fill is faded")
+	testing.expect(t, px_at(r, dx, ddel.y) == over(canvas.Color(over(th.surface, faded(th.danger_bg))), faded(th.danger_bg)), "disabled danger top border is faded")
+	testing.expect(t, px_at(r, dx, ddel.y + ddel.h - 1) == over(canvas.Color(over(th.surface, faded(th.danger_bg))), faded(th.danger_bg)), "disabled danger bottom border is faded")
 	testing.expect(t, count_px(r, ddel, th.danger_bg) == 0, "disabled danger has no danger_bg pixels")
 	testing.expect(t, count_px(r, ddel, th.danger_text) == 0, "disabled danger has no danger_text pixels")
 	testing.expect(t, count_px(r, ddel, th.danger_border) == 0, "disabled danger has no danger_border pixels")
-	testing.expect(t, count_px(r, ddel, th.disabled) > 0, "disabled danger ink is disabled tone")
+	testing.expect(t, count_px(r, ddel, canvas.Color(over(canvas.Color(over(th.surface, faded(th.danger_bg))), faded(th.on_danger)))) > 0, "disabled danger ink is disabled tone")
 	cx, cy := center_of(del)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = cx, y = cy}))
 	rig_frame(t, r, draw)
 	hover_fill := tint(th.danger_bg, 10)
-	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(hover_fill), "danger hover fill tinted from danger_bg")
-	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "danger hover border steady")
+	testing.expect(t, px_at(r, del.x + 4, del.y + 4) == u32(hover_fill), "danger hover fill tinted from danger_bg")
+	testing.expect(t, px_at(r, midx, del.y) == u32(tint(th.danger_bg, 10)), "danger hover border steady")
 	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, serial = 8}))
 	testing.expect(t, r.ctx.nodes[find_id(&r.ctx, "del")].pressed, "danger pressed")
 	rig_frame(t, r, draw)
@@ -552,8 +570,8 @@ test_precision_danger_light_states :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw)
 	del_f := r.ctx.nodes[find_id(&r.ctx, "del")].c_rect
 	fmid := del_f.x + del_f.w / 2
-	testing.expect(t, px_at(r, fmid, del_f.y - 1) == u32(th.focus), "danger focus outer pixel keeps focus tone")
-	testing.expect(t, px_at(r, fmid, del_f.y) == u32(th.focus), "danger focus replaces border row")
+	testing.expect(t, px_at(r, fmid, del_f.y - 3) == u32(th.focus), "danger focus outer pixel keeps focus tone")
+	testing.expect(t, px_at(r, fmid, del_f.y) == u32(th.danger_bg), "danger focus keeps the border row")
 	testing.expect(t, px_at(r, fmid, del_f.y + 1) == u32(th.danger_bg), "danger focus interior untouched")
 // (disabled-neutral checks run before the focus section below:
 	// the focused row's outer stroke paints over the adjacent
@@ -565,7 +583,7 @@ test_precision_danger_dark_and_fallback :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
 		_ = end(&r.ctx)
 	}
@@ -575,21 +593,21 @@ test_precision_danger_dark_and_fallback :: proc(t: ^testing.T) {
 	del := r.ctx.nodes[find_id(&r.ctx, "del")].c_rect
 	midx := del.x + del.w / 2
 	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.danger_bg), "dark danger fill")
-	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "dark danger top border")
-	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.danger_border, 85, 100)), "dark danger bottom shade")
-	testing.expect(t, count_px(r, del, th.danger_text) > 0, "dark danger ink pixels")
-	testing.expect(t, u32(th.danger_bg) == 0xff_3a_20_24, "dark danger_bg constant")
-	testing.expect(t, u32(th.danger_text) == 0xff_ff_8a_8a, "dark danger_text constant")
-	testing.expect(t, u32(th.danger_border) == 0xff_6e_36_3c, "dark danger_border constant")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_bg), "dark danger top border")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(th.danger_bg), "dark danger bottom border")
+	testing.expect(t, count_px(r, del, th.on_danger) > 0, "dark danger ink pixels")
+	testing.expect(t, u32(th.danger_bg) == 0xff_c5_2b_30, "dark danger_bg constant")
+	testing.expect(t, u32(th.danger_text) == 0xff_fd_a1_9e, "dark danger_text constant")
+	testing.expect(t, u32(th.danger_border) == 0xff_fd_a1_9e, "dark danger_border constant")
 	shipped(r)
 	r.theme.danger_bg = {}
 	r.theme.danger_text = {}
 	r.theme.danger_border = {}
 	testing.expect(t, context_theme_changed(&r.ctx) == nil, "fallback theme damages all")
 	rig_frame(t, r, draw)
-	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.surface), "unset danger_bg falls back to surface")
-	testing.expect(t, px_at(r, midx, del.y) == u32(th.border), "unset danger_border falls back to border")
-	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.border, 85, 100)), "unset danger bottom derives from border")
+	testing.expect(t, px_at(r, del.x + 4, del.y + 4) == u32(th.surface), "unset danger_bg falls back to surface")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.line_strong), "unset danger fill keeps the neutral outline")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(th.border_bottom), "unset danger fill keeps the neutral bottom")
 	testing.expect(t, count_px(r, del, th.text) > 0, "unset danger_text falls back to text ink")
 }
 
@@ -602,7 +620,7 @@ test_precision_danger_partial_parity :: proc(t: ^testing.T) {
 	shipped(a)
 	shipped(b)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
+		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
 		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
 		_ = end(&r.ctx)
 	}

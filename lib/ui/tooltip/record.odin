@@ -36,9 +36,14 @@ record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui
 	s.placed_side = placed
 	group := ui.panel_begin(l, rect, motion.appear_step(&s.appear, th.motion.mid, motion.MID_MS, -OPEN_RISE, now_ns))
 	defer ui.panel_end(l, group)
-	dl.fill_rounded_rect(l, rect, lay.radius, th.surface)
+	t := th
+	bg := theme.tooltip_bg_of(&t)
+	dl.fill_rounded_rect(l, rect, lay.radius, bg)
 	record_tooltip_text(l, cfg, text, th, lay, rect)
-	record_panel_border(l, rect, lay.radius, th.border, border_bottom_of(th))
+	// A tooltip the colour of the surface needs an outline to be seen.
+	if bg == th.surface {
+		record_panel_border(l, rect, lay.radius, th.border, border_bottom_of(th))
+	}
 	return true
 }
 
@@ -69,8 +74,9 @@ record_tooltip_text :: proc(l: ^dl.List, cfg: Config, text: ui.Text_Iface, th: t
 		if !ok {
 			break
 		}
-		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.line_h)
-		ui.record_text(l, text, inner_x, base, line, style, th.text, lay.inner_w)
+		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.text_h)
+		t := th
+		ui.record_text(l, text, inner_x, base, line, style, theme.tooltip_text_of(&t), lay.inner_w)
 		cur_y = sat_add(cur_y, lay.line_h)
 	}
 }

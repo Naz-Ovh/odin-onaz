@@ -131,8 +131,8 @@ Table_Result :: struct {
 	check_state:      Check_State,
 }
 
-LT_DEFAULT_ROW_H :: 24
-LT_HEADER_H :: 26
+LT_DEFAULT_ROW_H :: ROW_H
+LT_HEADER_H :: ROW_H
 LT_MIN_COL_W :: 48
 LT_DIVIDER :: 6
 

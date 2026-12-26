@@ -196,7 +196,7 @@ test_anim_focus_ring_fade :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.ctx.focus_idx, idx)
 	rect := r.ctx.nodes[idx].c_rect
 	sx := rect.x + rect.w / 2
-	sy := rect.y - 1
+	sy := rect.y - 3
 	anim_frame(t, r, 1000, anim_btn_draw)
 	testing.expect_value(t, anim_px(r, sx, sy), u32(r.theme.surface))
 	anim_frame(t, r, 1090, anim_btn_draw)

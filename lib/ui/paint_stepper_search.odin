@@ -15,28 +15,18 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	dec, inc := stepper_zones(ctx, n)
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
-	fill := ctx.theme.surface
-	if n.c_disabled {
-		fill = disabled_bg_of(ctx)
-	} else if n.pressed {
-		fill = ctx.theme.pressed
-	} else if n.hovered && ctx.ptr_valid && (rect_contains(dec, ctx.ptr_x, ctx.ptr_y) || rect_contains(inc, ctx.ptr_x, ctx.ptr_y)) {
-		fill = tint(ctx.theme.surface, 0)
-	}
-	if u32(n.c_style.bg) != 0 && !n.c_disabled {
+	fill := theme.field_bg_of(ctx.theme)
+	if u32(n.c_style.bg) != 0 {
 		fill = n.c_style.bg
 	}
 	dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
 	border_col := theme.line_strong_of(ctx.theme)
-	if u32(n.c_style.border) != 0 && !n.c_disabled {
+	if u32(n.c_style.border) != 0 {
 		border_col = n.c_style.border
 	}
-	if n.c_disabled {
-		border_col = ctx.theme.border
-	}
 	paint_border_corners(ctx, rect, canvas.corners_all(rad), border_col, border_col)
-	stepper_paint_zone_hover(ctx, n, dec)
-	stepper_paint_zone_hover(ctx, n, inc)
+	stepper_paint_zone_hover(ctx, n, dec, stepper_button_rect(ctx, rect, false))
+	stepper_paint_zone_hover(ctx, n, inc, stepper_button_rect(ctx, rect, true))
 	stepper_paint_glyph(ctx, n, dec, false)
 	stepper_paint_glyph(ctx, n, inc, true)
 	buf: [16]u8
@@ -46,25 +36,30 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 	tx := rect.x + dec.w + max(0, (rect.w - dec.w - inc.w - max(0, tw)) / 2)
 	base := baseline_for(ctx, rect, style)
 	col := ctx.theme.text
-	if n.c_disabled {
-		col = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 {
+	if u32(n.c_style.ink) != 0 {
 		col = n.c_style.ink
 	}
 	avail := max(0, inc.x - tx)
 	return draw_text(ctx, tx, base, string(buf[:m]), style, col, avail)
 }
 
-// stepper_paint_zone_hover fills a hovered/pressed end zone.
-stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect) {
+// stepper_button_rect is the square button painted at one end.
+stepper_button_rect :: proc(ctx: ^Context, rect: canvas.Rect, inc: bool) -> canvas.Rect {
+	side := min(scale_px(ctx, STEPPER_BTN), rect.h)
+	inset := (rect.h - side) / 2
+	x := rect.x + rect.w - inset - side if inc else rect.x + inset
+	return {x, rect.y + inset, side, side}
+}
+
+// stepper_paint_zone_hover fills the button of a hovered/pressed zone.
+stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone, button: canvas.Rect) {
 	if n.c_disabled || zone.w <= 0 || zone.h <= 0 {
 		return
 	}
 	inside := n.hovered && ctx.ptr_valid && rect_contains(zone, ctx.ptr_x, ctx.ptr_y)
-	if n.pressed && inside {
-		dl.fill_rounded_rect(ctx.dl, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.pressed)
-	} else if inside {
-		dl.fill_rounded_rect(ctx.dl, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.hover)
+	if inside {
+		fill := ctx.theme.pressed if n.pressed else ctx.theme.hover
+		dl.fill_rounded_rect(ctx.dl, button, scale_px(ctx, theme.radius_s_of(ctx.theme)), fill)
 	}
 }
 
@@ -75,11 +70,8 @@ stepper_paint_glyph :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect, inc: boo
 	}
 	at_bound := (inc && n.c_active >= n.c_gap_x) || (!inc && n.c_active <= n.c_cols)
 	col := ctx.theme.muted
-	if n.c_disabled || at_bound {
+	if at_bound {
 		col = theme.faint_of(ctx.theme)
-	}
-	if n.c_disabled {
-		col = ctx.theme.disabled
 	}
 	cx := f32(zone.x) + f32(zone.w) / 2
 	cy := f32(zone.y) + f32(zone.h) / 2
@@ -98,24 +90,12 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	rect := n.c_rect
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
-	fill := ctx.theme.surface
-	if n.c_disabled {
-		fill = disabled_bg_of(ctx)
-	} else if u32(n.c_style.bg) != 0 {
+	fill := theme.field_bg_of(ctx.theme)
+	if u32(n.c_style.bg) != 0 {
 		fill = n.c_style.bg
 	}
 	dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
-	if n.c_invalid && !n.c_disabled {
-		main := danger_border_of(ctx)
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), main, shade(main, 85, 100))
-	} else if focused {
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), ctx.theme.border, ctx.theme.border)
-	} else {
-		main := theme.line_strong_of(ctx.theme)
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), main, main)
-	}
+	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -129,21 +109,16 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	if slot > 0 {
 		isize := min(scale_px(ctx, 14), rect.h)
 		if isize > 0 {
-			icol := ctx.theme.disabled if n.c_disabled else theme.faint_of(ctx.theme)
+			icol := theme.faint_of(ctx.theme)
 			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
 	}
 	text := committed_text(ctx, n)
 	color := ctx.theme.text
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	}
 	display_text := text
 	if len(display_text) == 0 {
 		display_text = n.c_ph
-		if !n.c_disabled {
-			color = ctx.theme.muted
-		}
+		color = ctx.theme.muted
 	}
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
@@ -173,7 +148,8 @@ search_paint_selection :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: 
 	}
 	bw := max(1, scale_px(ctx, 1))
 	interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-	sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
+	band_y, band_h := field_band(rect, line_h)
+	sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
 	if rect_area(sel) {
 		dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
 	}
@@ -184,9 +160,7 @@ search_paint_selection :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: 
 search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 	if crect, ok := search_clear_rect(ctx, n); ok {
 		col := theme.faint_of(ctx.theme)
-		if n.c_disabled {
-			col = ctx.theme.disabled
-		} else if n.hovered && ctx.ptr_valid && rect_contains(crect, ctx.ptr_x, ctx.ptr_y) {
+		if n.hovered && ctx.ptr_valid && rect_contains(crect, ctx.ptr_x, ctx.ptr_y) {
 			dl.fill_circle(ctx.dl, f32(crect.x) + f32(crect.w) / 2, f32(crect.y) + f32(crect.h) / 2, f32(crect.w) / 2, ctx.theme.hover)
 			col = ctx.theme.text
 		}
@@ -214,9 +188,6 @@ search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 		asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 		base := hrect.y + asc + max(0, (hrect.h - line_h) / 2)
 		col := theme.faint_of(ctx.theme)
-		if n.c_disabled {
-			col = ctx.theme.disabled
-		}
 		_ = draw_text(ctx, tx, base, n.c_hint, style, col, max(0, hrect.x + hrect.w - tx))
 	}
 }

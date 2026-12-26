@@ -4,8 +4,8 @@
 // panel clipped by the caller's canvas clip (the caller
 // repaints the base UI first every frame while visible).
 // Style follows the shared theme.Theme tokens, as in overlay:
-// flat panel, crisp 1px border with darker bottom tone, 2px
-// radius, compact padding, no shadows or bevels.
+// flat panel in the tooltip colours, small radius, outlined only
+// when it has the surface colour.
 package tooltip
 
 import "onaz:gfx/canvas"
@@ -39,9 +39,14 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	s.bounds_rect = rect
 	s.geom_valid = true
 	s.placed_side = placed
-	canvas.fill_rounded_rect(&cc, rect, lay.radius, th.surface)
+	t := th
+	bg := theme.tooltip_bg_of(&t)
+	canvas.fill_rounded_rect(&cc, rect, lay.radius, bg)
 	paint_tooltip_text(&cc, cfg, text, th, lay, rect)
-	panel_border(&cc, rect, lay.radius, th.border, border_bottom_of(th))
+	// A tooltip the colour of the surface needs an outline to be seen.
+	if bg == th.surface {
+		panel_border(&cc, rect, lay.radius, th.border, border_bottom_of(th))
+	}
 	return true
 }
 
@@ -213,6 +218,7 @@ Tooltip_Layout :: struct {
 	inner_w:  i32,
 	lines:    int,
 	ascent:   i32,
+	text_h:   i32,
 	line_h:   i32,
 	margin_x: i32,
 	margin_y: i32,
@@ -220,14 +226,17 @@ Tooltip_Layout :: struct {
 
 tooltip_layout :: proc(c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> Tooltip_Layout {
 	lay: Tooltip_Layout
-	lay.pad_h = max(8, th.pad)
-	lay.pad_v = max(4, th.pad / 2)
-	lay.radius = max(0, th.radius)
+	t := th
+	lay.pad_h = TIP_PAD_X
+	lay.pad_v = TIP_PAD_Y
+	lay.radius = max(0, theme.radius_s_of(&t))
 	style := ui.Text_Style{size_px = th.font_size}
 	lay.ascent, lay.line_h = metrics_of(text, style)
 	if lay.line_h <= 0 {
 		lay.line_h = max(1, max(lay.ascent, th.font_size))
 	}
+	lay.text_h = lay.line_h
+	lay.line_h = max(lay.line_h, TIP_LINE_H)
 	max_w := cfg.max_width if cfg.max_width > 0 else DEFAULT_MAX_WIDTH
 	lay.margin_x = edge_margin(c.width)
 	lay.margin_y = edge_margin(c.height)
@@ -334,8 +343,9 @@ paint_tooltip_text :: proc(c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, 
 		if !ok {
 			break
 		}
-		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.line_h)
-		draw_line(c, text, line, inner_x, base, style, th.text, lay.inner_w)
+		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.text_h)
+		t := th
+		draw_line(c, text, line, inner_x, base, style, theme.tooltip_text_of(&t), lay.inner_w)
 		cur_y = sat_add(cur_y, lay.line_h)
 	}
 }

@@ -46,10 +46,9 @@ measure_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return Ui_Error.Text_Failed
 	}
 	pad := pad_px(ctx, n)
-	zone := scale_px(ctx, 28)
-	// Same nominal control height as button/text field/select
-	// at this density; a taller line still wins.
-	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, scale_px(ctx, 6)))
+	zone := scale_px(ctx, STEPPER_BTN + STEPPER_PAD + BORDER_W)
+	// As high as a text field; a taller line still wins.
+	h := max(scale_px(ctx, FIELD_H), sat_add(line_h, 2 * scale_px(ctx, BORDER_W)))
 	w := sat_add(sat_add(zone, zone), sat_add(max(0, tw), sat_add(pad, pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
@@ -88,7 +87,7 @@ stepper :: proc(ctx: ^Context, id: string, value: i32, opts: Stepper_Opts = {}) 
 
 // stepper_zone_w is one end zone's width (square ends).
 stepper_zone_w :: proc(ctx: ^Context, rect: canvas.Rect) -> i32 {
-	zw := min(rect.h, scale_px(ctx, 30))
+	zw := min(rect.h, scale_px(ctx, STEPPER_BTN + STEPPER_PAD + BORDER_W))
 	if zw < 1 && rect.w > 0 {
 		zw = 1
 	}

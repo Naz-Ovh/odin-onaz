@@ -37,6 +37,10 @@ MAX_TOAST_WIDTH :: 320
 
 EDGE_MARGIN :: 12 // px kept from the canvas edge (12px spec)
 STACK_GAP :: 8 // px between stacked toasts
+TOAST_PAD_X :: 11 // px inside the border, left and right
+TOAST_PAD_Y :: 8 // px inside the border, above and below
+TOAST_GAP :: 10 // px between message, action and dismiss
+TOAST_LINE_H :: 18 // px; the least content height
 
 // Kind selects the semantic tint of a toast.
 Kind :: enum {

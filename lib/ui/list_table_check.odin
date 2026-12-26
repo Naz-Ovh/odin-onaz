@@ -10,6 +10,7 @@ package ui
 
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
+import theme "onaz:ui/theme"
 
 LT_CHECK_BOX :: 16
 LT_CHECK_CHEV :: 16
@@ -109,16 +110,17 @@ lt_paint_check_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell,
 		lt_record_chevron(ctx.dl, chev, cell.chevron, lt_rich_icon_color(ctx, n, row, cell))
 	}
 	if box.w > 0 && box.h > 0 {
-		rad := min(scale_px(ctx, ctx.theme.radius), min(box.w, box.h) / 2)
+		rad := min(scale_px(ctx, theme.radius_s_of(ctx.theme)), min(box.w, box.h) / 2)
 		if n.c_disabled {
 			dl.fill_rounded_rect(ctx.dl, box, rad, disabled_bg_of(ctx))
 			paint_border(ctx, box, rad, ctx.theme.border, ctx.theme.border)
 		} else if cell.check != .Unchecked {
 			dl.fill_rounded_rect(ctx.dl, box, rad, ctx.theme.accent)
-			paint_border(ctx, box, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
+			paint_border(ctx, box, rad, ctx.theme.accent, ctx.theme.accent)
 		} else {
-			dl.fill_rounded_rect(ctx.dl, box, rad, ctx.theme.surface)
-			paint_border(ctx, box, rad, border_bottom_of(ctx), border_bottom_of(ctx))
+			dl.fill_rounded_rect(ctx.dl, box, rad, theme.field_bg_of(ctx.theme))
+			line := theme.control_outline_of(ctx.theme)
+			paint_border(ctx, box, rad, line, line)
 		}
 		bw, bh := f32(box.w), f32(box.h)
 		bx, by := f32(box.x), f32(box.y)

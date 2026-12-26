@@ -50,6 +50,9 @@ DEFAULT_MAX_WIDTH :: 260
 MAX_LINES :: 6
 
 GAP :: 4 // px between anchor and tooltip panel
+TIP_PAD_X :: 8 // px inside the border, left and right
+TIP_PAD_Y :: 4 // px inside the border, above and below
+TIP_LINE_H :: 18 // least height of one text line
 EDGE_MARGIN :: 8 // px kept from the canvas edge when clamping
 
 // State is the retained tooltip state. The zero value is a
