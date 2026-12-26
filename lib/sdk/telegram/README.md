@@ -35,6 +35,19 @@ defer telegram.message_destroy(&msg)
 set it to a local Bot API server or loopback endpoint for offline tests.
 `client_init` clones `token` and `base_url`; `http_options.headers` stays
 borrowed. All returned owned values have a matching `*_destroy` helper.
+By default the client owns one `http.Pool` and reuses keep-alive connections
+across requests; set `Config.no_connection_reuse = true` to dial fresh per
+request. `client_destroy` closes every idle pooled connection and frees the
+pool. Idle expiry is lazy (checked at the next use); when the app goes to the
+background, close every idle socket at once:
+
+```odin
+closed := telegram.client_close_idle(&client) // returns how many idle connections were closed
+```
+
+Connections in use are left alone, and `client_close_idle` is safe on nil or
+with `no_connection_reuse`. Long polling and multipart uploads fully read their
+response before the connection returns to the pool.
 
 ## Endpoints
 

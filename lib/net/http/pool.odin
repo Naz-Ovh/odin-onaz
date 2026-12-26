@@ -130,6 +130,32 @@ pool_close :: proc(pool: ^Pool) {
 	tls12.session_cache_destroy(&pool.tls12_sessions)
 }
 
+// pool_close_idle closes every idle connection and returns how many; the pool
+// stays open and usable, and checked-out connections are not touched.
+pool_close_idle :: proc(pool: ^Pool) -> int {
+	if pool == nil { return 0 }
+	allocator := pool_allocator(pool)
+	closed := 0
+	batch: [16]Pool_Entry
+	for {
+		count := 0
+		sync.mutex_lock(&pool.mu)
+		for count < len(batch) && len(pool.entries) > 0 {
+			batch[count] = pop(&pool.entries)
+			count += 1
+		}
+		sync.mutex_unlock(&pool.mu)
+		if count == 0 { return closed }
+		for i in 0 ..< count {
+			entry := batch[i]
+			free_pool_conn(entry.conn)
+			if len(entry.origin) > 0 { runtime.delete(entry.origin, allocator) }
+			if len(entry.identity) > 0 { runtime.delete(entry.identity, allocator) }
+			closed += 1
+		}
+	}
+}
+
 pool_len_add :: proc "contextless" (total: ^u64, amount: int) -> bool {
 	if amount < 0 || u64(amount) > max(u64) - total^ {
 		return false

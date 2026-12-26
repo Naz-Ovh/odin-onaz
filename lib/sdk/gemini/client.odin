@@ -26,6 +26,11 @@ client_pool :: proc (client: ^Client) -> ^http.Pool {
 	return client.config.http_options.pool
 }
 
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc (client: ^Client) -> int {
+	return http.pool_close_idle(client_pool(client))
+}
+
 @(require_results)
 client_init :: proc (
 	client: ^Client,

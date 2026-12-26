@@ -17,19 +17,22 @@ Error :: enum u8 {
 // Config selects the GitHub endpoints, credentials and HTTP options. Empty
 // base_url/upload_url/api_version/user_agent fields use the package defaults.
 Config :: struct {
-	token:        string,
-	base_url:     string,
-	upload_url:   string,
-	user_agent:   string,
-	api_version:  string,
-	http_options: http.Options,
+	token:               string,
+	base_url:            string,
+	upload_url:          string,
+	user_agent:          string,
+	api_version:         string,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 
-// Client owns only the copied Config; its string fields stay borrowed from the
-// caller. last_rate_limit holds the headers of the most recent response.
+// Client owns a copied Config and optional pool; Config strings stay borrowed
+// from the caller. last_rate_limit holds the headers of the most recent response.
 Client :: struct {
 	config:          Config,
+	pool:            http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	allocator:       runtime.Allocator,
+	owns_pool:       bool,
 	last_rate_limit: Rate_Limit,
 }
 

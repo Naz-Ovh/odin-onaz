@@ -302,3 +302,37 @@ import "core:time"
 	testing.expect_value(t, served, 2)
 	oa_pool_destroy_tracking(t, &track, &client)
 }
+@(test) test_client_close_idle :: proc(t: ^testing.T) {
+	base_alloc := context.allocator
+	server, port, th, ok := oa_pool_start(t, base_alloc, false)
+	if !ok { return }
+	defer oa_pool_stop(t, server, th)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, base_alloc)
+	defer mem.tracking_allocator_destroy(&track)
+	alloc := mem.tracking_allocator(&track)
+	endpoint_buf: [128]u8
+	endpoint := fmt.bprintf(endpoint_buf[:], "http://127.0.0.1:%d", port)
+	client: Client
+	testing.expect_value(t, client_init(&client, Config{api_key = "sk-test", base_url = endpoint}, alloc), Error.None)
+	req := Chat_Request{model = "gpt-test", messages = []Message{{role = "user", content = "hi"}}}
+	resp, err := chat_completions(&client, &req, nil, alloc)
+	testing.expect_value(t, err, Error.None)
+	chat_response_destroy(&resp)
+	testing.expect_value(t, client_close_idle(&client), 1)
+	testing.expect_value(t, client_close_idle(&client), 0)
+	resp2, err2 := chat_completions(&client, &req, nil, alloc)
+	testing.expect_value(t, err2, Error.None)
+	testing.expect_value(t, resp2.id, "chatcmpl-1")
+	chat_response_destroy(&resp2)
+	accepts, served := oa_pool_counts(server)
+	testing.expect_value(t, accepts, 2)
+	testing.expect_value(t, served, 2)
+	testing.expect_value(t, client_close_idle(nil), 0)
+	off: Client
+	off_cfg := Config{api_key = "sk-test", base_url = endpoint, no_connection_reuse = true}
+	testing.expect_value(t, client_init(&off, off_cfg, alloc), Error.None)
+	testing.expect_value(t, client_close_idle(&off), 0)
+	client_destroy(&off)
+	oa_pool_destroy_tracking(t, &track, &client)
+}

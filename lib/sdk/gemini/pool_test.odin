@@ -305,3 +305,37 @@ import "core:time"
 	testing.expect_value(t, served, 2)
 	gm_pool_destroy_tracking(t, &track, &client)
 }
+@(test) test_client_close_idle :: proc(t: ^testing.T) {
+	base_alloc := context.allocator
+	server, port, th, ok := gm_pool_start(t, base_alloc, false)
+	if !ok { return }
+	defer gm_pool_stop(t, server, th)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, base_alloc)
+	defer mem.tracking_allocator_destroy(&track)
+	alloc := mem.tracking_allocator(&track)
+	endpoint_buf: [128]u8
+	endpoint := fmt.bprintf(endpoint_buf[:], "http://127.0.0.1:%d", port)
+	client: Client
+	testing.expect_value(t, client_init(&client, Config{api_key = "gm-key", base_url = endpoint}, alloc), Error.None)
+	req := gm_pool_req()
+	resp, err := generate_content(&client, "gemini-test", req, nil, alloc)
+	testing.expect_value(t, err, Error.None)
+	generate_response_destroy(&resp)
+	testing.expect_value(t, client_close_idle(&client), 1)
+	testing.expect_value(t, client_close_idle(&client), 0)
+	resp2, err2 := generate_content(&client, "gemini-test", req, nil, alloc)
+	testing.expect_value(t, err2, Error.None)
+	testing.expect_value(t, len(resp2.candidates), 1)
+	generate_response_destroy(&resp2)
+	accepts, served := gm_pool_counts(server)
+	testing.expect_value(t, accepts, 2)
+	testing.expect_value(t, served, 2)
+	testing.expect_value(t, client_close_idle(nil), 0)
+	off: Client
+	off_cfg := Config{api_key = "gm-key", base_url = endpoint, no_connection_reuse = true}
+	testing.expect_value(t, client_init(&off, off_cfg, alloc), Error.None)
+	testing.expect_value(t, client_close_idle(&off), 0)
+	client_destroy(&off)
+	gm_pool_destroy_tracking(t, &track, &client)
+}

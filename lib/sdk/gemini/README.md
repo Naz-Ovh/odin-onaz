@@ -58,10 +58,15 @@ in a URL query string or in generated error messages.
   reuses keep-alive connections across requests; set
   `Config.no_connection_reuse = true` to dial fresh per request.
   `client_destroy` closes every idle pooled connection and frees the pool.
-  Idle expiry is lazy (checked at the next use); `http.pool_close` closes all
-  idle connections and marks the pool closed (terminal), so call
-  `client_destroy` before a background pause and re-init on return.
-  `Config.extra_headers` and
+  Idle expiry is lazy (checked at the next use); when the app goes to the
+  background, close every idle socket at once:
+
+  ```odin
+  closed := gemini.client_close_idle(&client) // returns how many idle connections were closed
+  ```
+
+  Connections in use are left alone, and `client_close_idle` is safe on nil or
+  with `no_connection_reuse`. `Config.extra_headers` and
   `http_options.headers` are merged into the request headers; the managed
   `x-goog-api-key` and default `Content-Type: application/json` are added
   when absent.

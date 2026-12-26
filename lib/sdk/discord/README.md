@@ -58,6 +58,19 @@ if herr == .None {
 `bot_token` is allowed for webhook clients. `http_options` is borrowed and its
 headers, pool, proxy, timeout and TLS settings pass through. `client_destroy`
 frees cloned strings and the cached last rate-limit snapshot.
+By default the client owns one `http.Pool` and reuses keep-alive connections
+across requests; set `Config.no_connection_reuse = true` to dial fresh per
+request. `client_destroy` closes every idle pooled connection and frees the
+pool. Idle expiry is lazy (checked at the next use); when the app goes to the
+background, close every idle socket at once:
+
+```odin
+closed := discord.client_close_idle(&client) // returns how many idle connections were closed
+```
+
+Connections in use are left alone, and `client_close_idle` is safe on nil or
+with `no_connection_reuse`. Multipart uploads fully read their response before
+the connection returns to the pool.
 
 ## REST API
 

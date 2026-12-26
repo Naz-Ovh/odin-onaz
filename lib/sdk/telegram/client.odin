@@ -62,13 +62,28 @@ client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) 
 	cfg.token = token
 	cfg.base_url = owned_base
 	c^ = Client{config = cfg, allocator = alloc}
+	if !config.no_connection_reuse && config.http_options.pool == nil {
+		http.init_pool(&c.pool, {}, alloc)
+		c.owns_pool = true
+	}
 	return .None
 }
 
-// client_destroy frees the cloned token/base_url and resets the client.
+@(private, require_results)
+client_pool :: proc(c: ^Client) -> ^http.Pool {
+	if c == nil || c.config.no_connection_reuse { return nil }
+	if c.owns_pool { return &c.pool }
+	return c.config.http_options.pool
+}
+
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc(c: ^Client) -> int { return http.pool_close_idle(client_pool(c)) }
+
+// client_destroy frees the cloned token/base_url, closes the pool and resets the client.
 client_destroy :: proc(c: ^Client) {
 	if c == nil { return }
 	alloc := resolve_allocator(c.allocator)
+	if c.owns_pool { http.pool_close(&c.pool) }
 	free_string(c.config.token, alloc)
 	free_string(c.config.base_url, alloc)
 	c^ = {}
@@ -168,6 +183,7 @@ perform_call :: proc(
 	if herr != .None { return nil, {}, herr }
 	defer if headers != nil { delete(headers, alloc) }
 	opts := c.config.http_options
+	opts.pool = client_pool(c)
 	opts.headers = headers
 	res, http_err := http.request(.POST, string(url), body, opts, alloc)
 	defer http.result_destroy(&res)

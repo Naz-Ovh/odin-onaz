@@ -39,14 +39,29 @@ client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) 
 		alloc = context.allocator
 	}
 	c^ = Client{config = cfg, allocator = alloc}
+	if !cfg.no_connection_reuse && cfg.http_options.pool == nil {
+		http.init_pool(&c.pool, {}, alloc)
+		c.owns_pool = true
+	}
 	return .None
 }
 
-// client_destroy resets the client; Config strings stay caller-owned.
+@(private, require_results)
+client_pool :: proc(c: ^Client) -> ^http.Pool {
+	if c == nil || c.config.no_connection_reuse { return nil }
+	if c.owns_pool { return &c.pool }
+	return c.config.http_options.pool
+}
+
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc(c: ^Client) -> int { return http.pool_close_idle(client_pool(c)) }
+
+// client_destroy closes the pool and resets the client; Config strings stay caller-owned.
 client_destroy :: proc(c: ^Client) {
 	if c == nil {
 		return
 	}
+	if c.owns_pool { http.pool_close(&c.pool) }
 	c^ = {}
 }
 
@@ -179,6 +194,7 @@ perform_request :: proc(
 		runtime.delete(merged, allocator)
 	}
 	opts := c.config.http_options
+	opts.pool = client_pool(c)
 	opts.user_agent = c.config.user_agent
 	if merged != nil {
 		opts.headers = merged

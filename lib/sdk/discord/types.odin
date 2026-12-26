@@ -27,20 +27,23 @@ Error :: enum u8 {
 // Config selects the Discord REST endpoint, bot credentials and HTTP options.
 // client_init clones the string fields; http_options stays borrowed.
 Config :: struct {
-	bot_token:    string,
-	base_url:     string,
-	user_agent:   string,
-	http_options: http.Options,
+	bot_token:           string,
+	base_url:            string,
+	user_agent:          string,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 
 // Client is a configured Discord REST client. The zero value is valid but
 // must be initialized with client_init before use.
 Client :: struct {
 	config:          Config,
+	pool:            http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	allocator:       runtime.Allocator,
 	owned_token:     []u8,
 	owned_base:      []u8,
 	owned_agent:     []u8,
+	owns_pool:       bool,
 	last_rate_limit: Rate_Limit,
 }
 

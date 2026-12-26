@@ -20,16 +20,19 @@ Error :: enum u8 {
 // Config holds the bot token, optional API base URL and transport options.
 // client_init clones token and base_url; http_options is borrowed.
 Config :: struct {
-	token:        string,
-	base_url:     string,
-	http_options: http.Options,
+	token:               string,
+	base_url:            string,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 
 // Client is a configured Telegram Bot API client; zero value is valid but
 // unusable until client_init succeeds.
 Client :: struct {
 	config:    Config,
+	pool:      http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	allocator: runtime.Allocator,
+	owns_pool: bool,
 }
 
 // Inline_Keyboard_Button is one inline keyboard button; empty fields are omitted.

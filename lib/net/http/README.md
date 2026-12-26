@@ -315,7 +315,10 @@ non-empty one sends `application/json`.
   returns a health-probed idle conn or a fresh dial (caller owns it);
   `pool_checkin(&pool, conn)` stores it when reusable and under the
   caps, else closes it (checkin always consumes the pointer);
-  `pool_idle_count(&pool)`, `pool_close(&pool)`. The pool owns a
+  `pool_idle_count(&pool)`, `pool_close_idle(&pool) -> int` (closes and
+  returns every idle connection; the pool stays usable, checked-out
+  connections are untouched), `pool_close(&pool)` (terminal: closes
+  idle connections and marks the pool closed). The pool owns a
   `tls12.Session_Cache` (destroyed by `pool_close`) that fresh dials
   use for TLS 1.2 resumption unless `Dial_Options.tls12_session_cache`
   names a caller-owned cache for the dial.

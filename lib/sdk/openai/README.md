@@ -42,10 +42,16 @@ optional; `extra_headers` and `http_options.headers` are cloned by
 By default the client owns one `http.Pool` and reuses keep-alive connections
 across requests; set `Config.no_connection_reuse = true` to dial fresh per
 request. `client_destroy` closes every idle pooled connection and frees the
-pool. Idle expiry is lazy (checked at the next use); `http.pool_close` closes
-all idle connections and marks the pool closed (terminal), so call
-`client_destroy` before a background pause and re-init on return. Stream close
-discards an unfinished SSE response connection instead of draining it.
+pool. Idle expiry is lazy (checked at the next use); when the app goes to the
+background, close every idle socket at once:
+
+```odin
+closed := openai.client_close_idle(&client) // returns how many idle connections were closed
+```
+
+Connections in use are left alone, and `client_close_idle` is safe on nil or
+with `no_connection_reuse`. Stream close discards an unfinished SSE response
+connection instead of draining it.
 
 ## Typed endpoints
 

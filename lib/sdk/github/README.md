@@ -39,6 +39,19 @@ is useful for unauthenticated public endpoints. Every request sends
 `Authorization: Bearer <token>` when a token is configured. `config.http_options`
 is passed through to `onaz:net/http`; extra `headers` there are merged after the
 standard GitHub headers. Tokens are never included in error values or messages.
+By default the client owns one `http.Pool` and reuses keep-alive connections
+across requests; set `Config.no_connection_reuse = true` to dial fresh per
+request. `client_destroy` closes every idle pooled connection and frees the
+pool. Idle expiry is lazy (checked at the next use); when the app goes to the
+background, close every idle socket at once:
+
+```odin
+closed := github.client_close_idle(&client) // returns how many idle connections were closed
+```
+
+Connections in use are left alone, and `client_close_idle` is safe on nil or
+with `no_connection_reuse`. Release asset uploads fully read their response
+before the connection returns to the pool.
 
 ## Typed REST calls
 
@@ -186,8 +199,8 @@ to `.Invalid_Json`; non-2xx GitHub responses map to `.Api_Error`.
   `page_links_destroy` and `delete(resp_body, allocator)` release them.
 - `graphql_query` owns `data_json` and `errors_json`; delete them with the same
   allocator.
-- `client_destroy` only resets the copied config; `Config` strings stay
-  borrower-owned.
+- `client_destroy` closes the pool and resets the copied config; `Config`
+  strings stay borrower-owned.
 
 ## Files
 

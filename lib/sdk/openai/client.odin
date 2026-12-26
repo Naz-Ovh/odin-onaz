@@ -15,6 +15,10 @@ resolve_allocator :: proc (allocator: runtime.Allocator) -> runtime.Allocator {
 	if client.owns_pool { return &client.pool }
 	return client.config.http_options.pool
 }
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc (c: ^Client) -> int {
+	return http.pool_close_idle(client_pool(c))
+}
 @(private) clone_opt_string :: proc (text: string, allocator: runtime.Allocator) -> (string, Error) {
 	if len(text) == 0 { return "", .None }
 	cloned, cerr := strings.clone(text, allocator)

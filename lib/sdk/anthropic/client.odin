@@ -22,6 +22,10 @@ import "onaz:net/http"
 	if client.owns_pool { return &client.pool }
 	return client.config.http_options.pool
 }
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc(client: ^Client) -> int {
+	return http.pool_close_idle(client_pool(client))
+}
 @(private, require_results) build_headers :: proc(client: ^Client, content_type: string, stream: bool, extra_headers: []http.Header, allocator: runtime.Allocator) -> (headers: []http.Header, err: Error) {
 	supplied :: proc(client: ^Client, extra: []http.Header, name: string) -> bool {
 		return headers_have(client.config.extra_headers, name) ||

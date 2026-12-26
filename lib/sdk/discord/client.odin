@@ -21,6 +21,15 @@ import "onaz:net/http/multipart"
 	return .Invalid_Argument
 }
 
+@(private) client_pool :: proc(c: ^Client) -> ^http.Pool {
+	if c == nil || c.config.no_connection_reuse { return nil }
+	if c.owns_pool { return &c.pool }
+	return c.config.http_options.pool
+}
+
+// client_close_idle closes every idle pooled connection and returns how many.
+client_close_idle :: proc(c: ^Client) -> int { return http.pool_close_idle(client_pool(c)) }
+
 @(private) clone_owned_bytes :: proc(text: string, allocator: runtime.Allocator) -> ([]u8, Error) {
 	if len(text) == 0 { return nil, .None }
 	buf, err := make([]u8, len(text), allocator)
@@ -58,14 +67,19 @@ import "onaz:net/http/multipart"
 	c.config.bot_token = string(token_bytes)
 	c.config.base_url = string(base_bytes)
 	c.config.user_agent = string(agent_bytes)
+	if !config.no_connection_reuse && config.http_options.pool == nil {
+		http.init_pool(&c.pool, {}, alloc)
+		c.owns_pool = true
+	}
 	return .None
 }
 
-// client_destroy frees cloned configuration and the last rate-limit snapshot.
+// client_destroy frees cloned configuration, closes the pool and resets the client.
 client_destroy :: proc(c: ^Client) {
 	if c == nil { return }
 	alloc := resolve_allocator(c.allocator)
 	rate_limit_destroy(&c.last_rate_limit)
+	if c.owns_pool { http.pool_close(&c.pool) }
 	if len(c.owned_token) > 0 { runtime.delete(c.owned_token, alloc) }
 	if len(c.owned_base) > 0 { runtime.delete(c.owned_base, alloc) }
 	if len(c.owned_agent) > 0 { runtime.delete(c.owned_agent, alloc) }
@@ -135,6 +149,7 @@ client_destroy :: proc(c: ^Client) {
 		}
 	}
 	opts := c.config.http_options
+	opts.pool = client_pool(c)
 	opts.user_agent = c.config.user_agent
 	opts.headers = headers[:]
 	res, herr := http.request(method, url, body, opts, alloc)
