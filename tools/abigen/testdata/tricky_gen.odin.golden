@@ -119,51 +119,6 @@ abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator)
 	}
 }
 @(private, require_results)
-abigen_to_abi_0 :: proc(v: Noop_Result, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 0, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	return abi.Val_Tuple{fields = fields}, .None
-}
-@(private, require_results)
-abigen_from_abi_0 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Noop_Result, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 0 {
-		return {}, .Type_Mismatch
-	}
-	out: Noop_Result
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
-@(private)
-abigen_destroy_0 :: proc(v: ^Noop_Result, allocator := context.allocator) {
-}
-@(private)
-abigen_free_borrowed_0 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_1 :: proc(v: types.U256, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	return abi.Val_Uint{value = v}, .None
-}
-@(private, require_results)
 abigen_from_abi_1 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (types.U256, abi.Error) {
 	_ = allocator
 	current := src^
@@ -178,16 +133,6 @@ abigen_from_abi_1 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -
 abigen_destroy_1 :: proc(v: ^types.U256, allocator := context.allocator) {
 	_ = v
 	_ = allocator
-}
-@(private)
-abigen_free_borrowed_1 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
-@(private, require_results)
-abigen_to_abi_2 :: proc(v: types.Address, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	return abi.Val_Address{value = v}, .None
 }
 @(private, require_results)
 abigen_from_abi_2 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (types.Address, abi.Error) {
@@ -204,32 +149,6 @@ abigen_from_abi_2 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -
 abigen_destroy_2 :: proc(v: ^types.Address, allocator := context.allocator) {
 	_ = v
 	_ = allocator
-}
-@(private)
-abigen_free_borrowed_2 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
-@(private, require_results)
-abigen_to_abi_3 :: proc(v: Get_Pair_Result, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_1(v.a, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_2(v.b, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_1(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	return abi.Val_Tuple{fields = fields}, .None
 }
 @(private, require_results)
 abigen_from_abi_3 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Get_Pair_Result, abi.Error) {
@@ -265,33 +184,6 @@ abigen_destroy_3 :: proc(v: ^Get_Pair_Result, allocator := context.allocator) {
 	abigen_destroy_1(&v.a, allocator)
 	abigen_destroy_2(&v.b, allocator)
 }
-@(private)
-abigen_free_borrowed_3 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_1(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_2(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_4 :: proc(v: [32]u8, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	out: [32]u8
-	for i in 0 ..< 32 {
-		out[i] = v[i]
-	}
-	return abi.Val_Fixed_Bytes{data = out, len = 32}, .None
-}
 @(private, require_results)
 abigen_from_abi_4 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([32]u8, abi.Error) {
 	_ = allocator
@@ -313,43 +205,13 @@ abigen_destroy_4 :: proc(v: ^[32]u8, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private)
-abigen_free_borrowed_4 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
 @(private, require_results)
-abigen_to_abi_5 :: proc(v: string, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	return abi.Val_String{value = v}, .None
-}
-@(private, require_results)
-abigen_from_abi_5 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (string, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_String)
-	if !ok {
-		return "", .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
+abigen_enc_size_5 :: proc(v: string) -> (int, abi.Error) {
+	return abi.word_bytes_span(len(v))
 }
 @(private)
-abigen_destroy_5 :: proc(v: ^string, allocator := context.allocator) {
-	if len(v^) > 0 {
-		delete(v^, allocator)
-	}
-	v^ = ""
-}
-@(private)
-abigen_free_borrowed_5 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
-@(private, require_results)
-abigen_to_abi_6 :: proc(v: bool, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	return abi.Val_Bool{value = v}, .None
+abigen_enc_write_5 :: proc(w: ^abi.Word_Writer, v: string) {
+	abi.word_put_string(w, v)
 }
 @(private, require_results)
 abigen_from_abi_6 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (bool, abi.Error) {
@@ -367,143 +229,35 @@ abigen_destroy_6 :: proc(v: ^bool, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private)
-abigen_free_borrowed_6 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
 @(private, require_results)
-abigen_to_abi_7 :: proc(v: []bool, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, len(v), allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
+abigen_enc_size_7 :: proc(v: []bool) -> (int, abi.Error) {
+	n := len(v)
+	if n > (max(int) - 32) / 32 {
+		return 0, abi.Error.Out_Of_Range
 	}
-	for i in 0 ..< len(v) {
-		item, ierr := abigen_to_abi_6(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_6(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
-		}
-		items[i] = item
-	}
-	return abi.Val_Array{items = items}, .None
-}
-@(private, require_results)
-abigen_from_abi_7 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([]bool, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Array)
-	if !ok {
-		return nil, .Type_Mismatch
-	}
-	out, oerr := make([]bool, len(vv.items), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(vv.items) {
-		item, ierr := abigen_from_abi_6(&vv.items[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_destroy_6(&out[k], allocator)
-			}
-			if len(out) > 0 {
-				delete(out, allocator)
-			}
-			return nil, ierr
-		}
-		out[i] = item
-	}
-	if len(vv.items) > 0 {
-		delete(vv.items, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
+	return 32 + n * 32, .None
 }
 @(private)
-abigen_destroy_7 :: proc(v: ^[]bool, allocator := context.allocator) {
-	for i in 0 ..< len(v^) {
-		abigen_destroy_6(&v^[i], allocator)
+abigen_enc_write_7 :: proc(w: ^abi.Word_Writer, v: []bool) {
+	abi.word_put_u64(w, u64(len(v)))
+	for Loop_0 in 0 ..< len(v) {
+		abi.word_put_bool(w, v[Loop_0])
 	}
-	if len(v^) > 0 {
-		delete(v^, allocator)
-	}
-	v^ = nil
-}
-@(private)
-abigen_free_borrowed_7 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
-	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_6(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
 }
 @(private, require_results)
-abigen_to_abi_8 :: proc(v: Over_0_Result, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 0, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
+abigen_enc_size_9 :: proc(v: []types.U256) -> (int, abi.Error) {
+	n := len(v)
+	if n > (max(int) - 32) / 32 {
+		return 0, abi.Error.Out_Of_Range
 	}
-	return abi.Val_Tuple{fields = fields}, .None
-}
-@(private, require_results)
-abigen_from_abi_8 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Over_0_Result, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 0 {
-		return {}, .Type_Mismatch
-	}
-	out: Over_0_Result
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
+	return 32 + n * 32, .None
 }
 @(private)
-abigen_destroy_8 :: proc(v: ^Over_0_Result, allocator := context.allocator) {
-}
-@(private)
-abigen_free_borrowed_8 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
+abigen_enc_write_9 :: proc(w: ^abi.Word_Writer, v: []types.U256) {
+	abi.word_put_u64(w, u64(len(v)))
+	for Loop_0 in 0 ..< len(v) {
+		abi.word_put_u256(w, v[Loop_0])
 	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_9 :: proc(v: []types.U256, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, len(v), allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	for i in 0 ..< len(v) {
-		item, ierr := abigen_to_abi_1(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_1(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
-		}
-		items[i] = item
-	}
-	return abi.Val_Array{items = items}, .None
 }
 @(private, require_results)
 abigen_from_abi_9 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([]types.U256, abi.Error) {
@@ -545,30 +299,6 @@ abigen_destroy_9 :: proc(v: ^[]types.U256, allocator := context.allocator) {
 	}
 	v^ = nil
 }
-@(private)
-abigen_free_borrowed_9 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
-	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_1(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_10 :: proc(v: [4]u8, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	out: [32]u8
-	for i in 0 ..< 4 {
-		out[i] = v[i]
-	}
-	return abi.Val_Fixed_Bytes{data = out, len = 4}, .None
-}
 @(private, require_results)
 abigen_from_abi_10 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([4]u8, abi.Error) {
 	_ = allocator
@@ -590,473 +320,149 @@ abigen_destroy_10 :: proc(v: ^[4]u8, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private)
-abigen_free_borrowed_10 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
 @(private, require_results)
-abigen_to_abi_11 :: proc(v: Process_Order_Meta_Tuple, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_10(v.tag, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_5(v.memo, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_10(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	return abi.Val_Tuple{fields = fields}, .None
-}
-@(private, require_results)
-abigen_from_abi_11 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Order_Meta_Tuple, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: Process_Order_Meta_Tuple
-	item_0, err_0 := abigen_from_abi_10(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_11(&out, allocator)
-		return {}, err_0
-	}
-	out.tag = item_0
-	item_1, err_1 := abigen_from_abi_5(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_11(&out, allocator)
-		return {}, err_1
-	}
-	out.memo = item_1
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
-@(private)
-abigen_destroy_11 :: proc(v: ^Process_Order_Meta_Tuple, allocator := context.allocator) {
-	abigen_destroy_10(&v.tag, allocator)
-	abigen_destroy_5(&v.memo, allocator)
-}
-@(private)
-abigen_free_borrowed_11 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_10(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_5(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_12 :: proc(v: [2]bool, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	for i in 0 ..< 2 {
-		item, ierr := abigen_to_abi_6(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_6(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
+abigen_enc_size_11 :: proc(v: Process_Order_Meta_Tuple) -> (int, abi.Error) {
+	total := 64
+	{
+		sz, serr := abigen_enc_size_5(v.memo)
+		if serr != .None {
+			return 0, serr
 		}
-		items[i] = item
-	}
-	return abi.Val_Array{items = items}, .None
-}
-@(private, require_results)
-abigen_from_abi_12 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([2]bool, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Array)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.items) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: [2]bool
-	for i in 0 ..< 2 {
-		item, ierr := abigen_from_abi_6(&vv.items[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_destroy_6(&out[k], allocator)
-			}
-			return {}, ierr
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return 0, terr
 		}
-		out[i] = item
+		total = next
 	}
-	if len(vv.items) > 0 {
-		delete(vv.items, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
+	return total, .None
 }
 @(private)
-abigen_destroy_12 :: proc(v: ^[2]bool, allocator := context.allocator) {
-	for i in 0 ..< 2 {
-		abigen_destroy_6(&v[i], allocator)
+abigen_enc_write_11 :: proc(w: ^abi.Word_Writer, v: Process_Order_Meta_Tuple) {
+	base := w.pos
+	tail_pos := base + 64
+	{
+		fb := v.tag
+		abi.word_put_fixed_bytes(w, fb[:])
 	}
-}
-@(private)
-abigen_free_borrowed_12 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
+	abi.word_put_u64(w, u64(tail_pos - base))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_5(w, v.memo)
+		tail_pos = w.pos
+		w.pos = next_head
 	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_6(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
+	w.pos = tail_pos
 }
 @(private, require_results)
-abigen_to_abi_13 :: proc(v: Process_Order_Tuple, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 4, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_2(v.maker, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_9(v.amounts, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	item_2, err_2 := abigen_to_abi_11(v.meta, allocator)
-	if err_2 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_9(&fields[1], allocator)
-		delete(fields, allocator)
-		return {}, err_2
-	}
-	fields[2] = item_2
-	item_3, err_3 := abigen_to_abi_12(v.flags, allocator)
-	if err_3 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_9(&fields[1], allocator)
-		abigen_free_borrowed_11(&fields[2], allocator)
-		delete(fields, allocator)
-		return {}, err_3
-	}
-	fields[3] = item_3
-	return abi.Val_Tuple{fields = fields}, .None
-}
-@(private, require_results)
-abigen_from_abi_13 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Order_Tuple, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 4 {
-		return {}, .Type_Mismatch
-	}
-	out: Process_Order_Tuple
-	item_0, err_0 := abigen_from_abi_2(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_13(&out, allocator)
-		return {}, err_0
-	}
-	out.maker = item_0
-	item_1, err_1 := abigen_from_abi_9(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_13(&out, allocator)
-		return {}, err_1
-	}
-	out.amounts = item_1
-	item_2, err_2 := abigen_from_abi_11(&vv.fields[2], allocator)
-	if err_2 != .None {
-		abigen_destroy_13(&out, allocator)
-		return {}, err_2
-	}
-	out.meta = item_2
-	item_3, err_3 := abigen_from_abi_12(&vv.fields[3], allocator)
-	if err_3 != .None {
-		abigen_destroy_13(&out, allocator)
-		return {}, err_3
-	}
-	out.flags = item_3
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
-@(private)
-abigen_destroy_13 :: proc(v: ^Process_Order_Tuple, allocator := context.allocator) {
-	abigen_destroy_2(&v.maker, allocator)
-	abigen_destroy_9(&v.amounts, allocator)
-	abigen_destroy_11(&v.meta, allocator)
-	abigen_destroy_12(&v.flags, allocator)
-}
-@(private)
-abigen_free_borrowed_13 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_2(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_9(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 2 {
-		abigen_free_borrowed_11(&tup.fields[2], allocator)
-	}
-	if len(tup.fields) > 3 {
-		abigen_free_borrowed_12(&tup.fields[3], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_14 :: proc(v: [2]types.U256, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	for i in 0 ..< 2 {
-		item, ierr := abigen_to_abi_1(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_1(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
+abigen_enc_size_13 :: proc(v: Process_Order_Tuple) -> (int, abi.Error) {
+	total := 160
+	{
+		sz, serr := abigen_enc_size_9(v.amounts)
+		if serr != .None {
+			return 0, serr
 		}
-		items[i] = item
-	}
-	return abi.Val_Array{items = items}, .None
-}
-@(private, require_results)
-abigen_from_abi_14 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([2]types.U256, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Array)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.items) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: [2]types.U256
-	for i in 0 ..< 2 {
-		item, ierr := abigen_from_abi_1(&vv.items[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_destroy_1(&out[k], allocator)
-			}
-			return {}, ierr
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return 0, terr
 		}
-		out[i] = item
+		total = next
 	}
-	if len(vv.items) > 0 {
-		delete(vv.items, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
-@(private)
-abigen_destroy_14 :: proc(v: ^[2]types.U256, allocator := context.allocator) {
-	for i in 0 ..< 2 {
-		abigen_destroy_1(&v[i], allocator)
-	}
-}
-@(private)
-abigen_free_borrowed_14 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
-	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_1(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_15 :: proc(v: [][2]types.U256, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, len(v), allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	for i in 0 ..< len(v) {
-		item, ierr := abigen_to_abi_14(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_14(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
+	{
+		sz, serr := abigen_enc_size_11(v.meta)
+		if serr != .None {
+			return 0, serr
 		}
-		items[i] = item
-	}
-	return abi.Val_Array{items = items}, .None
-}
-@(private, require_results)
-abigen_from_abi_15 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([][2]types.U256, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Array)
-	if !ok {
-		return nil, .Type_Mismatch
-	}
-	out, oerr := make([][2]types.U256, len(vv.items), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(vv.items) {
-		item, ierr := abigen_from_abi_14(&vv.items[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_destroy_14(&out[k], allocator)
-			}
-			if len(out) > 0 {
-				delete(out, allocator)
-			}
-			return nil, ierr
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return 0, terr
 		}
-		out[i] = item
+		total = next
 	}
-	if len(vv.items) > 0 {
-		delete(vv.items, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
+	return total, .None
 }
 @(private)
-abigen_destroy_15 :: proc(v: ^[][2]types.U256, allocator := context.allocator) {
-	for i in 0 ..< len(v^) {
-		abigen_destroy_14(&v^[i], allocator)
+abigen_enc_write_13 :: proc(w: ^abi.Word_Writer, v: Process_Order_Tuple) {
+	base := w.pos
+	tail_pos := base + 160
+	abi.word_put_address(w, v.maker)
+	abi.word_put_u64(w, u64(tail_pos - base))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_9(w, v.amounts)
+		tail_pos = w.pos
+		w.pos = next_head
 	}
-	if len(v^) > 0 {
-		delete(v^, allocator)
+	abi.word_put_u64(w, u64(tail_pos - base))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_11(w, v.meta)
+		tail_pos = w.pos
+		w.pos = next_head
 	}
-	v^ = nil
-}
-@(private)
-abigen_free_borrowed_15 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
+	for Loop_0 in 0 ..< 2 {
+		abi.word_put_bool(w, v.flags[Loop_0])
 	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_14(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
+	w.pos = tail_pos
 }
 @(private, require_results)
-abigen_to_abi_16 :: proc(v: [2]string, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	items, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
+abigen_enc_size_15 :: proc(v: [][2]types.U256) -> (int, abi.Error) {
+	n := len(v)
+	if n > (max(int) - 32) / 64 {
+		return 0, abi.Error.Out_Of_Range
 	}
-	for i in 0 ..< 2 {
-		item, ierr := abigen_to_abi_5(v[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_free_borrowed_5(&items[k], allocator)
-			}
-			delete(items, allocator)
-			return {}, ierr
+	return 32 + n * 64, .None
+}
+@(private)
+abigen_enc_write_15 :: proc(w: ^abi.Word_Writer, v: [][2]types.U256) {
+	abi.word_put_u64(w, u64(len(v)))
+	for Loop_0 in 0 ..< len(v) {
+		for Loop_1 in 0 ..< 2 {
+			abi.word_put_u256(w, v[Loop_0][Loop_1])
 		}
-		items[i] = item
 	}
-	return abi.Val_Array{items = items}, .None
 }
 @(private, require_results)
-abigen_from_abi_16 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([2]string, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Array)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.items) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: [2]string
-	for i in 0 ..< 2 {
-		item, ierr := abigen_from_abi_5(&vv.items[i], allocator)
-		if ierr != .None {
-			for k in 0 ..< i {
-				abigen_destroy_5(&out[k], allocator)
+abigen_enc_size_16 :: proc(v: [2]string) -> (int, abi.Error) {
+	total := 64
+	for Loop_0 in 0 ..< 2 {
+		{
+			sz, serr := abigen_enc_size_5(v[Loop_0])
+			if serr != .None {
+				return 0, serr
 			}
-			return {}, ierr
+			next, terr := abi.word_add_len(total, sz)
+			if terr != .None {
+				return 0, terr
+			}
+			total = next
 		}
-		out[i] = item
 	}
-	if len(vv.items) > 0 {
-		delete(vv.items, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
+	return total, .None
 }
 @(private)
-abigen_destroy_16 :: proc(v: ^[2]string, allocator := context.allocator) {
-	for i in 0 ..< 2 {
-		abigen_destroy_5(&v[i], allocator)
+abigen_enc_write_16 :: proc(w: ^abi.Word_Writer, v: [2]string) {
+	base := w.pos
+	tail_pos := base + 64
+	for Loop_0 in 0 ..< 2 {
+		abi.word_put_u64(w, u64(tail_pos - base))
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_5(w, v[Loop_0])
+		tail_pos = w.pos
+		w.pos = next_head
 	}
-}
-@(private)
-abigen_free_borrowed_16 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	arr, ok := current.(abi.Val_Array)
-	if !ok {
-		return
-	}
-	for i in 0 ..< len(arr.items) {
-		abigen_free_borrowed_5(&arr.items[i], allocator)
-	}
-	if len(arr.items) > 0 {
-		delete(arr.items, allocator)
-	}
-	v^ = abi.Val_Uint{}
+	w.pos = tail_pos
 }
 @(private, require_results)
-abigen_to_abi_17 :: proc(v: []u8, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	return abi.Val_Bytes{data = v}, .None
+abigen_enc_size_17 :: proc(v: []u8) -> (int, abi.Error) {
+	return abi.word_bytes_span(len(v))
+}
+@(private)
+abigen_enc_write_17 :: proc(w: ^abi.Word_Writer, v: []u8) {
+	abi.word_put_bytes(w, v)
 }
 @(private, require_results)
 abigen_from_abi_17 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([]u8, abi.Error) {
@@ -1075,32 +481,6 @@ abigen_destroy_17 :: proc(v: ^[]u8, allocator := context.allocator) {
 		delete(v^, allocator)
 	}
 	v^ = nil
-}
-@(private)
-abigen_free_borrowed_17 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
-@(private, require_results)
-abigen_to_abi_18 :: proc(v: Process_Result_Tuple, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_1(v.value, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_17(v.data, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_1(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	return abi.Val_Tuple{fields = fields}, .None
 }
 @(private, require_results)
 abigen_from_abi_18 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Result_Tuple, abi.Error) {
@@ -1136,45 +516,6 @@ abigen_destroy_18 :: proc(v: ^Process_Result_Tuple, allocator := context.allocat
 	abigen_destroy_1(&v.value, allocator)
 	abigen_destroy_17(&v.data, allocator)
 }
-@(private)
-abigen_free_borrowed_18 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_1(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_17(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_19 :: proc(v: Process_Result, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_6(v.ok, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_18(v.result, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_6(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	return abi.Val_Tuple{fields = fields}, .None
-}
 @(private, require_results)
 abigen_from_abi_19 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Result, abi.Error) {
 	current := src^
@@ -1209,33 +550,6 @@ abigen_destroy_19 :: proc(v: ^Process_Result, allocator := context.allocator) {
 	abigen_destroy_6(&v.ok, allocator)
 	abigen_destroy_18(&v.result, allocator)
 }
-@(private)
-abigen_free_borrowed_19 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_6(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_18(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_20 :: proc(v: [32]u8, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	_ = allocator
-	out: [32]u8
-	for i in 0 ..< 32 {
-		out[i] = v[i]
-	}
-	return abi.Val_Fixed_Bytes{data = out, len = 32}, .None
-}
 @(private, require_results)
 abigen_from_abi_20 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([32]u8, abi.Error) {
 	_ = allocator
@@ -1256,82 +570,6 @@ abigen_from_abi_20 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) 
 abigen_destroy_20 :: proc(v: ^[32]u8, allocator := context.allocator) {
 	_ = v
 	_ = allocator
-}
-@(private)
-abigen_free_borrowed_20 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	_ = v
-	_ = allocator
-}
-@(private, require_results)
-abigen_to_abi_21 :: proc(v: Order_Filled_Event, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 7, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_2(v.maker, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_4(v.id, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	item_2, err_2 := abigen_to_abi_20(v.memo, allocator)
-	if err_2 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_4(&fields[1], allocator)
-		delete(fields, allocator)
-		return {}, err_2
-	}
-	fields[2] = item_2
-	item_3, err_3 := abigen_to_abi_20(v.pair, allocator)
-	if err_3 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_4(&fields[1], allocator)
-		abigen_free_borrowed_20(&fields[2], allocator)
-		delete(fields, allocator)
-		return {}, err_3
-	}
-	fields[3] = item_3
-	item_4, err_4 := abigen_to_abi_10(v.tag, allocator)
-	if err_4 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_4(&fields[1], allocator)
-		abigen_free_borrowed_20(&fields[2], allocator)
-		abigen_free_borrowed_20(&fields[3], allocator)
-		delete(fields, allocator)
-		return {}, err_4
-	}
-	fields[4] = item_4
-	item_5, err_5 := abigen_to_abi_9(v.amounts, allocator)
-	if err_5 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_4(&fields[1], allocator)
-		abigen_free_borrowed_20(&fields[2], allocator)
-		abigen_free_borrowed_20(&fields[3], allocator)
-		abigen_free_borrowed_10(&fields[4], allocator)
-		delete(fields, allocator)
-		return {}, err_5
-	}
-	fields[5] = item_5
-	item_6, err_6 := abigen_to_abi_1(v.nonce, allocator)
-	if err_6 != .None {
-		abigen_free_borrowed_2(&fields[0], allocator)
-		abigen_free_borrowed_4(&fields[1], allocator)
-		abigen_free_borrowed_20(&fields[2], allocator)
-		abigen_free_borrowed_20(&fields[3], allocator)
-		abigen_free_borrowed_10(&fields[4], allocator)
-		abigen_free_borrowed_9(&fields[5], allocator)
-		delete(fields, allocator)
-		return {}, err_6
-	}
-	fields[6] = item_6
-	return abi.Val_Tuple{fields = fields}, .None
 }
 @(private, require_results)
 abigen_from_abi_21 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Order_Filled_Event, abi.Error) {
@@ -1402,53 +640,6 @@ abigen_destroy_21 :: proc(v: ^Order_Filled_Event, allocator := context.allocator
 	abigen_destroy_9(&v.amounts, allocator)
 	abigen_destroy_1(&v.nonce, allocator)
 }
-@(private)
-abigen_free_borrowed_21 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_2(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_4(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 2 {
-		abigen_free_borrowed_20(&tup.fields[2], allocator)
-	}
-	if len(tup.fields) > 3 {
-		abigen_free_borrowed_20(&tup.fields[3], allocator)
-	}
-	if len(tup.fields) > 4 {
-		abigen_free_borrowed_10(&tup.fields[4], allocator)
-	}
-	if len(tup.fields) > 5 {
-		abigen_free_borrowed_9(&tup.fields[5], allocator)
-	}
-	if len(tup.fields) > 6 {
-		abigen_free_borrowed_1(&tup.fields[6], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_22 :: proc(v: Anon_Event, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 1, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_1(v.x, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	return abi.Val_Tuple{fields = fields}, .None
-}
 @(private, require_results)
 abigen_from_abi_22 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Anon_Event, abi.Error) {
 	current := src^
@@ -1476,29 +667,6 @@ abigen_from_abi_22 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) 
 abigen_destroy_22 :: proc(v: ^Anon_Event, allocator := context.allocator) {
 	abigen_destroy_1(&v.x, allocator)
 }
-@(private)
-abigen_free_borrowed_22 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_1(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_23 :: proc(v: Ping_Event, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 0, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	return abi.Val_Tuple{fields = fields}, .None
-}
 @(private, require_results)
 abigen_from_abi_23 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Ping_Event, abi.Error) {
 	current := src^
@@ -1518,39 +686,6 @@ abigen_from_abi_23 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) 
 }
 @(private)
 abigen_destroy_23 :: proc(v: ^Ping_Event, allocator := context.allocator) {
-}
-@(private)
-abigen_free_borrowed_23 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_24 :: proc(v: Insufficient_Balance_Error, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 2, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	item_0, err_0 := abigen_to_abi_1(v.available, allocator)
-	if err_0 != .None {
-		delete(fields, allocator)
-		return {}, err_0
-	}
-	fields[0] = item_0
-	item_1, err_1 := abigen_to_abi_1(v.required, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_1(&fields[0], allocator)
-		delete(fields, allocator)
-		return {}, err_1
-	}
-	fields[1] = item_1
-	return abi.Val_Tuple{fields = fields}, .None
 }
 @(private, require_results)
 abigen_from_abi_24 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Insufficient_Balance_Error, abi.Error) {
@@ -1586,32 +721,6 @@ abigen_destroy_24 :: proc(v: ^Insufficient_Balance_Error, allocator := context.a
 	abigen_destroy_1(&v.available, allocator)
 	abigen_destroy_1(&v.required, allocator)
 }
-@(private)
-abigen_free_borrowed_24 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		abigen_free_borrowed_1(&tup.fields[0], allocator)
-	}
-	if len(tup.fields) > 1 {
-		abigen_free_borrowed_1(&tup.fields[1], allocator)
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
-}
-@(private, require_results)
-abigen_to_abi_25 :: proc(v: Empty_Error_Error, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {
-	fields, oerr := make([]abi.Abi_Value, 0, allocator)
-	if oerr != nil {
-		return {}, .Alloc_Failed
-	}
-	return abi.Val_Tuple{fields = fields}, .None
-}
 @(private, require_results)
 abigen_from_abi_25 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Empty_Error_Error, abi.Error) {
 	current := src^
@@ -1631,18 +740,6 @@ abigen_from_abi_25 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) 
 }
 @(private)
 abigen_destroy_25 :: proc(v: ^Empty_Error_Error, allocator := context.allocator) {
-}
-@(private)
-abigen_free_borrowed_25 :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {
-	current := v^
-	tup, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return
-	}
-	if len(tup.fields) > 0 {
-		delete(tup.fields, allocator)
-	}
-	v^ = abi.Val_Uint{}
 }
 @(require_results)
 noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
@@ -1764,29 +861,64 @@ over_1_decode_result :: proc(data: []u8, allocator := context.allocator) -> ([32
 
 @(require_results)
 over_0_encode :: proc(s: string, flags: []bool, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [2]string{"string", "bool[]"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	total := 68
+	{
+		sz, serr := abigen_enc_size_5(s)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [2]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_5(s, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	{
+		sz, serr := abigen_enc_size_7(flags)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_7(flags, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_5(&values[0], allocator)
-		return nil, err_1
+	out, oerr := make([]u8, total, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	values[1] = val_1
-	defer {
-		abigen_free_borrowed_5(&values[0], allocator)
-		abigen_free_borrowed_7(&values[1], allocator)
+	w, werr := abi.word_writer_init(out, total)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	return abi.encode_call("over(string,bool[])", param_types, values[:], allocator)
+	abi.word_put_selector(&w, OVER_0_SELECTOR)
+	base_pos := w.pos
+	tail_pos := base_pos + 64
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_5(&w, s)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_7(&w, flags)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	w.pos = tail_pos
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -1806,46 +938,102 @@ over_0_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Ove
 
 @(require_results)
 process_encode :: proc(order: Process_Order_Tuple, matrix_: [][2]types.U256, labels: [2]string, raw: []u8, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [4]string{"(address,uint256[],(bytes4,string),bool[2])", "uint256[2][]", "string[2]", "bytes"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	total := 132
+	{
+		sz, serr := abigen_enc_size_13(order)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [4]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_13(order, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	{
+		sz, serr := abigen_enc_size_15(matrix_)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_15(matrix_, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_13(&values[0], allocator)
-		return nil, err_1
+	{
+		sz, serr := abigen_enc_size_16(labels)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	values[1] = val_1
-	val_2, err_2 := abigen_to_abi_16(labels, allocator)
-	if err_2 != .None {
-		abigen_free_borrowed_13(&values[0], allocator)
-		abigen_free_borrowed_15(&values[1], allocator)
-		return nil, err_2
+	{
+		sz, serr := abigen_enc_size_17(raw)
+		if serr != .None {
+			return nil, serr
+		}
+		next, terr := abi.word_add_len(total, sz)
+		if terr != .None {
+			return nil, terr
+		}
+		total = next
 	}
-	values[2] = val_2
-	val_3, err_3 := abigen_to_abi_17(raw, allocator)
-	if err_3 != .None {
-		abigen_free_borrowed_13(&values[0], allocator)
-		abigen_free_borrowed_15(&values[1], allocator)
-		abigen_free_borrowed_16(&values[2], allocator)
-		return nil, err_3
+	out, oerr := make([]u8, total, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	values[3] = val_3
-	defer {
-		abigen_free_borrowed_13(&values[0], allocator)
-		abigen_free_borrowed_15(&values[1], allocator)
-		abigen_free_borrowed_16(&values[2], allocator)
-		abigen_free_borrowed_17(&values[3], allocator)
+	w, werr := abi.word_writer_init(out, total)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	return abi.encode_call("process((address,uint256[],(bytes4,string),bool[2]),uint256[2][],string[2],bytes)", param_types, values[:], allocator)
+	abi.word_put_selector(&w, PROCESS_SELECTOR)
+	base_pos := w.pos
+	tail_pos := base_pos + 128
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_13(&w, order)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_15(&w, matrix_)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_16(&w, labels)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	abi.word_put_u64(&w, u64(tail_pos - base_pos))
+	{
+		next_head := w.pos
+		w.pos = tail_pos
+		abigen_enc_write_17(&w, raw)
+		tail_pos = w.pos
+		w.pos = next_head
+	}
+	w.pos = tail_pos
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)

@@ -1,11 +1,15 @@
 package staticgen
 
+import "core:mem"
 import "core:testing"
 import abi "onaz:chain/evm/abi"
 import types "onaz:chain/evm/types"
 
 @(private)
 CLASH_SIG :: "f(uint96,address,bool,bytes4,uint8[2],int64[3],bytes32,uint256,uint256,uint256)"
+
+@(private)
+CLASH_DYN_SIG :: "g(string,bytes[],uint8,bytes,address[],uint256)"
 
 @(private)
 check_clash_equal :: proc(
@@ -130,5 +134,54 @@ test_clash_parameter_names_encode :: proc(t: ^testing.T) {
 		) {
 			return
 		}
+	}
+}
+
+@(test)
+test_clash_dynamic_parameter_names_encode :: proc(t: ^testing.T) {
+	names := [6]string{"string", "bytes[]", "uint8", "bytes", "address[]", "uint256"}
+	type_arr := parse_types(t, names[:])
+	defer destroy_types(type_arr)
+	arena_buf := make([]u8, 1 * mem.Megabyte)
+	defer delete(arena_buf)
+	arena: mem.Arena
+	mem.arena_init(&arena, arena_buf)
+	arena_alloc := mem.arena_allocator(&arena)
+
+	rng: u64 = 0x7788_99aa_bbcc_ddee
+	for _ in 0 ..< 1000 {
+		s := rand_string_value(&rng, arena_alloc)
+		value_count := rand_len(&rng)
+		value_slices := make([][]u8, value_count, arena_alloc)
+		value_items := make([]abi.Abi_Value, value_count, arena_alloc)
+		for i in 0 ..< value_count {
+			value_slices[i] = rand_byte_slice(&rng, arena_alloc)
+			value_items[i] = abi.Val_Bytes{data = value_slices[i]}
+		}
+		total := mask_u256(random_u256(&rng), 8)
+		base := rand_byte_slice(&rng, arena_alloc)
+		addr_count := rand_len(&rng)
+		addrs := make([]types.Address, addr_count, arena_alloc)
+		addr_items := make([]abi.Abi_Value, addr_count, arena_alloc)
+		for i in 0 ..< addr_count {
+			fill_random_bytes(&rng, addrs[i][:])
+			addr_items[i] = abi.Val_Address{value = addrs[i]}
+		}
+		next_val := random_u256(&rng)
+		got, gerr := g_encode(s, value_slices, total, base, addrs, next_val)
+		vals := [6]abi.Abi_Value{
+			abi.Val_String{value = s},
+			abi.Val_Array{items = value_items},
+			abi.Val_Uint{value = total},
+			abi.Val_Bytes{data = base},
+			abi.Val_Array{items = addr_items},
+			abi.Val_Uint{value = next_val},
+		}
+		if !compare_and_free(
+			t, "clash dynamic", CLASH_DYN_SIG, type_arr, vals[:], got, gerr,
+		) {
+			return
+		}
+		mem.arena_free_all(&arena)
 	}
 }

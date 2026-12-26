@@ -61,125 +61,6 @@ emit_parse_helpers :: proc(g: ^Generator) {
 }
 
 @(private)
-emit_to_scalar :: proc(g: ^Generator, d: Desc, from: string) {
-	emit(g, "@(private, require_results)")
-	emitf(g, "%s :: proc(v: %s, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {", from, d.odin_type)
-	emit(g, "\t_ = allocator")
-	switch d.kind {
-	case .Uint:
-		emit(g, "\treturn abi.Val_Uint{value = v}, .None")
-	case .Int:
-		emit(g, "\treturn abi.Val_Int{value = v}, .None")
-	case .Address:
-		emit(g, "\treturn abi.Val_Address{value = v}, .None")
-	case .Bool:
-		emit(g, "\treturn abi.Val_Bool{value = v}, .None")
-	case .Fixed_Bytes, .Bytes, .String, .Fixed_Array, .Array, .Tuple:
-	}
-	emit(g, "}")
-}
-
-@(private)
-emit_to_fixed_bytes :: proc(g: ^Generator, d: Desc, from: string) {
-	emit(g, "@(private, require_results)")
-	emitf(g, "%s :: proc(v: %s, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {", from, d.odin_type)
-	emit(g, "\t_ = allocator")
-	emit(g, "\tout: [32]u8")
-	emitf(g, "\tfor i in 0 ..< %d {", d.fixed_len)
-	emit(g, "\t\tout[i] = v[i]")
-	emit(g, "\t}")
-	emitf(g, "\treturn abi.Val_Fixed_Bytes{data = out, len = %d}, .None", d.fixed_len)
-	emit(g, "}")
-}
-
-@(private)
-emit_to_bytes_or_string :: proc(g: ^Generator, d: Desc, from: string) {
-	emit(g, "@(private, require_results)")
-	emitf(g, "%s :: proc(v: %s, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {", from, d.odin_type)
-	emit(g, "\t_ = allocator")
-	if d.kind == .Bytes {
-		emit(g, "\treturn abi.Val_Bytes{data = v}, .None")
-	} else {
-		emit(g, "\treturn abi.Val_String{value = v}, .None")
-	}
-	emit(g, "}")
-}
-
-@(private)
-emit_to_array :: proc(g: ^Generator, d: Desc, from: string, child_to, child_free: string) {
-	len_expr := "len(v)"
-	upper := "len(v)"
-	if d.kind == .Fixed_Array {
-		len_expr = fmt_int(d.fixed_len, g.alloc)
-		upper = fmt_int(d.fixed_len, g.alloc)
-	}
-	emit(g, "@(private, require_results)")
-	emitf(g, "%s :: proc(v: %s, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {", from, d.odin_type)
-	emitf(g, "\titems, oerr := make([]abi.Abi_Value, %s, allocator)", len_expr)
-	emit(g, "\tif oerr != nil {")
-	emit(g, "\t\treturn {}, .Alloc_Failed")
-	emit(g, "\t}")
-	emitf(g, "\tfor i in 0 ..< %s {", upper)
-	emitf(g, "\t\titem, ierr := %s(v[i], allocator)", child_to)
-	emit(g, "\t\tif ierr != .None {")
-	emit(g, "\t\t\tfor k in 0 ..< i {")
-	emitf(g, "\t\t\t\t%s(&items[k], allocator)", child_free)
-	emit(g, "\t\t\t}")
-	emit(g, "\t\t\tdelete(items, allocator)")
-	emit(g, "\t\t\treturn {}, ierr")
-	emit(g, "\t\t}")
-	emit(g, "\t\titems[i] = item")
-	emit(g, "\t}")
-	emit(g, "\treturn abi.Val_Array{items = items}, .None")
-	emit(g, "}")
-}
-
-@(private)
-emit_to_tuple :: proc(g: ^Generator, d: Desc, from: string) {
-	emit(g, "@(private, require_results)")
-	emitf(g, "%s :: proc(v: %s, allocator := context.allocator) -> (abi.Abi_Value, abi.Error) {", from, d.odin_type)
-	emitf(g, "\tfields, oerr := make([]abi.Abi_Value, %d, allocator)", len(d.fields))
-	emit(g, "\tif oerr != nil {")
-	emit(g, "\t\treturn {}, .Alloc_Failed")
-	emit(g, "\t}")
-	for i := 0; i < len(d.fields); i += 1 {
-		field := d.fields[i]
-		child_to := helper_name(g, "to_abi", field.desc)
-		emitf(g, "\titem_%d, err_%d := %s(v.%s, allocator)", i, i, child_to, field.name)
-		emitf(g, "\tif err_%d != .None {", i)
-		for j := 0; j < i; j += 1 {
-			prior_free := helper_name(g, "free_borrowed", d.fields[j].desc)
-			emitf(g, "\t\t%s(&fields[%d], allocator)", prior_free, j)
-		}
-		emit(g, "\t\tdelete(fields, allocator)")
-		emitf(g, "\t\treturn {}, err_%d", i)
-		emit(g, "\t}")
-		emitf(g, "\tfields[%d] = item_%d", i, i)
-	}
-	emit(g, "\treturn abi.Val_Tuple{fields = fields}, .None")
-	emit(g, "}")
-}
-
-@(private)
-emit_to_abi :: proc(g: ^Generator, d: Desc) {
-	from := helper_name(g, "to_abi", d.id)
-	switch d.kind {
-	case .Uint, .Int, .Address, .Bool:
-		emit_to_scalar(g, d, from)
-	case .Fixed_Bytes:
-		emit_to_fixed_bytes(g, d, from)
-	case .Bytes, .String:
-		emit_to_bytes_or_string(g, d, from)
-	case .Fixed_Array, .Array:
-		child_to := helper_name(g, "to_abi", d.elem)
-		child_free := helper_name(g, "free_borrowed", d.elem)
-		emit_to_array(g, d, from, child_to, child_free)
-	case .Tuple:
-		emit_to_tuple(g, d, from)
-	}
-}
-
-@(private)
 emit_from_scalar :: proc(g: ^Generator, d: Desc, from: string) {
 	emit(g, "@(private, require_results)")
 	emitf(g, "%s :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (%s, abi.Error) {", from, d.odin_type)
@@ -400,56 +281,76 @@ emit_destroy :: proc(g: ^Generator, d: Desc) {
 }
 
 @(private)
-emit_free_borrowed :: proc(g: ^Generator, d: Desc) {
-	name := helper_name(g, "free_borrowed", d.id)
-	emit(g, "@(private)")
-	emitf(g, "%s :: proc(v: ^abi.Abi_Value, allocator := context.allocator) {", name)
-	switch d.kind {
-	case .Uint, .Int, .Address, .Bool, .Fixed_Bytes, .Bytes, .String:
-		emit(g, "\t_ = v")
-		emit(g, "\t_ = allocator")
-	case .Fixed_Array, .Array:
-		child_free := helper_name(g, "free_borrowed", d.elem)
-		emit(g, "\tcurrent := v^")
-		emit(g, "\tarr, ok := current.(abi.Val_Array)")
-		emit(g, "\tif !ok {")
-		emit(g, "\t\treturn")
-		emit(g, "\t}")
-		emit(g, "\tfor i in 0 ..< len(arr.items) {")
-		emitf(g, "\t\t%s(&arr.items[i], allocator)", child_free)
-		emit(g, "\t}")
-		emit(g, "\tif len(arr.items) > 0 {")
-		emit(g, "\t\tdelete(arr.items, allocator)")
-		emit(g, "\t}")
-		emit(g, "\tv^ = abi.Val_Uint{}")
-	case .Tuple:
-		emit(g, "\tcurrent := v^")
-		emit(g, "\ttup, ok := current.(abi.Val_Tuple)")
-		emit(g, "\tif !ok {")
-		emit(g, "\t\treturn")
-		emit(g, "\t}")
-		for i := 0; i < len(d.fields); i += 1 {
-			child_free := helper_name(g, "free_borrowed", d.fields[i].desc)
-			emitf(g, "\tif len(tup.fields) > %d {", i)
-			emitf(g, "\t\t%s(&tup.fields[%d], allocator)", child_free, i)
-			emit(g, "\t}")
-		}
-		emit(g, "\tif len(tup.fields) > 0 {")
-		emit(g, "\t\tdelete(tup.fields, allocator)")
-		emit(g, "\t}")
-		emit(g, "\tv^ = abi.Val_Uint{}")
+mark_destroy_reachable :: proc(g: ^Generator, id: int, need: []bool) {
+	if need[id] {
+		return
 	}
-	emit(g, "}")
+	need[id] = true
+	d := g.descs[id]
+	switch d.kind {
+	case .Fixed_Array, .Array:
+		mark_destroy_reachable(g, d.elem, need)
+	case .Tuple:
+		for field in d.fields {
+			mark_destroy_reachable(g, field.desc, need)
+		}
+	case .Uint, .Int, .Address, .Bool, .Fixed_Bytes, .Bytes, .String:
+	}
+}
+
+@(private)
+mark_from_reachable :: proc(g: ^Generator, id: int, need_from, need_destroy: []bool) {
+	if need_from[id] {
+		return
+	}
+	need_from[id] = true
+	d := g.descs[id]
+	switch d.kind {
+	case .Fixed_Array, .Array:
+		mark_from_reachable(g, d.elem, need_from, need_destroy)
+		mark_destroy_reachable(g, d.elem, need_destroy)
+	case .Tuple:
+		for field in d.fields {
+			mark_from_reachable(g, field.desc, need_from, need_destroy)
+		}
+		mark_destroy_reachable(g, id, need_destroy)
+	case .Uint, .Int, .Address, .Bool, .Fixed_Bytes, .Bytes, .String:
+	}
 }
 
 @(private, require_results)
 emit_all_helpers :: proc(g: ^Generator) -> abi.Error {
+	need_enc := make([]bool, len(g.descs), g.alloc)
+	need_from := make([]bool, len(g.descs), g.alloc)
+	need_destroy := make([]bool, len(g.descs), g.alloc)
+	for fn in g.fns {
+		for field in fn.inputs {
+			mark_enc_reachable(g, field.desc, need_enc)
+		}
+		if len(fn.outputs) == 1 {
+			mark_from_reachable(g, fn.outputs[0].desc, need_from, need_destroy)
+		} else if len(fn.outputs) > 1 {
+			mark_from_reachable(g, fn.result_desc, need_from, need_destroy)
+		}
+	}
+	for ev in g.events {
+		mark_from_reachable(g, ev.struct_desc, need_from, need_destroy)
+	}
+	for er in g.errs {
+		mark_from_reachable(g, er.struct_desc, need_from, need_destroy)
+	}
 	emit_parse_helpers(g)
 	for d in g.descs {
-		emit_to_abi(g, d)
-		emit_from_abi(g, d)
-		emit_destroy(g, d)
-		emit_free_borrowed(g, d)
+		if need_enc[d.id] {
+			emit_enc_size_helper(g, d)
+			emit_enc_write_helper(g, d)
+		}
+		if need_from[d.id] {
+			emit_from_abi(g, d)
+		}
+		if need_destroy[d.id] {
+			emit_destroy(g, d)
+		}
 	}
 	if g.failed {
 		return .Alloc_Failed

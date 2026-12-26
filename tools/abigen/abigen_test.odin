@@ -115,8 +115,35 @@ test_static_all_golden :: proc(t: ^testing.T) {
 	}
 	defer delete(want_bytes)
 	testing.expect(t, got == string(want_bytes), "generated output differs from golden file")
-	testing.expect(t, strings.contains(got, `return abi.encode_call("mixedDynamic(address,bytes)"`))
-	testing.expect(t, !strings.contains(got, `return abi.encode_call("transfer(address,uint256)"`))
+	testing.expect(t, !strings.contains(got, "abi.encode_call("))
+	testing.expect(t, !strings.contains(got, "_to_abi_"))
+	testing.expect(t, !strings.contains(got, "_free_borrowed_"))
+}
+
+@(test)
+test_dynamic_all_golden :: proc(t: ^testing.T) {
+	raw, ok := read_fixture("dynamic_all.abi.json")
+	testing.expect(t, ok, "fixture not found")
+	if !ok {
+		return
+	}
+	defer delete(raw)
+	got, gerr := generate_odin(raw, "staticgen", "Dyn", context.allocator)
+	testing.expect_value(t, gerr, abi.Error.None)
+	if gerr != .None {
+		return
+	}
+	defer delete(got)
+	want_bytes, found := read_fixture("dynamic_gen.odin.golden")
+	testing.expect(t, found, "golden fixture not found")
+	if !found {
+		return
+	}
+	defer delete(want_bytes)
+	testing.expect(t, got == string(want_bytes), "generated output differs from golden file")
+	testing.expect(t, !strings.contains(got, "abi.encode_call("))
+	testing.expect(t, !strings.contains(got, "_to_abi_"))
+	testing.expect(t, !strings.contains(got, "_free_borrowed_"))
 }
 
 @(test)

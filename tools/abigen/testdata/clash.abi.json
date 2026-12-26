@@ -1,1 +1,22 @@
-[{"type":"function","name":"f","stateMutability":"nonpayable","inputs":[{"name":"w","type":"uint96"},{"name":"out","type":"address"},{"name":"oerr","type":"bool"},{"name":"werr","type":"bytes4"},{"name":"derr","type":"uint8[2]"},{"name":"i_0","type":"int64[3]"},{"name":"fb","type":"bytes32"},{"name":"allocator","type":"uint256"},{"name":"abi","type":"uint256"},{"name":"types","type":"uint256"}],"outputs":[]}]
+[
+  {"type":"function","name":"f","stateMutability":"nonpayable","inputs":[
+    {"name":"w","type":"uint96"},
+    {"name":"out","type":"address"},
+    {"name":"oerr","type":"bool"},
+    {"name":"werr","type":"bytes4"},
+    {"name":"derr","type":"uint8[2]"},
+    {"name":"i_0","type":"int64[3]"},
+    {"name":"fb","type":"bytes32"},
+    {"name":"allocator","type":"uint256"},
+    {"name":"abi","type":"uint256"},
+    {"name":"types","type":"uint256"}
+  ],"outputs":[]},
+  {"type":"function","name":"g","stateMutability":"nonpayable","inputs":[
+    {"name":"type_strs","type":"string"},
+    {"name":"values","type":"bytes[]"},
+    {"name":"total","type":"uint8"},
+    {"name":"base","type":"bytes"},
+    {"name":"tail_pos","type":"address[]"},
+    {"name":"next","type":"uint256"}
+  ],"outputs":[]}
+]

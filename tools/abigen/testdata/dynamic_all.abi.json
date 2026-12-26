@@ -1,0 +1,30 @@
+[
+  {"type":"function","name":"strBytes","inputs":[
+    {"name":"s","type":"string"},
+    {"name":"b","type":"bytes"}
+  ],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"strings","inputs":[
+    {"name":"items","type":"string[]"}
+  ],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"bytesGrid","inputs":[
+    {"name":"rows","type":"bytes[][]"}
+  ],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"records","inputs":[
+    {"name":"entries","type":"tuple[]","components":[
+      {"name":"id","type":"uint256"},
+      {"name":"note","type":"string"}
+    ]}
+  ],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"nestedFixed","inputs":[
+    {"name":"pairs","type":"tuple[2]","components":[
+      {"name":"id","type":"uint256"},
+      {"name":"inner","type":"tuple","components":[
+        {"name":"data","type":"bytes"},
+        {"name":"owners","type":"address[]"}
+      ]}
+    ]}
+  ],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"uints","inputs":[
+    {"name":"values","type":"uint16[]"}
+  ],"outputs":[],"stateMutability":"pure"}
+]

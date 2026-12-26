@@ -76,6 +76,15 @@ GENERATOR_RESERVED :: [?]string{
 	"ok",
 	"arr",
 	"tup",
+	"total",
+	"next",
+	"sz",
+	"serr",
+	"n",
+	"base",
+	"base_pos",
+	"tail_pos",
+	"next_head",
 }
 
 @(private, require_results)
@@ -114,7 +123,9 @@ is_reserved_generator_name :: proc(name, helper_prefix: string) -> bool {
 		if has_numeric_suffix(rest, "_to_abi_") ||
 			has_numeric_suffix(rest, "_from_abi_") ||
 			has_numeric_suffix(rest, "_destroy_") ||
-			has_numeric_suffix(rest, "_free_borrowed_") {
+			has_numeric_suffix(rest, "_free_borrowed_") ||
+			has_numeric_suffix(rest, "_enc_size_") ||
+			has_numeric_suffix(rest, "_enc_write_") {
 			return true
 		}
 	}
