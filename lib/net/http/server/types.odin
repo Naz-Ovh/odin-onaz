@@ -29,7 +29,10 @@ Body_Proc :: proc(server: ^Server, req: ^Request, data: []u8, last: bool)
 // Writable_Proc resumes a handler after response_write returned
 // .Backpressure and the socket drained.
 Writable_Proc :: proc(server: ^Server, req: ^Request)
-// Aborted_Proc is called if the connection closes before response_end.
+// Aborted_Proc is called once when the engine ends a request its handler has not finished: a
+// rejected body (400 or 413), a client that left, or a closed connection. No other callback of
+// the request follows and the handler must not answer. It may run inside a callback of the same
+// request, for example when a send fails. server_destroy does not call it.
 Aborted_Proc :: proc(server: ^Server, req: ^Request)
 
 Handler :: struct {

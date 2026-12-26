@@ -265,9 +265,10 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	if !last {
 		return
 	}
+	// Detached first: a failed send aborts the request inside dispatch, which must not free the slot.
+	req.user_data = nil
 	dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:])
 	worker_pending_release(w, p)
-	req.user_data = nil
 }
 
 @(private)

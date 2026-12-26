@@ -41,6 +41,12 @@ connections retain no request-sized state.
   constants; a negative timeout disables that timer. Timeouts use the
   loop's 4-second sweep ticks (seconds round up).
 - `Handler{user_data, on_request, on_body, on_writable, on_aborted}`.
+  `on_aborted` fires once for a request whose `on_request` ran and which the
+  engine ends before the handler finished it: a rejected body (400 or 413), a
+  client that left, or a closed connection. No callback of that request
+  follows, and the handler must not answer. It can run inside a callback of
+  the same request, such as when a send fails. It never fires after the
+  handler ended the response, and `server_destroy` does not call it.
 - `Request{server, sock, method, target, path, query, minor_version,
   headers, content_length, chunked, keep_alive, expect_continue, upgrade,
   is_head, user_data, resp}`. The string/header views are zero-copy and
@@ -137,7 +143,8 @@ Linux loopback tests (real TCP) cover:
 - slowloris header timeout (408) and idle keep-alive timeout;
 - Expect: 100-continue;
 - delayed async response through `loop_defer`;
-- client disconnect mid-response (`on_aborted`);
+- client disconnect mid-response and mid-body, and rejected bodies
+  (`on_aborted`);
 - router exact/wildcard, 404/405 Allow, HEAD fallback;
 - large fixed-length and chunked streamed responses with `on_writable` resume;
 - `response_send_file`: multi-megabyte 200 streaming with SHA-256 and byte

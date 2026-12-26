@@ -330,20 +330,32 @@ reject_request :: proc (c: ^Conn_State, code: int) {
 		return
 	}
 	cancel_timer(c)
-	if x := c.extra; x != nil && x.resp.active && !x.resp.started && !x.resp.ended {
-		x.resp.close_after = true
-		if response_send(x.req.resp, code, nil) {
-			return
+	if x := c.extra; x != nil && x.resp.active && !x.resp.ended {
+		// A half-sent answer can only be cut off; conn_close tells the handler.
+		if x.resp.started {
+			loop.close(&c.server.lp, c.sock)
+		} else {
+			reject_unanswered(c, x, code)
 		}
-		if c.closed {
-			return
-		}
-	}
-	if x := c.extra; x != nil && x.resp.active && x.resp.started && !x.resp.ended {
-		loop.close(&c.server.lp, c.sock)
 		return
 	}
 	send_error_close(c, code)
+}
+
+// reject_unanswered answers for the handler, then tells it the request is over.
+@(private)
+reject_unanswered :: proc (c: ^Conn_State, x: ^Conn_Extra, code: int) {
+	// Detaching first stops every later callback, including a second abort from conn_close.
+	on_aborted := x.handler.on_aborted
+	x.handler = {}
+	x.resp.close_after = true
+	if !response_send(x.req.resp, code, nil) && !c.closed {
+		loop.close(&c.server.lp, c.sock)
+	}
+	// Pooled extras outlive a close, so the request is still readable here.
+	if on_aborted != nil {
+		on_aborted(c.server, &x.req)
+	}
 }
 
 @(private)
@@ -392,6 +404,10 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 	cancel_timer(c)
 	if x := c.extra; x != nil {
 		if x.resp.active && !x.resp.ended {
+			// A body that can no longer complete: close now, and conn_close tells the handler.
+			if !x.body_complete {
+				loop.close(l, s)
+			}
 			return
 		}
 		if len(x.resp.pending) > 0 {
