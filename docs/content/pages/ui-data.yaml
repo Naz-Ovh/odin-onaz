@@ -43,14 +43,15 @@ blocks:
       - "The selected int is -1 for none. changed means it was written. activated fires on Enter or Space. button and clicks describe the press behind the change."
       - "Options: row_height (default 28 logical px), selection, sel_marker_w and the shared ones. table adds sort_col, sort_desc, rich_cell and flat."
       - "Table_Column: title, width, min_width (default 48), align, sortable, stretch and grow. Stretch columns share the leftover width by grow and never go below min_width."
-      - "A header click sorts, and the same column flips the direction. Dragging a header divider resizes the column on its left. sort_col < 0 means unsorted."
+      - "A header click sorts, and the same column flips the direction. Dragging a header divider resizes the column on its left. sort_col is a Maybe(int): leave it out, or pass -1, for unsorted."
       - "The wheel and the slim scrollbar scroll, Up, Down, Home and End move the selection, and wide content scrolls sideways."
       - "Selected rows: style.bg replaces the theme tint, style.ink the text ink, and style.border adds a left marker sel_marker_w px wide."
   - h2: "Multi-select"
   - p: >-
       Set opts.selection to a ui.Selection_Iface. Ctrl+click toggles, Shift+click
-      selects a range, Ctrl+A selects all and results report sel_changed.
-      ui.Bitset_Sel is a ready-made one over your own bits.
+      selects a range, Ctrl+A selects all and results report sel_changed. A right
+      click on a selected row keeps the selection; on another row it selects
+      that row. ui.Bitset_Sel is a ready-made one over your own bits.
   - code:
       lang: odin
       title: "Bitset selection"

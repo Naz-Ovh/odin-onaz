@@ -27,7 +27,7 @@ blocks:
       - "gap and pad are logical px, Maybe(i32): omitted means the theme's (8 and 8), 0 is a real zero."
       - "min_width reserves logical px including padding. grow shares leftover space. align is Stretch, Start, Center or End on the cross axis."
       - "row and column paint theme.surface behind their children. transparent = true shows the parent instead."
-      - "spacer(c, {grow = 1}) pushes the next items to the far end."
+      - "spacer(c, {grow = 1}) pushes the next items to the far end. Its size counts along the container's main axis only."
   - h2: "Boxes: container, card, group_box"
   - code:
       lang: odin

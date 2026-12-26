@@ -211,9 +211,9 @@ separator :: proc(ctx: ^Context, opts := Separator_Opts{}, loc := #caller_locati
 	n.s_vertical = opts.vertical
 }
 
-// spacer reserves size logical px on both axes (the container
-// main axis consumes it; the cross axis stretches or aligns as
-// usual), or expands from zero via grow. It never takes focus.
+// spacer reserves size logical px along its container's main axis
+// (the cross axis stretches or aligns as usual), or expands from
+// zero via grow. It never takes focus.
 spacer :: proc(ctx: ^Context, opts := Spacer_Opts{}, loc := #caller_location) {
 	_, n := stage_leaf(ctx, opts.common, .Spacer, "", loc)
 	if n == nil {
@@ -274,11 +274,26 @@ measure_separator_node :: proc(ctx: ^Context, n: ^Node) {
 }
 
 // measure_spacer_node sizes the spacer at size logical px (scaled)
-// on both axes; zero size with grow expands beyond it.
+// along the parent's main axis; a parent without one (grid, center,
+// stack, split pane, tabs) gets it on both axes.
 measure_spacer_node :: proc(ctx: ^Context, n: ^Node) {
 	sz := scale_px(ctx, max(0, n.s_size))
-	n.pref_w, n.min_w = sz, sz
-	n.pref_h, n.min_h = sz, sz
+	w, h := sz, sz
+	p := &ctx.nodes[n.s_parent]
+	#partial switch p.kind {
+	case .Row, .Settings_Row:
+		h = 0
+	case .Root, .Column, .Scroll_Area, .Card, .Group_Box, .Settings_Card, .Collapsing_Header:
+		w = 0
+	case .Container, .Button_Group:
+		if p.s_vertical {
+			w = 0
+		} else {
+			h = 0
+		}
+	}
+	n.pref_w, n.min_w = w, w
+	n.pref_h, n.min_h = h, h
 }
 
 // Slider_Geom is the one geometry shared by slider painting and

@@ -49,7 +49,7 @@ anim_scroll_max :: proc(ctx: ^Context, n: ^Node) -> (max_x: i32, max_y: i32) {
 	case .Scroll_Area:
 		return max(0, sat_i32(i64(n.content_w) - i64(n.c_rect.w))),
 			max(0, sat_i32(i64(n.content_h) - i64(n.c_rect.h)))
-	case .List, .Table:
+	case .List, .Table, .Tree_View:
 		return h_max_scroll(ctx, n), lt_max_scroll(ctx, n)
 	case:
 		return 0, 0

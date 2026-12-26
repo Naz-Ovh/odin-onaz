@@ -4,14 +4,15 @@
 package ui
 
 // icon_button reports an activating release, like button. tooltip
-// is the accessible name. opts.pressed paints the pressed fill.
+// is the accessible name unless opts.name is set. opts.pressed
+// paints the pressed fill.
 icon_button :: proc(ctx: ^Context, icon: Icon_Ref, tooltip: string, opts := Icon_Button_Opts{}, loc := #caller_location) -> (clicked: bool) {
 	idx, n := resolve_at(ctx, opts.common, .Icon_Button, loc)
 	if n == nil {
 		return false
 	}
 	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
-	if failed(ctx, set_props(ctx, n, "", tooltip, opts.disabled, !opts.hidden, opts.grow, opts.align), loc) {
+	if failed(ctx, set_props(ctx, n, "", opts.name if len(opts.name) > 0 else tooltip, opts.disabled, !opts.hidden, opts.grow, opts.align), loc) {
 		return false
 	}
 	set_node_style(ctx, n, opts.style)

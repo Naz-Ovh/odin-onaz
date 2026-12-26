@@ -270,11 +270,21 @@ lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	return true
 }
 
+// POINTER_SECONDARY is the button code of the context (right) button.
+@(private)
+POINTER_SECONDARY :: 3
+
+// lt_pointer_select applies a press on row to the cursor and the selection.
 lt_pointer_select :: proc(ctx: ^Context, n: ^Node, row: i32, mods: Modifiers) {
 	if n.c_sel.contains == nil {
 		_ = lt_set_sel_committed(ctx, n, row)
 		n.c_min_second = row
 		n.s_min_second = row
+		return
+	}
+	// A context click keeps a selection that already holds its row.
+	if ctx.capture_button == POINTER_SECONDARY && sel_contains(n.c_sel, int(row)) {
+		_ = lt_set_sel_committed(ctx, n, row)
 		return
 	}
 	ctrl := .Ctrl in mods

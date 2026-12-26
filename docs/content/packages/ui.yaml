@@ -39,7 +39,7 @@ api:
     sig: "context_reset :: proc(ctx: ^Context)"
     brief: "Clears the tree and interaction state and keeps the bound storage."
     details: >-
-      Every outstanding Node_Handle becomes invalid.
+      Every outstanding Node_Handle becomes invalid. Registered shortcuts are dropped. The context is ready for the next frame_begin.
     example: |
       ui.context_reset(&c)
   - name: "frame_begin"
@@ -285,7 +285,7 @@ api:
     sig: "spacer :: proc(ctx: ^Context, opts := Spacer_Opts{}, loc := #caller_location)"
     brief: "Adds empty space."
     details: >-
-      size is in logical pixels; grow takes the free space.
+      size is in logical pixels along the parent's main axis; grow takes the free space. In a parent without a main axis (grid, center, stack, split_pane, tabs) size applies to both axes.
     example: |
       ui.spacer(&c, {grow = 1})
   - name: "progress"
@@ -508,7 +508,7 @@ api:
     sig: "table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: ^int, user: rawptr, get_cell: Table_Cell_Fn, opts := Table_Opts{}, loc := #caller_location) -> (res: Table_Result)"
     brief: "Draws a virtualized table with sortable and resizable columns."
     details: >-
-      columns, callbacks and user must stay valid until frame_end. The app owns sort order and column widths: apply Table_Result.sort_col, sort_desc and new_col_width. sort_col -1 is unsorted; 0 marks the first column. rich_cell draws structured cells.
+      columns, callbacks and user must stay valid until frame_end. The app owns sort order and column widths: apply Table_Result.sort_col, sort_desc and new_col_width. sort_col is a Maybe(int): nil (the zero value) or -1 is unsorted and 0 marks the first column. Table_Result.sort_col is -1 when unsorted. rich_cell draws structured cells.
     example: |
       res := ui.table(&c, columns, len(rows), &chosen, &rows, get_cell, {sort_col = sort_col, sort_desc = sort_desc, grow = 1})
       if res.sort_changed { sort_col, sort_desc = res.sort_col, res.sort_desc }

@@ -716,7 +716,7 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 		}
 		return finish(s, false, -1, 0, 1), true
 	case .Tab:
-		advance(s, -1 if e.shift else 1)
+		advance(s, -1 if .Shift in ui.mods_of(e) else 1)
 	case .Down:
 		advance(s, 1)
 	case .Up:

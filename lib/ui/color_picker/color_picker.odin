@@ -584,10 +584,11 @@ input_up :: proc(s: ^State, e: ui.Pointer_Up, cfg: Config) -> Result {
 }
 
 input_key :: proc(s: ^State, e: ui.Key) -> Result {
-	if !s.focused || !e.down || e.ctrl || e.alt {
+	mods := ui.mods_of(e)
+	if !s.focused || !e.down || .Ctrl in mods || .Alt in mods {
 		return {}
 	}
-	step: f32 = 0.1 if e.shift else 0.01
+	step: f32 = 0.1 if .Shift in mods else 0.01
 	old := normalize_hsva(s.hsva)
 	n := old
 	switch e.code {

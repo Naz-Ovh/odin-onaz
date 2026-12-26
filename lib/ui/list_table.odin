@@ -15,7 +15,7 @@ package ui
 // the row text (a view of buf or of caller-owned storage).
 List_Row_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 
-// List_Opts: row_height is logical px (<= 0 means 24). Of style, only these count
+// List_Opts: row_height is logical px (<= 0 means 28). Of style, only these count
 // (paint_table.odin): bg (cursor row, 0 = theme.accent), ink (its text, 0 =
 // accent_text, or normal ink when bg is set), border (left marker, 0 = none),
 // font_size and font_weight (cells) and radius (outer border). sel_marker_w is
@@ -65,14 +65,14 @@ Table_Column :: struct {
 // Table_Cell_Fn fills up to len(buf) bytes for (row, col).
 Table_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string
 
-// Table_Opts: row_height <= 0 defaults to 24 logical px;
-// sort_col < 0 means unsorted. style is as List_Opts.
+// Table_Opts: row_height <= 0 defaults to 28 logical px;
+// sort_col nil (or < 0) means unsorted. style is as List_Opts.
 Table_Opts :: struct {
 	using common: Common_Opts,
 	rich_cell:    Table_Rich_Cell_Fn, // UIM M1; nil keeps text cells
 	row_height:   i32,
 	selection:    Selection_Iface,
-	sort_col:     int,
+	sort_col:     Maybe(int),
 	sort_desc:    bool,
 	sel_marker_w: i32,
 	// flat omits the outer table border and header vertical
@@ -329,8 +329,8 @@ table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: 
 		ctx.redraw_due = true
 	}
 	p_col: i32 = -1
-	if opts.sort_col >= 0 && i64(opts.sort_col) < i64(count) {
-		p_col = i32(opts.sort_col)
+	if col, sorted := opts.sort_col.?; sorted && col >= 0 && i64(col) < i64(count) {
+		p_col = i32(col)
 	}
 	p_desc := opts.sort_desc && p_col >= 0
 	sort_wins := n.pending_sort_set && !n.staged_new && !opts.disabled && !opts.hidden

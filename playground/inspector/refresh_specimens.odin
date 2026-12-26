@@ -144,7 +144,7 @@ refresh_tree_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> ui.Tab
 specimen_refresh_tree :: proc(s: ^State) {
 	ui.label(&s.ctx, "Files (check tree)", {muted = true})
 	none := -1
-	res := ui.table(&s.ctx, refresh_tree_cols[:], 4, &none, s, nil, {id = "r-tree", rich_cell = refresh_tree_cell, row_height = 28, sort_col = -1, style = {height = 26 + 4 * 28}})
+	res := ui.table(&s.ctx, refresh_tree_cols[:], 4, &none, s, nil, {id = "r-tree", rich_cell = refresh_tree_cell, row_height = 28, style = {height = 26 + 4 * 28}})
 	if r := res.cell_clicked_row; r >= 0 && r < 4 {
 		#partial switch res.cell_part {
 		case .Check:

@@ -585,6 +585,7 @@ context_reset :: proc(ctx: ^Context) {
 	a11y_prev_pool := ctx.a11y_prev
 	a11y_changes_pool := ctx.a11y_changes
 	a11y_overrides_pool := ctx.a11y_overrides
+	tree_cbs := ctx.tree_cbs
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
@@ -623,5 +624,10 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.drag_col = -1
 	ctx.last_click_idx = -1
 	ctx.wheel_last_node = -1
+	ctx.tree_cbs = tree_cbs
+	for &e in ctx.tree_cbs {
+		e = {}
+	}
 	init_slab(ctx)
+	ctx.initialized = true
 }

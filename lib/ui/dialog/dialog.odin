@@ -492,7 +492,7 @@ input_key :: proc(s: ^State, e: ui.Key) -> Result {
 	case .Escape:
 		return finish(s, .Escape, 0, 1)
 	case .Tab:
-		if advance_focus(s, -1 if e.shift else 1) {
+		if advance_focus(s, -1 if .Shift in ui.mods_of(e) else 1) {
 			return Result{handled = true}
 		}
 	case .Enter, .Space:

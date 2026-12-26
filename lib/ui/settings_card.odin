@@ -63,6 +63,16 @@ settings_row :: proc(ctx: ^Context, title: string, hint: string, opts := Setting
 	if failed(ctx, set_props(ctx, n, title, name, opts.disabled, !opts.hidden, opts.grow, opts.align, false), loc) {
 		return
 	}
+	// An explicit accessible name, for snapshots without the override pool.
+	s_name := ""
+	if len(opts.name) > 0 {
+		perr: Error
+		s_name, perr = pack_string(ctx, opts.name)
+		if failed(ctx, perr, loc) {
+			return
+		}
+	}
+	n.s_ph = s_name
 	set_node_style(ctx, n, opts.style)
 	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
 	if gap != n.c_gap || pad != n.c_pad {

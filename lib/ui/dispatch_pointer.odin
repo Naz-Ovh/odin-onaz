@@ -29,7 +29,7 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 	case Pointer_Wheel:
 		handled = on_pointer_wheel(ctx, e)
 	case Key:
-		handled = on_key(ctx, e)
+		handled = on_key(ctx, key_normalized(e))
 	case Text_Input:
 		handled = on_text_input(ctx, e)
 	case Ime_Preedit:

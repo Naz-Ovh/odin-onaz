@@ -23,6 +23,19 @@ mods_of :: proc(e: Key) -> Modifiers {
 	return m
 }
 
+// key_normalized fills both modifier spellings of e from their union,
+// so no later reader depends on which one the host filled.
+@(private, require_results)
+key_normalized :: proc(e: Key) -> Key {
+	k := e
+	k.mods = mods_of(e)
+	k.shift = .Shift in k.mods
+	k.ctrl = .Ctrl in k.mods
+	k.alt = .Alt in k.mods
+	k.meta = .Meta in k.mods
+	return k
+}
+
 // mods_empty reports whether e carries no modifiers in either
 // spelling (plain keys eligible for overlay navigation etc.).
 mods_empty :: proc(e: Key) -> bool {

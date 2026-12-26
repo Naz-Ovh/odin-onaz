@@ -154,13 +154,18 @@ a11y_name_desc :: proc(ctx: ^Context, n: ^Node, ov_name: string, ov_desc: string
 	desc = ov_desc
 	switch n.kind {
 	case .Label, .Checkbox, .Toggle, .Radio, .Toggle_Switch, .Nav_Row, .Chip, .Spinner, .Card, .Group_Box, .Settings_Row, .Collapsing_Header:
-		name = n.c_text
-		if n.kind == .Settings_Row && len(desc) == 0 && n.c_name != n.c_text {
-			desc = n.c_name // settings_row packs its hint into the name slot
+		// The name slot holds opts.name, else the text. settings_row
+		// keeps its hint there and opts.name in the placeholder slot.
+		name = n.c_name
+		if n.kind == .Settings_Row {
+			name = n.c_ph if len(n.c_ph) > 0 else n.c_text
+			if len(desc) == 0 && n.c_name != n.c_text {
+				desc = n.c_name
+			}
 		}
 	case .Button:
-		name = n.c_text
-		if n.c_value && len(n.c_ph) > 0 {
+		name = n.c_name
+		if n.c_value && len(n.c_ph) > 0 && n.c_name == n.c_text {
 			name = n.c_ph // loading label while loading (see loading_picker)
 		}
 	case .Icon_Button, .Image:
