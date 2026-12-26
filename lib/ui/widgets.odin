@@ -349,6 +349,9 @@ checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := C
 	if out != n.c_value {
 		n.prop_changed = true
 	}
+	if !n.staged_new && (out || opts.indeterminate) != (n.c_value || n.c_indet) {
+		anim_hold(ctx, idx)
+	}
 	return out, nil
 }
 
@@ -383,6 +386,9 @@ progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) 
 	n.s_frac = f
 	if f != n.c_frac {
 		n.prop_changed = true
+		if !n.staged_new && !n.c_prog_indet && !opts.indeterminate {
+			anim_hold(ctx, idx)
+		}
 	}
 	return nil
 }

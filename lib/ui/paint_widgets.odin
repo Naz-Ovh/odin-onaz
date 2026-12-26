@@ -269,13 +269,14 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.c_disabled {
 		dl.fill_rounded_rect(ctx.dl, brect, rad, disabled_bg_of(ctx))
 		paint_border(ctx, brect, rad, ctx.theme.border, ctx.theme.border)
-	} else if n.c_value || n.c_indet {
-		dl.fill_rounded_rect(ctx.dl, brect, rad, ctx.theme.accent)
-		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else {
-		dl.fill_rounded_rect(ctx.dl, brect, rad, ctx.theme.surface)
+		// blend_color returns the end colours exactly at 0 and 1.
+		on_t := anim_value_t(ctx, n)
+		dl.fill_rounded_rect(ctx.dl, brect, rad, blend_color(ctx.theme.surface, ctx.theme.accent, on_t))
 		outline := theme.control_outline_of(ctx.theme)
-		paint_border(ctx, brect, rad, outline, outline)
+		main_col := blend_color(outline, ctx.theme.accent, on_t)
+		bottom_col := blend_color(outline, shade(ctx.theme.accent, 7, 10), on_t)
+		paint_border(ctx, brect, rad, main_col, bottom_col)
 	}
 	if n.c_indet {
 		// Tri-state dash: a crisp horizontal bar across the
@@ -324,7 +325,8 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 		paint_progress_indeterminate(ctx, n, bar)
 		return
 	}
-	fw := i32(f32(bar.w) * n.c_frac)
+	// The painted fraction slides; a11y reads the real c_frac.
+	fw := i32(f32(bar.w) * clamp(anim_value_t(ctx, n), 0, 1))
 	if fw > 0 {
 		fr := bar
 		fr.w = fw

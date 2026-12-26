@@ -202,6 +202,7 @@ Node :: struct {
 	pending_tab: i32,
 	pending_button:  i8, // activating pointer button (set_pending_click)
 	pending_clicks:  u8, // click count of that activation
+	anim_slot:       u16, // animation pool slot + 1, 0 = none (fills padding)
 	pending_ratio_val: f32,
 
 	// Scroll offsets (committed; staged clamp lands here at commit).

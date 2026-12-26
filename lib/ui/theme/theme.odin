@@ -4,6 +4,7 @@
 package theme
 
 import "onaz:gfx/canvas"
+import "onaz:ui/motion"
 
 // Theme holds every colour and size the widgets read. Colours are
 // premultiplied canvas.Color values; sizes are i32 logical pixels.
@@ -51,6 +52,8 @@ Theme :: struct {
 	// light border_bottom tone; init_dark with a tone meeting
 	// 3:1 against the dark surfaces it sits on.
 	control_outline:                    canvas.Color,
+	// Animation shape and times; zero is the default style.
+	motion:                             motion.Set,
 }
 
 @(private)

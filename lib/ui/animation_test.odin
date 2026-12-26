@@ -8,6 +8,7 @@ package ui
 
 import "core:testing"
 import "onaz:gfx/canvas"
+import "onaz:ui/motion"
 
 // rig_anim_enable rebinds the rig context with a side pool.
 rig_anim_enable :: proc(t: ^testing.T, r: ^Rig, reduced: bool) {
@@ -84,12 +85,12 @@ test_anim_hover_fade_and_wake_deadline :: proc(t: ^testing.T) {
 	testing.expect_value(t, anim_px(r, sx, sy), u32(r.theme.surface))
 	at, active := context_next_frame_at(&r.ctx)
 	testing.expect(t, active && at == 1000 + ANIM_FRAME_MS, "hover fade reports next frame capped at cadence")
-	anim_frame(t, r, 1060, anim_btn_draw)
-	want_mid := blend_color(r.theme.surface, r.theme.hover, anim_ease_out_cubic(0.5))
+	anim_frame(t, r, 1045, anim_btn_draw)
+	want_mid := blend_color(r.theme.surface, r.theme.hover, motion.progress({}, 0.5))
 	testing.expect_value(t, anim_px(r, sx, sy), u32(want_mid))
 	at2, active2 := context_next_frame_at(&r.ctx)
-	testing.expect(t, active2 && at2 == 1060 + ANIM_FRAME_MS, "mid-fade wake at cadence")
-	anim_frame(t, r, 1120, anim_btn_draw)
+	testing.expect(t, active2 && at2 == 1045 + ANIM_FRAME_MS, "mid-fade wake at cadence")
+	anim_frame(t, r, 1090, anim_btn_draw)
 	testing.expect_value(t, anim_px(r, sx, sy), u32(r.theme.hover))
 	_, active3 := context_next_frame_at(&r.ctx)
 	testing.expect(t, !active3, "settled fade asks for no wake")
@@ -165,14 +166,14 @@ test_anim_switch_knob_slide :: proc(t: ^testing.T) {
 	idx := find_id(&r.ctx, "atgl")
 	testing.expect(t, idx >= 0, "toggle exists")
 	n := &r.ctx.nodes[idx]
-	testing.expect_value(t, anim_switch_t(&r.ctx, n), f32(0))
+	testing.expect_value(t, anim_value_t(&r.ctx, n), f32(0))
 	anim_tog_on = true
 	anim_frame(t, r, 1000, anim_toggle_draw)
-	testing.expect_value(t, anim_switch_t(&r.ctx, n), f32(0))
-	anim_frame(t, r, 1090, anim_toggle_draw)
-	testing.expect_value(t, anim_switch_t(&r.ctx, n), anim_ease_out_cubic(0.5))
-	anim_frame(t, r, 1180, anim_toggle_draw)
-	testing.expect_value(t, anim_switch_t(&r.ctx, n), f32(1))
+	testing.expect_value(t, anim_value_t(&r.ctx, n), f32(0))
+	anim_frame(t, r, 1070, anim_toggle_draw)
+	testing.expect_value(t, anim_value_t(&r.ctx, n), motion.progress({}, 0.5))
+	anim_frame(t, r, 1140, anim_toggle_draw)
+	testing.expect_value(t, anim_value_t(&r.ctx, n), f32(1))
 	track, _ := toggle_track_geom(&r.ctx, n)
 	inset := scale_px(&r.ctx, 2)
 	knob_d := track.h - 2 * inset
@@ -198,7 +199,7 @@ test_anim_focus_ring_fade :: proc(t: ^testing.T) {
 	sy := rect.y - 1
 	anim_frame(t, r, 1000, anim_btn_draw)
 	testing.expect_value(t, anim_px(r, sx, sy), u32(r.theme.surface))
-	anim_frame(t, r, 1160, anim_btn_draw)
+	anim_frame(t, r, 1090, anim_btn_draw)
 	testing.expect_value(t, anim_px(r, sx, sy), u32(r.theme.focus))
 }
 

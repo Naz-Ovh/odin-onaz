@@ -36,7 +36,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 	track, radius := toggle_track_geom(ctx, n)
 	if track.w > 0 && track.h > 0 {
 		bw := max(1, scale_px(ctx, 1))
-		switch_t := anim_switch_t(ctx, n)
+		switch_t := anim_value_t(ctx, n)
 		fill: canvas.Color
 		if n.c_disabled {
 			fill = disabled_bg_of(ctx)
@@ -64,7 +64,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		kx_left := f32(track.x + inset)
 		kx_right := f32(track.x + track.w - inset - knob_d)
-		kx := kx_left + (kx_right - kx_left) * anim_switch_t(ctx, n)
+		kx := kx_left + (kx_right - kx_left) * anim_value_t(ctx, n)
 		kcx := kx + f32(knob_d) / 2
 		kcy := f32(track.y) + f32(track.h) / 2
 		kr := f32(knob_d) / 2
@@ -72,7 +72,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if n.c_disabled {
 			knob_fill = ctx.theme.disabled
 		} else {
-			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_switch_t(ctx, n))
+			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_value_t(ctx, n))
 		}
 		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
 		stroke_r := kr - f32(bw) / 2
@@ -119,6 +119,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if d > 0 {
 		bw := max(1, scale_px(ctx, 1))
 		fill := ctx.theme.surface
+		on_t := anim_value_t(ctx, n)
 		if n.c_disabled {
 			fill = disabled_bg_of(ctx)
 		} else if n.pressed {
@@ -130,20 +131,20 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 		stroke_col := theme.control_outline_of(ctx.theme)
 		if n.c_disabled {
 			stroke_col = ctx.theme.border
-		} else if n.c_value {
-			stroke_col = ctx.theme.accent
+		} else {
+			stroke_col = blend_color(stroke_col, ctx.theme.accent, on_t)
 		}
 		stroke_r := r - f32(bw) / 2
 		if stroke_r > 0 {
 			dl.stroke_circle(ctx.dl, cx, cy, stroke_r, f32(bw), stroke_col)
 		}
-		if n.c_value {
+		if on_t > 0 {
 			dot_r := f32(scale_px(ctx, 4))
 			if dot_r >= r {
 				dot_r = r / 2
 			}
 			if dot_r > 0 {
-				dot_col := ctx.theme.accent
+				dot_col := blend_color(fill, ctx.theme.accent, on_t)
 				if n.c_disabled {
 					dot_col = ctx.theme.disabled
 				}

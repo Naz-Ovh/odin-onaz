@@ -287,7 +287,7 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else {
 			off_fill := anim_state_color(ctx, n, theme.line_strong_of(ctx.theme), tint(theme.line_strong_of(ctx.theme), 10), ctx.theme.pressed)
 			on_fill := anim_state_color(ctx, n, ctx.theme.accent, theme.accent_hover_of(ctx.theme), shade(ctx.theme.accent, 85, 100))
-			fill = blend_color(off_fill, on_fill, anim_switch_t(ctx, n))
+			fill = blend_color(off_fill, on_fill, anim_value_t(ctx, n))
 		}
 		if u32(n.c_style.bg) != 0 && !n.c_disabled {
 			// A style bg fills the node rect in paint_node; the
@@ -308,7 +308,7 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		kx_left := f32(track.x + scale_px(ctx, 3))
 		kx_right := f32(track.x + track.w - scale_px(ctx, 3) - knob_d)
-		kx := kx_left + (kx_right - kx_left) * anim_switch_t(ctx, n)
+		kx := kx_left + (kx_right - kx_left) * anim_value_t(ctx, n)
 		kcx := kx + f32(knob_d) / 2
 		kcy := f32(track.y) + f32(track.h) / 2
 		kr := f32(knob_d) / 2
@@ -316,7 +316,7 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if n.c_disabled {
 			knob_fill = ctx.theme.disabled
 		} else {
-			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_switch_t(ctx, n))
+			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_value_t(ctx, n))
 		}
 		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
 	}

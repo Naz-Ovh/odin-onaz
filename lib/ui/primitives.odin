@@ -428,6 +428,9 @@ toggle_switch :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: 
 	n.s_value = out
 	if out != n.c_value {
 		n.prop_changed = true
+		if !n.staged_new {
+			anim_hold(ctx, idx)
+		}
 	}
 	return changed, nil
 }

@@ -167,6 +167,9 @@ toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_
 	n.s_value = out
 	if out != n.c_value {
 		n.prop_changed = true
+		if !n.staged_new {
+			anim_hold(ctx, idx)
+		}
 	}
 	return changed, nil
 }
@@ -197,6 +200,9 @@ radio :: proc(ctx: ^Context, id: string, label: string, selected: bool, opts: Ra
 	n.s_value = selected_now
 	if selected_now != n.c_value {
 		n.prop_changed = true
+		if !n.staged_new {
+			anim_hold(ctx, idx)
+		}
 	}
 	return selected_now, nil
 }
