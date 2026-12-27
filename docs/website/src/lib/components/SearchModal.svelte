@@ -1,70 +1,111 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { searchEntries, searchEntryHref, searchEntryPath } from '$lib/docs';
-	import type { SearchEntry } from '$lib/docs';
+	import type { SearchShort } from '$lib/data';
+	import { renderInline } from '$lib/inline';
 	import Icon from './Icon.svelte';
 
+	let {
+		open = $bindable(false),
+		part = ''
+	}: { open?: boolean; part?: string } = $props();
+
 	interface Result {
-		entry: SearchEntry;
+		entry: SearchShort;
 		href: string;
-		pathLabel: string;
 	}
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
 	let query = $state('');
 	let activeIndex = $state(0);
 	let inputEl: HTMLInputElement | undefined = $state();
 	let resultsEl: HTMLDivElement | undefined = $state();
+	let entries = $state<SearchShort[]>([]);
+	let loaded = $state(false);
+	let loadError = $state(false);
 
-	function buildResults(entries: SearchEntry[]): Result[] {
-		return entries.map((entry) => ({
-			entry,
-			href: searchEntryHref(entry),
-			pathLabel: searchEntryPath(entry)
-		}));
+	// One cached list per part. A failed load is removed again, so the next open tries again.
+	const cache = new Map<string, SearchShort[]>();
+
+	function hrefFor(entry: SearchShort): string {
+		if (entry.k === 'symbol') {
+			const anchor = entry.t.slice(entry.t.lastIndexOf('.') + 1);
+			return `${entry.p}#${anchor}`;
+		}
+		return entry.p;
 	}
 
-	const allResults = buildResults(searchEntries);
+	async function loadEntries(): Promise<void> {
+		const key = part || 'docs';
+		const hit = cache.get(key);
+		if (hit) {
+			entries = hit;
+			loaded = true;
+			loadError = false;
+			return;
+		}
+		loaded = false;
+		loadError = false;
+		try {
+			const urls = ['/data/search.json'];
+			if (part && part !== 'docs') urls.push(`/data/${part}/search.json`);
+			const lists = await Promise.all(
+				urls.map(async (url) => {
+					const res = await fetch(url);
+					if (!res.ok) throw new Error(url);
+					return (await res.json()) as SearchShort[];
+				})
+			);
+			const seen = new Set<string>();
+			const merged: SearchShort[] = [];
+			for (const rows of lists) {
+				for (const row of rows) {
+					const seenKey = `${hrefFor(row)}|${row.t}`;
+					if (seen.has(seenKey)) continue;
+					seen.add(seenKey);
+					merged.push(row);
+				}
+			}
+			cache.set(key, merged);
+			if ((part || 'docs') !== key) return;
+			entries = merged;
+			loaded = true;
+			loadError = false;
+		} catch {
+			cache.delete(key);
+			if ((part || 'docs') !== key) return;
+			entries = [];
+			loaded = false;
+			loadError = true;
+		}
+	}
 
-	const results = $derived.by(() => {
+	const results = $derived.by((): Result[] => {
 		const q = query.trim().toLowerCase();
-		if (!q) return allResults;
+		if (!q) return entries.slice(0, 60).map((entry) => ({ entry, href: hrefFor(entry) }));
 		const terms = q.split(/\s+/).filter(Boolean);
 		const scored: { result: Result; score: number }[] = [];
-		for (const result of allResults) {
-			const { entry } = result;
-			const haystack = [entry.title, entry.id, entry.path, entry.brief, entry.section, ...entry.keywords]
-				.join(' ')
-				.toLowerCase();
+		for (const entry of entries) {
+			const haystack = `${entry.t} ${entry.b} ${entry.p} ${entry.k} ${entry.l ?? ''}`.toLowerCase();
 			if (!terms.every((term) => haystack.includes(term))) continue;
 			let score = 0;
-			const title = entry.title.toLowerCase();
+			const title = entry.t.toLowerCase();
 			if (title === q) score += 100;
 			if (title.startsWith(q)) score += 50;
 			if (title.includes(q)) score += 25;
-			if (entry.id.toLowerCase().includes(q)) score += 15;
-			if (entry.kind === 'page') score += 5;
-			scored.push({ result, score });
+			if (entry.k === 'page') score += 5;
+			scored.push({ result: { entry, href: hrefFor(entry) }, score });
 		}
 		scored.sort((a, b) => b.score - a.score);
-		return scored.map((item) => item.result);
+		return scored.slice(0, 60).map((item) => item.result);
 	});
 
 	const activeResult = $derived(results[Math.min(activeIndex, results.length - 1)] ?? null);
 
 	$effect(() => {
-		if (open) {
-			query = '';
-			activeIndex = 0;
-			tick().then(() => inputEl?.focus());
-		}
-	});
-
-	$effect(() => {
 		if (!open) return;
 		const previous = document.body.style.overflow;
 		document.body.style.overflow = 'hidden';
+		tick().then(() => inputEl?.focus());
 		return () => {
 			document.body.style.overflow = previous;
 		};
@@ -72,6 +113,13 @@
 
 	function close() {
 		open = false;
+		query = '';
+		activeIndex = 0;
+	}
+
+	function onInputFocus() {
+		activeIndex = 0;
+		void loadEntries();
 	}
 
 	function scrollActive() {
@@ -82,8 +130,8 @@
 	}
 
 	function go(result: Result) {
-		open = false;
-		goto(result.href);
+		close();
+		void goto(result.href);
 	}
 
 	function onInput(event: Event) {
@@ -118,6 +166,12 @@
 			if (activeResult) go(activeResult);
 		}
 	}
+
+	function kindLabel(kind: string): string {
+		if (kind === 'package') return 'Package';
+		if (kind === 'symbol') return 'Symbol';
+		return 'Page';
+	}
 </script>
 
 {#if open}
@@ -138,7 +192,8 @@
 					type="text"
 					value={query}
 					oninput={onInput}
-					placeholder="Search pages and 91 packages"
+					onfocus={onInputFocus}
+					placeholder="Search pages and packages"
 					aria-label="Search query"
 					autocomplete="off"
 					spellcheck="false"
@@ -146,9 +201,13 @@
 				<span class="search-close-hint">Esc</span>
 			</div>
 
-			{#if results.length}
+			{#if loadError}
+				<div class="search-empty">The search data could not be loaded</div>
+			{:else if !loaded}
+				<div class="search-empty">Loading search…</div>
+			{:else if results.length}
 				<div class="search-results" bind:this={resultsEl}>
-					{#each results as result, index}
+					{#each results as result, index (result.href + '|' + result.entry.t)}
 						<a
 							class="search-result"
 							class:active={index === activeIndex}
@@ -157,16 +216,20 @@
 							onmouseenter={() => (activeIndex = index)}
 						>
 							<span class="search-result-top">
-								<span class="search-kind">{result.entry.kind === 'package' ? 'Package' : 'Page'}</span>
-								<span class="search-result-title">{result.entry.title}</span>
-								<span class="search-result-path">{result.pathLabel}</span>
+								<span class="search-kind">{kindLabel(result.entry.k)}</span>
+								<span class="search-result-title">{@html renderInline(result.entry.t)}</span>
+								{#if result.entry.k !== 'symbol'}
+									<span class="search-result-path">{result.entry.p}</span>
+								{/if}
 							</span>
-							<span class="search-result-brief">{result.entry.brief}</span>
+							{#if result.entry.b}
+								<span class="search-result-brief">{@html renderInline(result.entry.b)}</span>
+							{/if}
 						</a>
 					{/each}
 				</div>
 			{:else}
-				<div class="search-empty">No results for “{query}”. Try a package name or a page key.</div>
+				<div class="search-empty">No results for “{query}”.</div>
 			{/if}
 
 			<div class="search-footer">

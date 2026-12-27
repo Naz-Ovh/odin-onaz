@@ -8,7 +8,7 @@ import "core:strings"
 import "core:testing"
 
 @(private)
-verify_site_json_blocks :: proc(t: ^testing.T, root_obj: json.Object, page_obj: json.Object) {
+verify_site_json_blocks :: proc(t: ^testing.T, page_obj: json.Object) {
 	blocks := jarr(page_obj["blocks"])
 	testing.expect_value(t, len(blocks), 16)
 	all_types := [13]string{
@@ -59,32 +59,10 @@ verify_site_json_blocks :: proc(t: ^testing.T, root_obj: json.Object, page_obj: 
 	testing.expect_value(t, jstr(paragraph_obj["text"]), `A paragraph with "quotes" and a backslash \ for JSON.`)
 	testing.expect_value(t, jint(jobj(blocks[0])["level"]), i64(2))
 
-	groups := jarr(root_obj["package_groups"])
-	testing.expect_value(t, len(groups), 1)
-	group_obj := jobj(groups[0])
-	group_pkgs := jarr(group_obj["packages"])
-	testing.expect_value(t, len(group_pkgs), 2)
-	testing.expect_value(t, jstr(jobj(group_pkgs[1])["status"]), "stable")
-	testing.expect_value(t, len(jarr(jobj(group_pkgs[0])["api"])), 1)
-
-	search := jarr(root_obj["search"])
-	found_page := false
-	found_package := false
-	for entry_value in search {
-		entry := jobj(entry_value)
-		if jstr(entry["kind"]) == "page" && jstr(entry["id"]) == "all_blocks" {
-			found_page = strings.has_suffix(jstr(entry["path"]), "/docs/guide/all-blocks")
-		}
-		if jstr(entry["kind"]) == "package" && jstr(entry["id"]) == "onaz:ui" {
-			found_package = true
-		}
-	}
-	testing.expect(t, found_page)
-	testing.expect(t, found_package)
 }
 
 @(test)
-test_site_json :: proc(t: ^testing.T) {
+test_site_page_and_menu_json :: proc(t: ^testing.T) {
 	root, ok := make_full_fixture(t)
 	if !ok {
 		return
@@ -97,32 +75,85 @@ test_site_json :: proc(t: ^testing.T) {
 		return
 	}
 	defer loaded_catalog_destroy(&lc)
-	text := render_site_json(&lc.catalog, context.allocator)
+	cat := &lc.catalog
+
+	flat := flat_pages_of_part(cat, "docs", context.allocator)
+	defer delete(flat, context.allocator)
+	page, found := find_page(cat, "all_blocks")
+	testing.expect(t, found)
+	page_index := -1
+	for candidate, idx in flat {
+		if candidate == page {
+			page_index = idx
+		}
+	}
+	testing.expect(t, page_index >= 0)
+	text := render_page_json(cat, page, flat, page_index, context.allocator)
 	defer delete(text, context.allocator)
 	root_value, jerr := json.parse_string(text, .JSON, true, context.allocator)
 	if jerr != nil {
-		testing.expectf(t, false, "site JSON did not parse: %v", jerr)
+		testing.expectf(t, false, "page JSON did not parse: %v", jerr)
 		return
 	}
 	defer json.destroy_value(root_value, context.allocator)
 	root_obj := jobj(root_value)
 	testing.expect(t, root_obj != nil)
-	testing.expect_value(t, jstr(root_obj["site"].(json.Object)["name"]), "Onaz Docs")
-	section_array := jarr(root_obj["sections"])
-	testing.expect_value(t, len(section_array), 2)
-	section_obj := jobj(section_array[0])
-	page_array := jarr(section_obj["pages"])
-	testing.expect_value(t, len(page_array), 2)
-	page_obj := jobj(page_array[0])
-	testing.expect_value(t, jstr(page_obj["key"]), "all_blocks")
-	testing.expect_value(t, jstr(page_obj["parent"]), "")
-	testing.expect_value(t, len(jarr(page_obj["children"])), 0)
-	testing.expect_value(t, jstr(page_obj["doc_path"]), "/docs/guide/all-blocks")
-	testing.expect_value(t, jstr(page_obj["url"]), "https://example.test/docs/guide/all-blocks")
-	toc := jarr(page_obj["toc"])
+	testing.expect_value(t, jstr(root_obj["title"]), "All Blocks")
+	testing.expect_value(t, jstr(root_obj["path"]), "/docs/guide/all-blocks")
+	testing.expect_value(t, jstr(root_obj["section"]), "Guide")
+	testing.expect_value(t, jstr(jobj(root_obj["next"])["title"]), "Nested Page")
+	see_items := jarr(root_obj["see"])
+	testing.expect_value(t, len(see_items), 1)
+	testing.expect_value(t, jstr(jobj(see_items[0])["path"]), "/docs/guide/nested")
+	toc := jarr(root_obj["toc"])
 	testing.expect_value(t, len(toc), 4)
 	testing.expect_value(t, jstr(jobj(toc[0])["id"]), "getting-started")
-	verify_site_json_blocks(t, root_obj, page_obj)
+	verify_site_json_blocks(t, root_obj)
+
+	menu_text := render_menu_json(cat, "docs", context.allocator)
+	defer delete(menu_text, context.allocator)
+	menu_value, merr := json.parse_string(menu_text, .JSON, true, context.allocator)
+	if merr != nil {
+		testing.expectf(t, false, "menu JSON did not parse: %v", merr)
+		return
+	}
+	defer json.destroy_value(menu_value, context.allocator)
+	menu_obj := jobj(menu_value)
+	testing.expect_value(t, jstr(menu_obj["name"]), "Onaz Docs")
+	menu_sections := jarr(menu_obj["menu"])
+	testing.expect_value(t, len(menu_sections), 2)
+	first_items := jarr(jobj(menu_sections[0])["items"])
+	testing.expect_value(t, len(first_items), 2)
+	testing.expect_value(t, jstr(jobj(first_items[0])["path"]), "/docs/guide/all-blocks")
+	menu_pkgs := jarr(menu_obj["packages"])
+	testing.expect_value(t, len(menu_pkgs), 2)
+
+	b: strings.Builder
+	strings.builder_init(&b, context.allocator)
+	defer strings.builder_destroy(&b)
+	strings.write_byte(&b, '[')
+	search_first := true
+	json_write_part_search(&b, cat, "docs", nil, false, &search_first, context.allocator)
+	strings.write_byte(&b, ']')
+	search_value, serr := json.parse_string(strings.to_string(b), .JSON, true, context.allocator)
+	if serr != nil {
+		testing.expectf(t, false, "search JSON did not parse: %v", serr)
+		return
+	}
+	defer json.destroy_value(search_value, context.allocator)
+	found_page_search := false
+	found_package := false
+	for entry_value in jarr(search_value) {
+		entry := jobj(entry_value)
+		if jstr(entry["k"]) == "page" && jstr(entry["t"]) == "All Blocks" {
+			found_page_search = strings.has_suffix(jstr(entry["p"]), "/docs/guide/all-blocks")
+		}
+		if jstr(entry["k"]) == "package" && jstr(entry["t"]) == "ui" {
+			found_package = true
+		}
+	}
+	testing.expect(t, found_page_search)
+	testing.expect(t, found_package)
 }
 
 @(private)
@@ -176,7 +207,7 @@ verify_codegen_output :: proc(t: ^testing.T, cat: ^Catalog, root: string) {
 }
 
 @(test)
-test_export_site_and_codegen :: proc(t: ^testing.T) {
+test_export_site_dir_and_codegen :: proc(t: ^testing.T) {
 	root, ok := make_full_fixture(t)
 	if !ok {
 		return
@@ -190,35 +221,56 @@ test_export_site_and_codegen :: proc(t: ^testing.T) {
 	}
 	defer loaded_catalog_destroy(&lc)
 	cat := &lc.catalog
-	json_path, jerr := filepath.join({root, "dist", "site.json"}, context.allocator)
-	if jerr != nil {
-		testing.expect(t, false, "join json path failed")
+	dist, dok := new_temp_root(t, "export dist")
+	if !dok {
 		return
 	}
-	defer delete(json_path, context.allocator)
-	llms_dir, lerr := filepath.join({root, "site-docs"}, context.allocator)
-	if lerr != nil {
-		testing.expect(t, false, "join llms path failed")
-		return
-	}
-	defer delete(llms_dir, context.allocator)
-	export_err := export_site(cat, json_path, llms_dir, context.allocator)
+	defer cleanup_temp_root(dist)
+	export_err, sizes := export_site_dir(cat, dist, {}, context.allocator)
 	if len(export_err.message) > 0 {
-		testing.expectf(t, false, "export_site failed: %s", export_err.message)
+		testing.expectf(t, false, "export_site_dir failed: %s", export_err.message)
 		load_error_destroy(&export_err, context.allocator)
 		return
 	}
-	testing.expect(t, os.exists(json_path))
-	llms_file := fmt_join(llms_dir, "llms.txt")
-	defer delete(llms_file, context.allocator)
-	full_file := fmt_join(llms_dir, "llms-full.txt")
-	defer delete(full_file, context.allocator)
-	testing.expect(t, os.exists(llms_file))
-	testing.expect(t, os.exists(full_file))
-	json_data, read_jerr := os.read_entire_file(json_path, context.allocator)
-	testing.expect(t, read_jerr == nil && strings.contains(string(json_data), "\"package_groups\""))
-	delete(json_data, context.allocator)
-	llms_data, read_lerr := os.read_entire_file(llms_file, context.allocator)
+	defer {
+		for size in sizes {
+			delete(size.rel_path, context.allocator)
+		}
+		delete(sizes, context.allocator)
+	}
+	export_rels := [8]string{
+		"data/site.json",
+		"data/redirects.json",
+		"data/search.json",
+		"data/docs/menu.json",
+		"data/docs/search.json",
+		"data/files.json",
+		"llms.txt",
+		"llms-full.txt",
+	}
+	for rel in export_rels {
+		path := exported_path(t, dist, rel)
+		testing.expectf(t, os.exists(path), "export file missing: %s", rel)
+		delete(path, context.allocator)
+	}
+	bundle_path, berr := filepath.join({dist, "site.json"}, context.allocator)
+	if berr != nil {
+		testing.expect(t, false, "join bundle path failed")
+		return
+	}
+	defer delete(bundle_path, context.allocator)
+	testing.expect(t, !os.exists(bundle_path))
+
+	files_path := exported_path(t, dist, "data/files.json")
+	files_data, read_ferr := os.read_entire_file(files_path, context.allocator)
+	delete(files_path, context.allocator)
+	testing.expect(t, read_ferr == nil && strings.contains(string(files_data), "data/site.json"))
+	testing.expect(t, read_ferr == nil && strings.contains(string(files_data), "data/docs/menu.json"))
+	testing.expect(t, read_ferr == nil && strings.contains(string(files_data), "data/docs/pages/"))
+	delete(files_data, context.allocator)
+	llms_path := exported_path(t, dist, "llms.txt")
+	llms_data, read_lerr := os.read_entire_file(llms_path, context.allocator)
+	delete(llms_path, context.allocator)
 	testing.expect(t, read_lerr == nil && strings.contains(string(llms_data), "# Onaz Docs"))
 	delete(llms_data, context.allocator)
 

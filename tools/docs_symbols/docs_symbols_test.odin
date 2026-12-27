@@ -110,7 +110,8 @@ bytes_blob :: []u8
 	if greet != nil {
 		testing.expect_value(t, greet.kind, Symbol_Kind.Procedure)
 		testing.expect(t, strings.contains(greet.signature, "greet :: proc(name: string) -> string"))
-		testing.expect_value(t, greet.comment.does, "Says hello. Fails: never for empty text.")
+		testing.expect_value(t, greet.comment.does, "Says hello.")
+		testing.expect_value(t, greet.comment.fails, "Never for empty text.")
 		testing.expect_value(t, greet.file, "lib/pkg/kinds.odin")
 		testing.expect(t, greet.line > 1)
 	}
@@ -191,7 +192,7 @@ other :: proc() {}
 	if param != nil {
 		testing.expect_value(t, param.comment.does, "Returns the decoded value of a route parameter.")
 		testing.expect(t, strings.contains(param.comment.fails, "400 when the route has no such parameter"))
-		testing.expect(t, strings.contains(param.comment.memory, "valid until the request ends"))
+		testing.expect(t, strings.contains(param.comment.memory, "Valid until the request ends"))
 		testing.expect_value(t, param.comment.use_text, `id := pkg.param(c, "id") or_return`)
 		testing.expect(t, param.comment.has_comment)
 	}
@@ -203,8 +204,34 @@ other :: proc() {}
 	testing.expect_value(t, plain.does, "Does one thing. More detail.")
 	testing.expect_value(t, plain.fails, "")
 	threaded := parse_comment_labels("job", []string{"Runs the job.", "Thread: call from the loop thread only.", "See: job_wait, job_cancel"}, alloc)
-	testing.expect_value(t, threaded.thread, "call from the loop thread only.")
+	testing.expect_value(t, threaded.thread, "Call from the loop thread only.")
 	testing.expect_value(t, threaded.see, "job_wait, job_cancel")
+}
+
+@(test)
+test_comment_labels_split_inside_line :: proc(t: ^testing.T) {
+	arena, ok := make_test_arena(t)
+	if !ok {
+		return
+	}
+	defer vmem.arena_destroy(&arena)
+	alloc := vmem.arena_allocator(&arena)
+	info := parse_comment_labels(
+		"app_destroy",
+		[]string{"app_destroy releases the app. Use: defer ono.app_destroy(&app). See: app_init, stop"},
+		alloc,
+	)
+	testing.expect_value(t, info.does, "Releases the app.")
+	testing.expect_value(t, info.use_text, "defer ono.app_destroy(&app).")
+	testing.expect_value(t, info.see, "app_init, stop")
+	multi := parse_comment_labels(
+		"job",
+		[]string{"Thread: call from the loop thread. Memory: caller owns the buffer. Fails: never blocks."},
+		alloc,
+	)
+	testing.expect_value(t, multi.thread, "Call from the loop thread.")
+	testing.expect_value(t, multi.memory, "Caller owns the buffer.")
+	testing.expect_value(t, multi.fails, "Never blocks.")
 }
 
 @(test)
@@ -263,7 +290,7 @@ blocked :: proc() {}
 	checked_sym := must_symbol(t, symbols, "checked")
 	if checked_sym != nil {
 		testing.expect_value(t, checked_sym.comment.does, "Runs the checks.")
-		testing.expect_value(t, checked_sym.comment.fails, "never.")
+		testing.expect_value(t, checked_sym.comment.fails, "Never.")
 	}
 	blocked_sym := must_symbol(t, symbols, "blocked")
 	if blocked_sym != nil {

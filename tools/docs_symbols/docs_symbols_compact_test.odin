@@ -87,7 +87,7 @@ test_compact_text_entry_and_cli_form :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(text, "param :: proc(c: ^Ctx, name: string) -> (string, bool)"))
 		testing.expect(t, strings.contains(text, "\nReturns the decoded value of a route parameter.\n"))
 		testing.expect(t, strings.contains(text, "Fails: 400 when the route has no such parameter"))
-		testing.expect(t, strings.contains(text, "Memory: valid until the request ends."))
+		testing.expect(t, strings.contains(text, "Memory: Valid until the request ends."))
 		testing.expect(t, strings.contains(text, "Use: id := pkg.param(c, \"id\") or_return"))
 		testing.expect(t, !strings.contains(text, "─"))
 		testing.expect(t, !strings.contains(text, "Does"))

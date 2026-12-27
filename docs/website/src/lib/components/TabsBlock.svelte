@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { Block, TabsBlockData } from '$lib/docs';
+	import type { Block, TabsBlockData } from '$lib/data';
 
 	let {
 		block,

@@ -1,11 +1,29 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { site } from '$lib/docs';
+	import { page } from '$app/state';
+	import type { LibraryInfo } from '$lib/data';
 	import Icon from './Icon.svelte';
 	import SearchModal from './SearchModal.svelte';
 
+	let {
+		libraries,
+		part,
+		currentName,
+		docsHref,
+		referenceHref,
+		examplesHref
+	}: {
+		libraries: LibraryInfo[];
+		part: string;
+		currentName: string;
+		docsHref: string;
+		referenceHref: string;
+		examplesHref: string;
+	} = $props();
+
 	let theme = $state<'light' | 'dark'>('light');
 	let searchOpen = $state(false);
+	let switcherEl: HTMLDetailsElement | undefined = $state();
 
 	function applyTheme(next: 'light' | 'dark') {
 		document.documentElement.dataset.theme = next;
@@ -21,57 +39,91 @@
 		applyTheme(theme);
 	}
 
+	function closeSwitcher() {
+		if (switcherEl) switcherEl.open = false;
+	}
+
+	function onSwitcherKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			closeSwitcher();
+			switcherEl?.querySelector<HTMLElement>('summary')?.focus();
+		}
+	}
+
+	$effect(() => {
+		if (!switcherEl) return;
+		switcherEl.addEventListener('keydown', onSwitcherKeydown);
+		return () => switcherEl?.removeEventListener('keydown', onSwitcherKeydown);
+	});
+
+	function onWindowClick(event: MouseEvent) {
+		if (!switcherEl?.open) return;
+		const target = event.target;
+		if (target instanceof Node && !switcherEl.contains(target)) closeSwitcher();
+	}
+
 	function onKeydown(event: KeyboardEvent) {
-		const target = event.target as HTMLElement | null;
-		const typing =
-			!!target &&
-			(target.tagName === 'INPUT' ||
-				target.tagName === 'TEXTAREA' ||
-				target.tagName === 'SELECT' ||
-				target.isContentEditable);
 		if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			searchOpen = !searchOpen;
-			return;
-		}
-		if (event.key === '/' && !typing && !searchOpen && !event.metaKey && !event.ctrlKey && !event.altKey) {
-			event.preventDefault();
-			searchOpen = true;
 		}
 	}
 
 	onMount(() => {
 		theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 		window.addEventListener('keydown', onKeydown);
-		return () => window.removeEventListener('keydown', onKeydown);
+		window.addEventListener('click', onWindowClick);
+		return () => {
+			window.removeEventListener('keydown', onKeydown);
+			window.removeEventListener('click', onWindowClick);
+		};
 	});
+
+	const pathname = $derived(page.url.pathname);
+	const docsActive = $derived(pathname === docsHref || pathname.startsWith(docsHref + '/'));
+	const referenceActive = $derived(pathname === referenceHref || pathname.startsWith(referenceHref + '/'));
+	const examplesActive = $derived(pathname === examplesHref);
+	const brandHref = $derived(part && part !== 'docs' ? `/${part}` : '/');
 </script>
 
 <header class="site-header">
-	<div class="container header-inner">
-		<a class="brand" href="/" aria-label="Onaz home">
-			<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
-				<rect width="24" height="24" rx="4" fill="var(--accent)" />
-				<path
-					d="M12 4.8c3.97 0 7.2 3.23 7.2 7.2s-3.23 7.2-7.2 7.2-7.2-3.23-7.2-7.2 3.23-7.2 7.2-7.2Z"
-					fill="none"
-					stroke="var(--accent-text)"
-					stroke-width="2.4"
-				/>
-				<circle cx="12" cy="12" r="1.7" fill="var(--accent-hover)" />
-			</svg>
-			<span class="brand-name">Onaz</span>
-		</a>
+	<div class="header-inner">
+		<div class="brand-area">
+			<a class="brand" href={brandHref} aria-label={`${currentName} home`}>
+				<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+					<path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" fill="none" stroke="currentColor" stroke-width="2" />
+					<circle cx="12" cy="12" r="2" fill="currentColor" />
+				</svg>
+				<span class="brand-name">{currentName}</span>
+			</a>
+
+			<details class="lib-switcher" bind:this={switcherEl}>
+				<summary class="switcher-summary" aria-label="Switch library">
+					<span class="sr-only">Switch library</span>
+					<Icon name="chevron-down" size={15} />
+				</summary>
+				<div class="switcher-menu">
+					<a href="/" onclick={closeSwitcher}>Onaz</a>
+					{#each libraries as lib (lib.id)}
+						<a href={lib.home} onclick={closeSwitcher}>
+							<span class="switcher-dot dot-{lib.id}" aria-hidden="true"></span>
+							{lib.name}
+						</a>
+					{/each}
+					<a href="/docs" onclick={closeSwitcher}>General docs</a>
+					<a href="/packages" onclick={closeSwitcher}>Packages</a>
+				</div>
+			</details>
+		</div>
 
 		<nav class="site-nav" aria-label="Primary">
-			<a class="nav-link" href="/docs">Docs</a>
-			<a class="nav-link" href="/packages">Packages</a>
-			<a class="nav-link nav-secondary" href="/docs/reference/benchmarks">Benchmarks</a>
-			<a class="nav-link nav-secondary" href="/llms.txt">llms.txt</a>
-			<a class="nav-link nav-secondary" href={site.repo_url} target="_blank" rel="noopener noreferrer">
-				GitHub
-				<Icon name="arrow-up-right" size={12} />
-			</a>
+			<a class="nav-link" href={docsHref} aria-current={docsActive && !referenceActive ? 'page' : undefined}>Docs</a>
+			<a class="nav-link nav-ref" href={referenceHref} aria-current={referenceActive ? 'page' : undefined}>Reference</a>
+			<a
+				class="nav-link nav-examples"
+				href={examplesHref}
+				aria-current={examplesActive && !docsActive ? 'page' : undefined}>Examples</a
+			>
 		</nav>
 
 		<div class="header-actions">
@@ -100,4 +152,4 @@
 	</div>
 </header>
 
-<SearchModal bind:open={searchOpen} />
+<SearchModal bind:open={searchOpen} {part} />

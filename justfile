@@ -124,6 +124,10 @@ docs-dev:
 docs-build: docs-gen
     cd docs/website && bun run build
 
+# Type-check the website and check the finished build for dead links
+docs-check:
+    cd docs/website && bun run check && bun run scripts/check-site.ts
+
 # Type-check every package in the collection (host OS only)
 check:
     odin run tools/gate -collection:onaz=lib {{ cached }} -- check

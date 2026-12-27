@@ -246,38 +246,77 @@ test_nested_pages_json :: proc(t: ^testing.T) {
 		return
 	}
 	defer loaded_catalog_destroy(&lc)
-	text := render_site_json(&lc.catalog, context.allocator)
-	defer delete(text, context.allocator)
-	root_value, jerr := json.parse_string(text, .JSON, true, context.allocator)
-	if jerr != nil {
-		testing.expectf(t, false, "site JSON did not parse: %v", jerr)
+	cat := &lc.catalog
+
+	menu_text := render_menu_json(cat, "docs", context.allocator)
+	defer delete(menu_text, context.allocator)
+	menu_value, merr := json.parse_string(menu_text, .JSON, true, context.allocator)
+	if merr != nil {
+		testing.expectf(t, false, "menu JSON did not parse: %v", merr)
 		return
 	}
-	defer json.destroy_value(root_value, context.allocator)
-	root_obj := jobj(root_value)
-	sections := jarr(root_obj["sections"])
-	top_pages := jarr(jobj(sections[0])["pages"])
-	testing.expect_value(t, len(top_pages), 3)
-	ui_obj := jobj(top_pages[1])
-	testing.expect_value(t, jstr(ui_obj["parent"]), "")
-	ui_children := jarr(ui_obj["children"])
+	defer json.destroy_value(menu_value, context.allocator)
+	menu_sections := jarr(jobj(menu_value)["menu"])
+	top_items := jarr(jobj(menu_sections[0])["items"])
+	testing.expect_value(t, len(top_items), 3)
+	ui_item := jobj(top_items[1])
+	ui_children := jarr(ui_item["items"])
 	testing.expect_value(t, len(ui_children), 2)
-	frame_obj := jobj(ui_children[0])
-	testing.expect_value(t, jstr(frame_obj["parent"]), "ui")
-	buttons_obj := jobj(ui_children[1])
-	testing.expect_value(t, jstr(buttons_obj["parent"]), "ui")
-	testing.expect_value(t, jstr(buttons_obj["doc_path"]), "/docs/guides/ui/buttons")
-	state_children := jarr(buttons_obj["children"])
-	testing.expect_value(t, len(state_children), 1)
-	state_obj := jobj(state_children[0])
-	testing.expect_value(t, jstr(state_obj["parent"]), "ui/buttons")
-	testing.expect_value(t, jstr(state_obj["doc_path"]), "/docs/guides/ui/states")
-	search := jarr(root_obj["search"])
+	frame_item := jobj(ui_children[0])
+	testing.expect_value(t, jstr(frame_item["path"]), "/docs/guides/ui-frame")
+	buttons_item := jobj(ui_children[1])
+	testing.expect_value(t, jstr(buttons_item["path"]), "/docs/guides/ui/buttons")
+	state_items := jarr(buttons_item["items"])
+	testing.expect_value(t, len(state_items), 1)
+	testing.expect_value(t, jstr(jobj(state_items[0])["path"]), "/docs/guides/ui/states")
+
+	flat := flat_pages_of_part(cat, "docs", context.allocator)
+	defer delete(flat, context.allocator)
+	buttons_page, buttons_ok := find_page(cat, "ui/buttons")
+	testing.expect(t, buttons_ok)
+	buttons_index := -1
+	for page, idx in flat {
+		if page == buttons_page {
+			buttons_index = idx
+		}
+	}
+	testing.expect(t, buttons_index >= 0)
+	page_text := render_page_json(cat, buttons_page, flat, buttons_index, context.allocator)
+	defer delete(page_text, context.allocator)
+	page_value, perr := json.parse_string(page_text, .JSON, true, context.allocator)
+	if perr != nil {
+		testing.expectf(t, false, "page JSON did not parse: %v", perr)
+		return
+	}
+	defer json.destroy_value(page_value, context.allocator)
+	page_obj := jobj(page_value)
+	testing.expect_value(t, jstr(page_obj["path"]), "/docs/guides/ui/buttons")
+	testing.expect_value(t, jstr(page_obj["title"]), "UI Buttons")
+	testing.expect_value(t, jstr(jobj(page_obj["prev"])["title"]), "UI Frame")
+	testing.expect_value(t, jstr(jobj(page_obj["next"])["title"]), "Button States")
+	see_items := jarr(page_obj["see"])
+	testing.expect_value(t, len(see_items), 1)
+	testing.expect_value(t, jstr(jobj(see_items[0])["path"]), "/docs/guides/ui-frame")
+
+	b: strings.Builder
+	strings.builder_init(&b, context.allocator)
+	defer strings.builder_destroy(&b)
+	strings.write_byte(&b, '[')
+	search_first := true
+	json_write_part_search(&b, cat, "docs", nil, false, &search_first, context.allocator)
+	strings.write_byte(&b, ']')
+	search_text := strings.to_string(b)
+	search_value, serr := json.parse_string(search_text, .JSON, true, context.allocator)
+	if serr != nil {
+		testing.expectf(t, false, "search JSON did not parse: %v", serr)
+		return
+	}
+	defer json.destroy_value(search_value, context.allocator)
 	found_child := false
-	for entry_value in search {
+	for entry_value in jarr(search_value) {
 		entry := jobj(entry_value)
-		if jstr(entry["kind"]) == "page" && jstr(entry["id"]) == "ui/buttons" {
-			found_child = strings.has_suffix(jstr(entry["path"]), "/docs/guides/ui/buttons")
+		if jstr(entry["k"]) == "page" && jstr(entry["t"]) == "UI Buttons" {
+			found_child = strings.has_suffix(jstr(entry["p"]), "/docs/guides/ui/buttons")
 		}
 	}
 	testing.expect(t, found_child)

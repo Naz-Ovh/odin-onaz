@@ -1,104 +1,142 @@
 :root {
 	color-scheme: light;
-	--bg: #f6f7f6;
+	--bg: #ffffff;
+	--text: #16181d;
+	--muted: #5b616e; /* 6.21:1 on #ffffff */
+	--line: #e6e8ec;
+	--code-bg: #f7f8fa;
 	--surface: #ffffff;
-	--surface-2: #f8f9f9;
-	--chrome: #f3f5f5;
 	--raised: #ffffff;
-	--text: #26303a;
-	--muted: #5a646c;
-	--faint: #6c7780;
-	--accent: #087b47;
-	--accent-hover: #099268;
-	--accent-ink: #087f5b;
-	--accent-text: #ffffff;
-	--accent-weak: rgba(32, 201, 151, 0.12);
-	--border: #cdd3d9;
-	--border-strong: #a9b1bb;
-	--danger-bg: #fdecec;
-	--danger-text: #a61c1c;
-	--danger-border: #e8b4b4;
-	--warning: #9a6200;
-	--radius: 2px;
+	--hover: #f0f2f5;
+	--accent: #16181d; /* general part: near black, 17.76:1 on #ffffff */
+	--btn-bg: #16181d;
+	--btn-text: #ffffff;
+	--danger: #b3261e;
+	--radius: 8px;
 	--radius-s: 6px;
-	--radius-m: 8px;
-	--hover: #f0f3f5;
-	--pressed: #e9eef2;
-	--track: #dee4e8;
-	--thumb: #a9b1bb;
-	--selection: rgba(8, 123, 71, 0.2);
-	--info: #0b5cad;
-	--code-bg: #f8f9f9;
-	--code-chrome: #f3f5f5;
-	--tok-com: #5a646c;
-	--tok-kw: #6b21a8;
-	--tok-type: #0b5cad;
-	--tok-str: #06663b;
-	--tok-num: #9a4500;
-	--tok-fn: #0b6b7a;
-	--tok-key: #8b2c5a;
-	--tok-bool: #6b21a8;
-	--tok-attr: #0b6b7a;
-	--tok-var: #8b2c5a;
-	--tok-op: #4b5560;
-	--tok-punc: #5a646c;
-	--shadow-sm: 0 1px 2px rgba(15, 23, 32, 0.06);
-	--shadow-md: 0 10px 30px rgba(15, 23, 32, 0.1);
-	--shadow-lg: 0 24px 64px rgba(15, 23, 32, 0.22);
-	--term-bg: #111618;
-	--term-chrome: #0b1012;
-	--term-border: #2a3338;
-	--term-text: #e8edf2;
-	--term-muted: #9aa6b2;
-	--term-accent: #49d68b;
-	--font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-	--font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-	--container: 1200px;
+	--shadow: 0 8px 28px rgba(22, 24, 29, 0.16);
+	--font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	--header-h: 56px;
+	--tok-com: #5b616e;
+	--tok-kw: #6d28d9;
+	--tok-type: #1d4ed8;
+	--tok-str: #166534;
+	--tok-num: #9a3412;
+	--accent-ono: #b45309; /* ono orange, 5.02:1 on #ffffff */
+	--accent-valo: #1d4ed8; /* valo blue, 6.70:1 on #ffffff */
+	--accent-clio: #6d28d9; /* clio violet, 7.10:1 on #ffffff */
+	--accent-ui: #15803d; /* ui green, 5.02:1 on #ffffff */
+	--accent-chain: #0f766e; /* chain teal, 5.47:1 on #ffffff */
+	--accent-pack: #92400e; /* pack amber, 7.09:1 on #ffffff */
 }
 
 [data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #1f2329;
-	--chrome: #111618;
-	--raised: #192124;
-	--surface: #262c34;
-	--surface-2: #222933;
-	--text: #e8edf2;
-	--muted: #9aa6b2;
-	--faint: #7d8894;
-	--accent: #49d68b;
-	--accent-hover: #3dd6a6;
-	--accent-ink: #45e0b0;
-	--accent-text: #06281a;
-	--accent-weak: rgba(32, 201, 151, 0.14);
-	--border: #4a545f;
-	--border-strong: #39424c;
-	--danger-bg: #3a2024;
-	--danger-text: #ff8a8a;
-	--danger-border: #6e363c;
-	--warning: #f5a524;
-	--hover: #2f3946;
-	--pressed: #232830;
-	--track: #313842;
-	--thumb: #7d8894;
-	--selection: rgba(73, 214, 139, 0.28);
-	--info: #8ecbff;
-	--code-bg: #192124;
-	--code-chrome: #111618;
-	--tok-com: #9aa6b2;
-	--tok-kw: #d0a8ff;
-	--tok-type: #8ecbff;
-	--tok-str: #7ee2a8;
-	--tok-num: #ffc078;
-	--tok-fn: #7ee0e6;
-	--tok-key: #ff9ecb;
-	--tok-bool: #d0a8ff;
-	--tok-attr: #7ee0e6;
-	--tok-var: #ff9ecb;
-	--tok-op: #c0cad4;
-	--tok-punc: #9aa6b2;
-	--shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-	--shadow-md: 0 10px 30px rgba(0, 0, 0, 0.35);
-	--shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.5);
+	--bg: #0e1013;
+	--text: #e7e9ee; /* 15.69:1 on #0e1013 */
+	--muted: #9aa1ad; /* 7.33:1 on #0e1013 */
+	--line: #23272e;
+	--code-bg: #15181d;
+	--surface: #0e1013;
+	--raised: #171a1f;
+	--hover: #1b1f26;
+	--accent: #e7e9ee; /* general part: near white, 15.69:1 on #0e1013 */
+	--btn-bg: #e7e9ee;
+	--btn-text: #0e1013;
+	--danger: #ff8a80;
+	--shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+	--tok-com: #9aa1ad;
+	--tok-kw: #c4b5fd;
+	--tok-type: #93c5fd;
+	--tok-str: #86efac;
+	--tok-num: #fdba74;
+	--accent-ono: #fb923c; /* ono orange, 8.42:1 on #0e1013 */
+	--accent-valo: #60a5fa; /* valo blue, 7.49:1 on #0e1013 */
+	--accent-clio: #a78bfa; /* clio violet, 7.00:1 on #0e1013 */
+	--accent-ui: #4ade80; /* ui green, 10.93:1 on #0e1013 */
+	--accent-chain: #2dd4bf; /* chain teal, 10.24:1 on #0e1013 */
+	--accent-pack: #fbbf24; /* pack amber, 11.41:1 on #0e1013 */
 }
+
+[data-accent='ono'] {
+	--accent: var(--accent-ono);
+}
+[data-accent='valo'] {
+	--accent: var(--accent-valo);
+}
+[data-accent='clio'] {
+	--accent: var(--accent-clio);
+}
+[data-accent='ui'] {
+	--accent: var(--accent-ui);
+}
+[data-accent='chain'] {
+	--accent: var(--accent-chain);
+}
+[data-accent='pack'] {
+	--accent: var(--accent-pack);
+}
+.tok-com {
+	color: var(--tok-com);
+}
+
+.tok-kw,
+.tok-bool {
+	color: var(--tok-kw);
+}
+
+.tok-type,
+.tok-fn {
+	color: var(--tok-type);
+}
+
+.tok-str,
+.tok-key {
+	color: var(--tok-str);
+}
+
+.tok-num {
+	color: var(--tok-num);
+}
+
+@font-face {
+	font-family: 'Inter';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/inter-latin-ext.woff2') format('woff2');
+	unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+		U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+	font-family: 'Inter';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/inter-latin.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+0304, U+0308, U+0329,
+		U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+	unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+		U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+0304, U+0308, U+0329,
+		U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+

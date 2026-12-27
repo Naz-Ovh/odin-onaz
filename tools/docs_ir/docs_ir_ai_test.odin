@@ -204,18 +204,16 @@ test_ai_guide_loads_and_renders :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(full, "## AI Guide"))
 	testing.expect(t, strings.contains(full, "Memory: Caller owns the storage passed to context_init."))
 
-	json_text := render_site_json(cat, context.allocator)
+	json_text := render_reference_json(cat, pkg, nil, context.allocator)
 	defer delete(json_text, context.allocator)
 	root_value, jerr := json.parse_string(json_text, .JSON, true, context.allocator)
 	if jerr != nil {
-		testing.expectf(t, false, "site JSON did not parse: %v", jerr)
+		testing.expectf(t, false, "reference JSON did not parse: %v", jerr)
 		return
 	}
 	defer json.destroy_value(root_value, context.allocator)
 	root_obj := jobj(root_value)
-	groups := jarr(root_obj["package_groups"])
-	pkg_obj := jobj(jarr(jobj(groups[0])["packages"])[0])
-	ai_obj := jobj(pkg_obj["ai"])
+	ai_obj := jobj(root_obj["ai"])
 	testing.expect_value(t, jstr(ai_obj["purpose"]), "Example UI package.")
 	testing.expect_value(t, len(jarr(ai_obj["mistakes"])), 2)
 	runs_value, runs_ok := ai_obj["example_runs"].(json.Boolean)

@@ -710,22 +710,6 @@ test_details_and_example_exports :: proc(t: ^testing.T) {
 	testing.expect_value(t, api.details, "Call during a frame build before frame_end.")
 	testing.expect_value(t, api.example, "ui.button()")
 
-	json_text := render_site_json(cat, context.allocator)
-	defer delete(json_text, context.allocator)
-	root_value, jerr := json.parse_string(json_text, .JSON, true, context.allocator)
-	if jerr != nil {
-		testing.expectf(t, false, "site JSON did not parse: %v", jerr)
-		return
-	}
-	defer json.destroy_value(root_value, context.allocator)
-	root_obj := jobj(root_value)
-	groups := jarr(root_obj["package_groups"])
-	pkg_obj := jobj(jarr(jobj(groups[0])["packages"])[0])
-	testing.expect_value(t, jstr(pkg_obj["details"]), pkg.details)
-	api_obj := jobj(jarr(pkg_obj["api"])[0])
-	testing.expect_value(t, jstr(api_obj["details"]), api.details)
-	testing.expect_value(t, jstr(api_obj["example"]), api.example)
-
 	detail_text := render_package_detail(cat, pkg, group, context.allocator)
 	defer delete(detail_text, context.allocator)
 	testing.expect(t, strings.contains(detail_text, pkg.details))

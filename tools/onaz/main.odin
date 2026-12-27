@@ -22,7 +22,7 @@ Docs commands (also available under man):
   llms-full.txt              Print the complete llms.txt manual
   validate [--content-dir <dir>]
   check-examples [--content-dir <dir>]
-  export [--content-dir <dir>] [--json <path>]
+  export [--content-dir <dir>] [--site-dir <dir>]
          [--llms-dir <dir>]
   codegen [--content-dir <dir>] [--out <path>]
   symbol <package>.<name>      Print one symbol entry read from lib/

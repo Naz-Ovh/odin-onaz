@@ -1,7 +1,12 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 
-	let { text, label = 'Copy', class: className = '' }: { text: string; label?: string; class?: string } = $props();
+	let {
+		text,
+		label = 'Copy',
+		class: className = '',
+		textLabel = ''
+	}: { text: string; label?: string; class?: string; textLabel?: string } = $props();
 	let copied = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -35,13 +40,26 @@
 	});
 </script>
 
-<button
-	type="button"
-	class="copy-btn {className}"
-	class:copied
-	onclick={copy}
-	aria-label={copied ? 'Copied' : label}
-	title={copied ? 'Copied' : label}
->
-	<Icon name={copied ? 'check' : 'copy'} size={15} />
-</button>
+{#if textLabel}
+	<button
+		type="button"
+		class="btn-text {className}"
+		class:copied
+		onclick={copy}
+		aria-label={copied ? 'Copied' : label}
+	>
+		<Icon name={copied ? 'check' : 'copy'} size={15} />
+		<span>{copied ? 'Copied' : textLabel}</span>
+	</button>
+{:else}
+	<button
+		type="button"
+		class="copy-btn {className}"
+		class:copied
+		onclick={copy}
+		aria-label={copied ? 'Copied' : label}
+		title={copied ? 'Copied' : label}
+	>
+		<Icon name={copied ? 'check' : 'copy'} size={15} />
+	</button>
+{/if}

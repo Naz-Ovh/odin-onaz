@@ -1,20 +1,16 @@
 <script lang="ts">
-	import { site } from '$lib/docs';
+	import type { LibraryInfo, SiteConfig } from '$lib/data';
+
+	let { site, libraries }: { site: SiteConfig; libraries: LibraryInfo[] } = $props();
 </script>
 
 <footer class="site-footer">
-	<div class="container footer-grid">
+	<div class="footer-grid">
 		<div class="footer-brand">
 			<a class="brand" href="/" aria-label="Onaz home">
 				<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
-					<rect width="24" height="24" rx="4" fill="var(--accent)" />
-					<path
-						d="M12 4.8c3.97 0 7.2 3.23 7.2 7.2s-3.23 7.2-7.2 7.2-7.2-3.23-7.2-7.2 3.23-7.2 7.2-7.2Z"
-						fill="none"
-						stroke="var(--accent-text)"
-						stroke-width="2.4"
-					/>
-					<circle cx="12" cy="12" r="1.7" fill="var(--accent-hover)" />
+					<path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" fill="none" stroke="currentColor" stroke-width="2" />
+					<circle cx="12" cy="12" r="2" fill="currentColor" />
 				</svg>
 				<span class="brand-name">Onaz</span>
 			</a>
@@ -22,29 +18,27 @@
 		</div>
 
 		<div class="footer-col">
-			<h2>Documentation</h2>
+			<p class="footer-title">Libraries</p>
+			<ul class="footer-links">
+				{#each libraries as lib}
+					<li><a href={lib.home}>{lib.name}</a></li>
+				{/each}
+			</ul>
+		</div>
+
+		<div class="footer-col">
+			<p class="footer-title">Documentation</p>
 			<ul class="footer-links">
 				<li><a href="/docs">Overview</a></li>
 				<li><a href="/docs/quickstart">Quickstart</a></li>
 				<li><a href="/docs/paradigm">Paradigm</a></li>
 				<li><a href="/docs/reference/benchmarks">Benchmarks</a></li>
-				<li><a href="/docs/reference/agents">AI and agents</a></li>
-			</ul>
-		</div>
-
-		<div class="footer-col">
-			<h2>Packages</h2>
-			<ul class="footer-links">
 				<li><a href="/packages">All packages</a></li>
-				<li><a href="/packages?group=ui">User Interface</a></li>
-				<li><a href="/packages?group=net">Networking</a></li>
-				<li><a href="/packages?group=db">Databases</a></li>
-				<li><a href="/packages?group=encoding_compress">Encoding and Compression</a></li>
 			</ul>
 		</div>
 
 		<div class="footer-col">
-			<h2>Resources</h2>
+			<p class="footer-title">Resources</p>
 			<ul class="footer-links">
 				<li><a href="/llms.txt">llms.txt</a></li>
 				<li><a href="/llms-full.txt">llms-full.txt</a></li>
@@ -52,10 +46,5 @@
 				<li><span>License: {site.license}</span></li>
 			</ul>
 		</div>
-	</div>
-
-	<div class="container footer-bottom">
-		<span>© 2026 Onaz</span>
-		<span>Released under the {site.license} license.</span>
 	</div>
 </footer>

@@ -81,7 +81,7 @@ test_alias_chain_and_comment_fallback :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(text, "Alias of onaz:pkgb.Bar"))
 		testing.expect(t, strings.contains(text, "target.odin:"))
 		testing.expect(t, strings.contains(text, "Does      The real thing."))
-		testing.expect(t, strings.contains(text, "Fails     never for a bar."))
+		testing.expect(t, strings.contains(text, "Fails     Never for a bar."))
 		testing.expect(t, strings.contains(text, "  ex   ex holds the x value."))
 		testing.expect(t, !strings.contains(text, "why   "))
 	}

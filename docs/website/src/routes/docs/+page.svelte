@@ -1,9 +1,22 @@
 <script lang="ts">
+	import DocArticle from '$lib/components/DocArticle.svelte';
 	import DocsLayout from '$lib/components/DocsLayout.svelte';
-	import { getPageByKey } from '$lib/docs';
-	import type { Page } from '$lib/docs';
+	import { pageToMarkdown } from '$lib/markdown';
+	import type { PageProps } from './$types';
 
-	const overview = getPageByKey('overview') as Page;
+	let { data }: PageProps = $props();
+	const editHref = $derived(
+		`${data.siteData.site.repo_url.replace(/\/$/, '')}/blob/main/${data.page.source}`
+	);
 </script>
 
-<DocsLayout page={overview} />
+<DocsLayout
+	part="docs"
+	menu={data.menu}
+	currentPath={data.page.path}
+	toc={data.page.toc}
+	editHref={editHref}
+	copyText={pageToMarkdown(data.page)}
+>
+	<DocArticle page={data.page} {editHref} />
+</DocsLayout>

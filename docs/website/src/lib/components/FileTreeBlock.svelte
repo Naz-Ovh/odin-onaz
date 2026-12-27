@@ -1,6 +1,5 @@
 <script lang="ts">
-	import type { TreeNode } from '$lib/docs';
-	import Icon from './Icon.svelte';
+	import type { TreeNode } from '$lib/data';
 
 	let { nodes }: { nodes: TreeNode[] } = $props();
 </script>
@@ -9,16 +8,9 @@
 	<ul class="file-tree-list">
 		{#each items as node}
 			<li>
-				<div class="file-tree-row" class:is-folder={node.children.length > 0 || node.name.endsWith('/')}>
-					<Icon
-						name={node.children.length > 0 || node.name.endsWith('/') ? 'folder' : 'file'}
-						size={14}
-						strokeWidth={1.6}
-					/>
-					<span>{node.name}</span>
-				</div>
+				<span>{node.name}</span>
 				{#if node.children.length > 0}
-					<div class="file-tree-children">{@render renderTree(node.children)}</div>
+					{@render renderTree(node.children)}
 				{/if}
 			</li>
 		{/each}

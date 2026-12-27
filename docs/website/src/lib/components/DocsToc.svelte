@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { TocEntry } from '$lib/docs';
+	import type { TocEntry } from '$lib/data';
+	import { inlinePlain } from '$lib/inline';
 
 	let { toc }: { toc: TocEntry[] } = $props();
 	let activeId = $state('');
@@ -27,9 +28,9 @@
 
 {#if toc.length}
 	<div class="docs-toc">
-		<div class="docs-toc-title">On this page</div>
+		<p class="docs-toc-title">On this page</p>
 		<ul class="docs-toc-list">
-			{#each toc as entry}
+			{#each toc as entry (entry.id)}
 				<li>
 					<a
 						class="toc-link level-{entry.level}"
@@ -37,7 +38,7 @@
 						href="#{entry.id}"
 						onclick={() => (activeId = entry.id)}
 					>
-						{entry.text}
+						{inlinePlain(entry.text)}
 					</a>
 				</li>
 			{/each}

@@ -6,14 +6,25 @@
 	import '$lib/styles/components.css';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
+	import type { LayoutProps } from './$types';
 
-	let { children } = $props();
+	let { data, children }: LayoutProps = $props();
 </script>
 
-<SiteHeader />
+<div class="app" data-accent={data.part}>
+	<a class="skip-link" href="#main">Skip to text</a>
+	<SiteHeader
+		libraries={data.siteData.libraries}
+		part={data.part}
+		currentName={data.currentName}
+		docsHref={data.docsHref}
+		referenceHref={data.referenceHref}
+		examplesHref={data.examplesHref}
+	/>
 
-<main class="site-main">
-	{@render children()}
-</main>
+	<main id="main" class="site-main">
+		{@render children()}
+	</main>
 
-<SiteFooter />
+	<SiteFooter site={data.siteData.site} libraries={data.siteData.libraries} />
+</div>

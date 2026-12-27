@@ -313,6 +313,18 @@ one_line_text :: proc(text: string, allocator: runtime.Allocator) -> string {
 	return strings.to_string(b)
 }
 
+@(private)
+period_label_at :: proc(text: string) -> int {
+	labels := [5]string{". Fails:", ". Memory:", ". Thread:", ". Use:", ". See:"}
+	best := -1
+	for label in labels {
+		if idx := strings.index(text, label); idx > 0 && (best < 0 || idx < best) {
+			best = idx
+		}
+	}
+	return best
+}
+
 // parse_comment_labels splits comment lines into Does, Fails, Memory, Thread, Use and See.
 parse_comment_labels :: proc(name: string, lines: []string, allocator: runtime.Allocator) -> Comment_Info {
 	buffers: [6][dynamic]string
@@ -334,35 +346,47 @@ parse_comment_labels :: proc(name: string, lines: []string, allocator: runtime.A
 			internal_marker = true
 		}
 		has = true
-		section, rest, matched := label_section(line)
-		if matched {
-			switch section {
-			case "Fails":
-				current = 1
-			case "Memory":
-				current = 2
-			case "Thread":
-				current = 3
-			case "Use":
-				current = 4
-			case "See":
-				current = 5
-			case:
-				current = 0
+		rest_line := line
+		for len(rest_line) > 0 {
+			section, rest, matched := label_section(rest_line)
+			segment := rest_line
+			if matched {
+				switch section {
+				case "Fails":
+					current = 1
+				case "Memory":
+					current = 2
+				case "Thread":
+					current = 3
+				case "Use":
+					current = 4
+				case "See":
+					current = 5
+				case:
+					current = 0
+				}
+				segment = rest
 			}
-			if len(rest) > 0 {
-				append(&buffers[current], rest)
+			cut := period_label_at(segment)
+			if cut < 0 {
+				if len(strings.trim_space(segment)) > 0 {
+					append(&buffers[current], segment)
+				}
+				break
 			}
-		} else {
-			append(&buffers[current], line)
+			before := strings.trim_space(segment[:cut + 1])
+			if len(before) > 0 {
+				append(&buffers[current], before)
+			}
+			rest_line = segment[cut + 2:]
 		}
 	}
 	info := Comment_Info{has_comment = has, internal_marker = internal_marker}
 	if has {
 		info.does = transform_returns(name, join_lines(buffers[0][:], allocator), allocator)
-		info.fails = join_lines(buffers[1][:], allocator)
-		info.memory = join_lines(buffers[2][:], allocator)
-		info.thread = join_lines(buffers[3][:], allocator)
+		info.fails = capitalize_first(join_lines(buffers[1][:], allocator), allocator)
+		info.memory = capitalize_first(join_lines(buffers[2][:], allocator), allocator)
+		info.thread = capitalize_first(join_lines(buffers[3][:], allocator), allocator)
 		info.use_text = join_lines(buffers[4][:], allocator)
 		info.see = join_lines(buffers[5][:], allocator)
 	}

@@ -21,7 +21,6 @@ Admin_Mode :: enum {
 }
 Admin_Options :: struct {
 	content_dir: string,
-	json_out:    string,
 	llms_dir:    string,
 	site_dir:    string,
 	out:         string,
@@ -217,10 +216,6 @@ admin_flag_field :: proc(opts: ^Admin_Options, mode: Admin_Mode, name, arg: stri
 	switch name {
 	case "--content-dir":
 		return &opts.content_dir, true
-	case "--json":
-		if mode == .Export {
-			return &opts.json_out, true
-		}
 	case "--llms-dir":
 		if mode == .Export {
 			return &opts.llms_dir, true
@@ -243,7 +238,6 @@ admin_flag_field :: proc(opts: ^Admin_Options, mode: Admin_Mode, name, arg: stri
 parse_admin_args :: proc(args: []string, mode: Admin_Mode) -> (opts: Admin_Options, ok: bool) {
 	opts = Admin_Options{
 		content_dir = "docs/content",
-		json_out    = "docs/website/src/lib/generated/docs-data.json",
 		llms_dir    = "docs/website/static",
 		site_dir    = "docs/website/static",
 		out         = "tools/onaz/docs_embedded_gen.odin",
@@ -515,15 +509,11 @@ free_export_sizes :: proc(sizes: []docs_ir.Export_File_Size) {
 	delete(sizes)
 }
 
-// cmd_export writes website JSON and the small site files from YAML.
+// cmd_export writes the small site files from YAML.
 @(require_results)
 cmd_export :: proc(args: []string) -> int {
 	opts, ok := parse_admin_args(args, .Export)
 	if !ok {
-		return 2
-	}
-	if len(opts.json_out) == 0 || opts.json_out == "none" {
-		fmt.eprintln("onaz: export: json output path is required")
 		return 2
 	}
 	lc, loaded := load_validated_live(opts.content_dir, "export")
@@ -531,12 +521,6 @@ cmd_export :: proc(args: []string) -> int {
 		return 1
 	}
 	defer docs_ir.loaded_catalog_destroy(&lc)
-	perr := docs_ir.export_site(&lc.catalog, opts.json_out, "")
-	if len(perr.message) > 0 {
-		report_load_error("export", &perr)
-		docs_ir.load_error_destroy(&perr)
-		return 1
-	}
 	if skip_output(opts.site_dir) {
 		return 0
 	}
