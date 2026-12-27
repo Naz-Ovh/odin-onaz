@@ -1,6 +1,7 @@
 package ono
 
 import "core:mem"
+import "core:sync"
 import "onaz:net/loop"
 
 // chain_room counts the entries that the middleware with these ids add to a chain.
@@ -118,7 +119,34 @@ routes_compile :: proc(root: ^App($S), routes: ^[dynamic]Route_Record(S)) -> boo
 // and builds the fallback chains.
 app_compile :: proc(a: ^App($S)) {
 	root := app_root(a)
-	if root == nil || (root._started > 0 && root.compiled) {
+	if root == nil {
+		return
+	}
+	sync.mutex_lock(&root._compile_lock)
+	defer sync.mutex_unlock(&root._compile_lock)
+	app_compile_locked(root)
+}
+
+// app_compile_and_start compiles an app and counts one started user while it holds the compile lock.
+@(private)
+app_compile_and_start :: proc(root: ^App($S)) -> loop.Error {
+	if root == nil {
+		return .Invalid
+	}
+	sync.mutex_lock(&root._compile_lock)
+	defer sync.mutex_unlock(&root._compile_lock)
+	app_compile_locked(root)
+	if err := app_compile_error(root); err != .None {
+		return err
+	}
+	mount_mark_started(root, 1)
+	return .None
+}
+
+// app_compile_locked does the compile of app_compile while the compile lock is held.
+@(private)
+app_compile_locked :: proc(root: ^App($S)) {
+	if sync.atomic_load(&root._started) > 0 && root.compiled {
 		return // Another server runs this app now and reads the compiled data.
 	}
 	chains_destroy(root, root.allocator)

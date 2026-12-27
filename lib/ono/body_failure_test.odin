@@ -91,19 +91,19 @@ fixture_stop :: proc(f: ^Fixture) {
 }
 
 @(private = "file")
-dial :: proc(t: ^testing.T, f: ^Fixture) -> Test_Client {
+dial :: proc(t: ^testing.T, f: ^Fixture) -> Socket_Client {
 	c, ok := client_dial(f.server.port)
 	testing.expect(t, ok, "dial failed")
 	return c
 }
 
 @(private = "file")
-send :: proc(t: ^testing.T, c: ^Test_Client, data: string) {
+send :: proc(t: ^testing.T, c: ^Socket_Client, data: string) {
 	testing.expect(t, client_send_str(c, data), "send failed")
 }
 
 @(private = "file")
-send_fill :: proc(t: ^testing.T, c: ^Test_Client, count: int) {
+send_fill :: proc(t: ^testing.T, c: ^Socket_Client, count: int) {
 	data := strings.repeat("a", count)
 	defer delete(data)
 	send(t, c, data)
@@ -111,7 +111,7 @@ send_fill :: proc(t: ^testing.T, c: ^Test_Client, count: int) {
 
 // expect_response reads one Content-Length framed response from an open connection.
 @(private = "file")
-expect_response :: proc(t: ^testing.T, c: ^Test_Client, status: int, want: string, loc := #caller_location) {
+expect_response :: proc(t: ^testing.T, c: ^Socket_Client, status: int, want: string, loc := #caller_location) {
 	res: Test_Response
 	for res.head_len < len(res.head) && !strings.has_suffix(string(res.head[:res.head_len]), "\r\n\r\n") {
 		b, ok := client_read_byte(c)
@@ -139,20 +139,20 @@ expect_response :: proc(t: ^testing.T, c: ^Test_Client, status: int, want: strin
 }
 
 @(private = "file")
-expect_no_memory :: proc(t: ^testing.T, c: ^Test_Client, loc := #caller_location) {
+expect_no_memory :: proc(t: ^testing.T, c: ^Socket_Client, loc := #caller_location) {
 	expect_response(t, c, 500, "Internal Server Error\n", loc)
 }
 
 // expect_ping proves the connection carries no second answer for the failed request.
 @(private = "file")
-expect_ping :: proc(t: ^testing.T, c: ^Test_Client, loc := #caller_location) {
+expect_ping :: proc(t: ^testing.T, c: ^Socket_Client, loc := #caller_location) {
 	send(t, c, "GET /ping HTTP/1.1\r\nHost: x\r\n\r\n")
 	expect_response(t, c, 200, "pong", loc)
 }
 
 // open_upload sends a head and waits for 100 Continue, so the request holds its slot.
 @(private = "file")
-open_upload :: proc(t: ^testing.T, f: ^Fixture, length: int) -> Test_Client {
+open_upload :: proc(t: ^testing.T, f: ^Fixture, length: int) -> Socket_Client {
 	c := dial(t, f)
 	head := fmt.aprintf("POST /upload HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", length)
 	defer delete(head)
@@ -207,7 +207,7 @@ test_body_failure_slot_setup :: proc(t: ^testing.T) {
 				return
 			}
 			defer fixture_stop(&f)
-			holders: [4]Test_Client
+			holders: [4]Socket_Client
 			for &holder in holders {
 				holder = open_upload(t, &f, 1)
 			}

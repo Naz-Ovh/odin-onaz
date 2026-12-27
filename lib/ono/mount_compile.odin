@@ -45,13 +45,13 @@ mount_flatten :: proc(root: ^App($S), m: ^Mount_Record(S), sub: ^App($T), alloc:
 			inner_plan = sub.routes[si]._body_plan,
 			body_resolve = m.body_resolve,
 		}
-		if !mount_route_add(root, m, full, full, bit, label, m.route_run, data) {
+		if !mount_route_add(root, m, full, full, bit, label, sr.name, m.route_run, data) {
 			delete(full, root.allocator)
 			return false
 		}
 		// The inner route "/" also answers the prefix without its slash.
 		if sr.pattern == "/" && m.prefix != "/" {
-			if !mount_route_add(root, m, m.prefix, full, bit, label, m.route_run, data) {
+			if !mount_route_add(root, m, m.prefix, full, bit, label, sr.name, m.route_run, data) {
 				delete(full, root.allocator)
 				return false
 			}
@@ -106,6 +106,7 @@ mount_route_add :: proc(
 	def_pattern, record_pattern: string,
 	bit: u8,
 	label: string,
+	name: string,
 	run: proc(c: ^Ctx(S), data: rawptr) -> Res,
 	data: rawptr,
 ) -> bool {
@@ -136,6 +137,7 @@ mount_route_add :: proc(
 		return false
 	}
 	record := Route_Record(S){
+		name           = name,
 		run            = run,
 		run_data       = data,
 		group_id       = m.group_id,

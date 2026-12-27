@@ -199,7 +199,7 @@ fixture_stop :: proc(f: ^Fixture) {
 
 // open_upload returns once 100 Continue shows that the request holds a slot.
 @(private = "file")
-open_upload :: proc(t: ^testing.T, f: ^Fixture, c: ^Test_Client, length: int, extra := "") {
+open_upload :: proc(t: ^testing.T, f: ^Fixture, c: ^Socket_Client, length: int, extra := "") {
 	ok: bool
 	c^, ok = client_dial(f.server.port)
 	testing.expect(t, ok, "dial failed")
@@ -216,7 +216,7 @@ open_upload :: proc(t: ^testing.T, f: ^Fixture, c: ^Test_Client, length: int, ex
 }
 
 @(private = "file")
-send_body :: proc(t: ^testing.T, c: ^Test_Client, count: int) {
+send_body :: proc(t: ^testing.T, c: ^Socket_Client, count: int) {
 	data := strings.repeat("a", count)
 	defer delete(data)
 	testing.expect(t, client_send_str(c, data), "send failed")
@@ -224,7 +224,7 @@ send_body :: proc(t: ^testing.T, c: ^Test_Client, count: int) {
 
 // read_answer reads one 200 response with the given body and leaves the connection open.
 @(private = "file")
-read_answer :: proc(t: ^testing.T, c: ^Test_Client, want: string) {
+read_answer :: proc(t: ^testing.T, c: ^Socket_Client, want: string) {
 	line: [128]u8
 	n, ok := client_read_line(c, line[:])
 	testing.expect(t, ok && string(line[:n]) == "HTTP/1.1 200 OK", "not a 200")
@@ -237,7 +237,7 @@ read_answer :: proc(t: ^testing.T, c: ^Test_Client, want: string) {
 }
 
 @(private = "file")
-finish_upload :: proc(t: ^testing.T, c: ^Test_Client, length: int) {
+finish_upload :: proc(t: ^testing.T, c: ^Socket_Client, length: int) {
 	send_body(t, c, length)
 	want: [16]u8
 	read_answer(t, c, fmt.bprintf(want[:], "%d", length))
@@ -269,14 +269,14 @@ request_headers :: proc() -> string {
 
 @(private = "file")
 upload :: proc(t: ^testing.T, f: ^Fixture, length: int, extra := "") {
-	c: Test_Client
+	c: Socket_Client
 	open_upload(t, f, &c, length, extra)
 	finish_upload(t, &c, length)
 }
 
 // round opens every client, then finishes them all.
 @(private = "file")
-round :: proc(t: ^testing.T, f: ^Fixture, clients: []Test_Client) {
+round :: proc(t: ^testing.T, f: ^Fixture, clients: []Socket_Client) {
 	for &c in clients {
 		open_upload(t, f, &c, 5)
 	}
@@ -297,7 +297,7 @@ test_retention_after_burst :: proc(t: ^testing.T) {
 	warm := snapshot(t, &f)
 
 	SIZE :: 100 * 1024
-	clients := make([]Test_Client, BURST)
+	clients := make([]Socket_Client, BURST)
 	defer delete(clients)
 	for &c in clients {
 		open_upload(t, &f, &c, SIZE)
@@ -376,7 +376,7 @@ test_retention_rounds_allocate_once :: proc(t: ^testing.T) {
 		return
 	}
 	defer fixture_stop(&f)
-	clients := make([]Test_Client, 40)
+	clients := make([]Socket_Client, 40)
 	defer delete(clients)
 	round(t, &f, clients)
 	first := snapshot(t, &f)
@@ -396,7 +396,7 @@ test_retention_slot_in_use_survives_sweeps :: proc(t: ^testing.T) {
 		return
 	}
 	defer fixture_stop(&f)
-	held, other: Test_Client
+	held, other: Socket_Client
 	open_upload(t, &f, &held, 40000)
 	send_body(t, &held, 30000)
 	open_upload(t, &f, &other, 5)

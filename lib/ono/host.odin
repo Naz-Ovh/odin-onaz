@@ -243,11 +243,19 @@ host :: proc(a: ^App($S), pattern: string) -> App(S) {
 	if index >= 0 {
 		host_free_labels(labels, root.allocator)
 	} else {
-		record := Host_Record(S){labels = labels}
+		pattern_copy, perr := strings.clone(pattern, root.allocator)
+		if perr != nil {
+			app_note(root, "host", pattern, "out of memory")
+			host_free_labels(labels, root.allocator)
+			view._bad = true
+			return view
+		}
+		record := Host_Record(S){labels = labels, pattern = pattern_copy}
 		router_init(&record.router, root.allocator)
 		record.routes = make([dynamic]Route_Record(S), 0, 4, root.allocator)
 		if _, err := append(&root.hosts, record); err != nil {
 			app_note(root, "host", pattern, "out of memory")
+			delete(pattern_copy, root.allocator)
 			host_free_labels(labels, root.allocator)
 			view._bad = true
 			return view
@@ -282,6 +290,9 @@ hosts_destroy :: proc(a: ^App($S), alloc: mem.Allocator) {
 	for &record in a.hosts {
 		routes_destroy(&record.routes, alloc)
 		router_destroy(&record.router)
+		if len(record.pattern) > 0 {
+			delete(record.pattern, alloc)
+		}
 		host_free_labels(record.labels, alloc)
 	}
 	delete(a.hosts)

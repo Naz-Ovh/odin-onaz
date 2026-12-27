@@ -242,33 +242,36 @@ worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 	w.sweeps += 1
 }
 
+// worker_prepare gives a worker its per-loop middleware state, the pending request pool and the arena.
 @(private)
-worker_run :: proc(w: ^Loop_Worker($S)) {
+worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 	if !mw_loop_run_init(&w.loop_run, w.app._loop_tree[:], w.allocator) {
-		w.err = .Allocation
-		sync.atomic_store(&w.ready, 1)
-		return
+		return .Allocation
 	}
 	perr: mem.Allocator_Error
 	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
 	if perr != nil {
 		mw_loop_run_destroy(&w.loop_run)
-		w.err = .Allocation
-		sync.atomic_store(&w.ready, 1)
-		return
+		return .Allocation
 	}
 	if aerr := vmem.arena_init_growing(&w.arena); aerr != .None {
+		delete(w.pending_all)
+		w.pending_all = nil
 		mw_loop_run_destroy(&w.loop_run)
-		w.err = .Allocation
-		sync.atomic_store(&w.ready, 1)
-		return
+		return .Allocation
 	}
 	w.arena_ready = true
 	w.arena_alloc = vmem.arena_allocator(&w.arena)
 	if warm := worker_alloc_pending(w); warm != nil {
 		worker_pending_release(w, warm)
 	}
-	handler := server.Handler{
+	return .None
+}
+
+// worker_handler builds the server callbacks that drive a worker loop.
+@(private)
+worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
+	return server.Handler{
 		user_data = w,
 		on_request = proc(srv: ^server.Server, req: ^server.Request) {
 			_ = srv
@@ -300,7 +303,12 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 			req.user_data = nil
 		},
 	}
-	options := server.Server_Options{
+}
+
+// worker_server_options copies the engine limits of the app for one worker server.
+@(private)
+worker_server_options :: proc(w: ^Loop_Worker($S)) -> server.Server_Options {
+	return server.Server_Options{
 		capacity = w.app.options.capacity,
 		max_backpressure = w.app.options.max_backpressure,
 		max_head_bytes = w.app.options.max_head_bytes,
@@ -309,8 +317,29 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		idle_timeout_seconds = w.app.options.idle_timeout_seconds,
 		header_timeout_seconds = w.app.options.header_timeout_seconds,
 		reuse_port = w.reuse_port,
-		handler = handler,
+		handler = worker_handler(w),
 	}
+}
+
+// worker_resources_release frees the per-loop state, pending slots and arena of a worker.
+@(private)
+worker_resources_release :: proc(w: ^Loop_Worker($S)) {
+	mw_loop_run_destroy(&w.loop_run)
+	worker_cleanup_pool(w)
+	if w.arena_ready {
+		vmem.arena_destroy(&w.arena)
+		w.arena_ready = false
+	}
+}
+
+@(private)
+worker_run :: proc(w: ^Loop_Worker($S)) {
+	if err := worker_prepare(w); err != .None {
+		w.err = err
+		sync.atomic_store(&w.ready, 1)
+		return
+	}
+	options := worker_server_options(w)
 	err := server.server_init(&w.server, options, w.allocator)
 	if err == .None {
 		if w.unix != nil {
@@ -331,12 +360,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		if w.server.initialized {
 			server.server_destroy(&w.server)
 		}
-		mw_loop_run_destroy(&w.loop_run)
-		worker_cleanup_pool(w)
-		if w.arena_ready {
-			vmem.arena_destroy(&w.arena)
-			w.arena_ready = false
-		}
+		worker_resources_release(w)
 		w.err = err
 		sync.atomic_store(&w.ready, 1)
 		return
@@ -354,12 +378,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	if w.server.initialized {
 		server.server_destroy(&w.server)
 	}
-	mw_loop_run_destroy(&w.loop_run)
-	worker_cleanup_pool(w)
-	if w.arena_ready {
-		vmem.arena_destroy(&w.arena)
-		w.arena_ready = false
-	}
+	worker_resources_release(w)
 	// Last, so that the owner never joins a thread that is still cleaning up.
 	sync.sema_post(w.ended)
 }

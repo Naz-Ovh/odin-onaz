@@ -2,6 +2,7 @@ package ono
 
 import "core:mem"
 import "core:strings"
+import "core:sync"
 import vmem "core:mem/virtual"
 
 // A mount puts one app under a prefix of another app. Its routes join the outer router at compile
@@ -26,6 +27,7 @@ Mount_Record :: struct($State: typeid) {
 	mark_started:   proc(sub_raw: rawptr, change: int),
 	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
 	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
+	route_meta:     proc(sub_raw: rawptr, route_index: int) -> Route_Meta,
 	purge_all:      proc(sub_raw: rawptr, prefix: string),
 	body_resolve:   proc(sub_raw: rawptr, route_index: int, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
 	body_fallback_resolve: proc(sub_raw: rawptr, method_not_allowed: bool, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
@@ -88,7 +90,7 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 		app_note(root, "mount", prefix, "the inner app is nil")
 		return false
 	}
-	if sub_root._started > 0 {
+	if sync.atomic_load(&sub_root._started) > 0 {
 		app_note(root, "mount", prefix, "the inner app is already started")
 		return false
 	}
@@ -169,6 +171,9 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 	}
 	m.label_parts = proc(sub_raw: rawptr, patterns: []string) -> string {
 		return loop_parts_label((^App(T))(sub_raw), patterns)
+	}
+	m.route_meta = proc(sub_raw: rawptr, route_index: int) -> Route_Meta {
+		return route_meta_of((^App(T))(sub_raw), route_index)
 	}
 	m.purge_all = proc(sub_raw: rawptr, prefix: string) {
 		mw_purge_app((^App(T))(sub_raw), prefix)
@@ -277,7 +282,7 @@ mount_prefix_check :: proc(root: ^App($S), prefix: string) -> (segs: int, ok: bo
 // mount_mark_started counts one server more (1) or less (-1) for the app and all mounted inner apps.
 @(private)
 mount_mark_started :: proc(root: ^App($S), change: int) {
-	root._started += change
+	sync.atomic_add(&root._started, change)
 	for &m in root.mounts {
 		if m.mark_started != nil {
 			m.mark_started(m.sub_addr, change)

@@ -1138,6 +1138,107 @@ main :: proc() {
   that are strict unless `App_Options.trailing_slash = .Ignore`, HEAD-to-GET
   fallback, and 405 with `Allow`. More in [Routing](#routing).
 
+## Testing without a network
+
+`test_client` joins a test to the app without a port and without a thread. It runs the
+same worker as `start`: request parsing, routing, middleware, the handler and the answer
+writer are the real ones, only the socket is a local pair. `test_send` sends one request
+and runs the loop until the answer is complete or `Test_Options.timeout_ms` (default
+5000) ends. The loop belongs to the calling thread, so create and use a client on one
+thread and call `test_end` on that thread. Many threads may each own a client.
+
+`Test_Answer` has `status`, `headers`, `body` and `error`. `test_header` finds a header
+without regard to case, and `test_json` unmarshals the body. The slices stay valid until
+the next `test_send` or `test_more`. `test_more` reads the next piece of an answer that
+stays open: it returns when new bytes arrive or the answer completes, or sets
+`error = .Timeout` when nothing came before the limit. A request that never ends gives
+`.Timeout`, not a hang. Set `Test_Options.keep_cookies = true` to send saved
+`Set-Cookie` values in later requests.
+
+The client has no network address, so `client_address` finds none and a rate limit or an IP
+filter answers 403. To test them, start the app with
+`App_Options.trusted_proxies = {"unix", "127.0.0.1"}` and send the address in the
+`X-Forwarded-For` header.
+
+`routes` lists method, pattern, name, number of middleware and host of every route,
+including mounted apps with their prefix. `routes_print` writes a tidy table sorted by
+pattern to an `io.Writer`.
+
+```odin
+package main
+
+import "core:strings"
+import "core:testing"
+import "onaz:net/loop"
+import "onaz:ono"
+
+App_State :: struct {
+	name: string,
+}
+
+show_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	return ono.text(200, strings.concatenate({c.app.name, " ", id}, c.arena))
+}
+
+save_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	body := ono.bind_json(c, struct {
+		name: string,
+	}) or_return
+	return ono.json(c, 201, struct {
+		saved: string,
+	}{body.name})
+}
+
+login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	_ = ono.set_cookie(c, ono.Cookie{name = "sid", value = "abc", path = "/"})
+	return ono.text(200, "in")
+}
+
+@(test)
+test_items :: proc(t: ^testing.T) {
+	app := ono.app_init(App_State, App_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/items/:id", show_item, name = "item")
+	ono.post(&app, "/items", save_item, name = "save")
+	ono.get(&app, "/login", login)
+
+	client, err := ono.test_client(&app, ono.Test_Options{
+		timeout_ms = 1000,
+		keep_cookies = true,
+	})
+	if !testing.expect_value(t, err, loop.Error.None) {
+		return
+	}
+	defer ono.test_end(client)
+
+	a := ono.test_send(client, "GET", "/items/42")
+	testing.expect_value(t, a.error, ono.Test_Error.None)
+	testing.expect_value(t, a.status, 200)
+	testing.expect_value(t, string(a.body), "onaz 42")
+
+	body := transmute([]u8)string(`{"name":"book"}`)
+	a = ono.test_send(client, "POST", "/items", body, []ono.Header_Pair{
+		{name = "Content-Type", value = "application/json"},
+	})
+	saved: struct {
+		saved: string,
+	}
+	defer delete(saved.saved)
+	testing.expect(t, ono.test_json(&a, &saved))
+	testing.expect_value(t, saved.saved, "book")
+
+	list := ono.routes(&app)
+	defer delete(list)
+	testing.expect_value(t, len(list), 3)
+	testing.expect_value(t, list[0].name, "item")
+	table: strings.Builder
+	defer strings.builder_destroy(&table)
+	testing.expect(t, ono.routes_print(&app, strings.to_writer(&table)) == nil)
+	testing.expect(t, strings.contains(strings.to_string(table), "/items/:id"))
+}
+```
+
 ## Routing
 
 ```odin
@@ -1368,6 +1469,8 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
 | `match.odin` | From a request head to its redirect, route and chain; used for the answer and for the body limit. |
+| `testing.odin`, `testing_wire.odin` | `test_client`, `test_send`, `test_more`, `test_end`; request building, answer parsing and cookies. |
+| `routes.odin` | `Route_Info`, `routes` and `routes_print`. |
 | `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
 | `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
@@ -1400,6 +1503,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
 | `forms_test.odin`, `valid_test.odin` | Query, form and validation readers, limits, error JSON, all valo target types, seeded fuzz and per-request reset. |
 | `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
+| `testing_test.odin`, `routes_test.odin` | Test client answers, cookies, streaming steps, limits, parallel threads, real-port comparison, route listing and printing. |
 
 ## Verification
 

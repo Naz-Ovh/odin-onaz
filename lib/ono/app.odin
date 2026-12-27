@@ -1,6 +1,7 @@
 package ono
 
 import "core:strings"
+import "core:sync"
 
 @(private)
 app_root :: proc(a: ^App($S)) -> ^App(S) {
@@ -20,7 +21,7 @@ app_writable :: proc(root: ^App($S), what, subject: string) -> bool {
 	if root == nil {
 		return false
 	}
-	if root._started > 0 {
+	if sync.atomic_load(&root._started) > 0 {
 		app_note(root, what, subject, "the app is already started")
 		return false
 	}

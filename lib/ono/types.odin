@@ -3,6 +3,7 @@ package ono
 import "base:runtime"
 import "core:mem"
 import vmem "core:mem/virtual"
+import "core:sync"
 import "core:thread"
 import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
@@ -201,6 +202,7 @@ Route_Pattern :: struct {
 
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
+	name:           string, // The name given to the route, owned by the app's named list, or "".
 	run:            proc(c: ^Ctx(State), data: rawptr) -> Res, // A mounted route runs this instead of handler.
 	run_data:       rawptr,
 	group_id:       int,
@@ -223,6 +225,7 @@ Group_Record :: struct($State: typeid) {
 // the app's own, and the route index of a match is an index into routes.
 Host_Record :: struct($State: typeid) {
 	labels:  []Host_Label,
+	pattern: string,
 	router:  Router,
 	routes:  [dynamic]Route_Record(State),
 }
@@ -319,6 +322,7 @@ App :: struct($State: typeid) {
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
 	_error_len:                 int,
 	compiled:                   bool,
+	_compile_lock:              sync.Mutex, // Serializes app_compile and the start count.
 	_started:                   int, // How many servers run it: registration is refused and noted for app_error.
 	compile_failed:             bool, // A chain of app_compile could not be allocated.
 	_prep:                      vmem.Arena, // Everything that the prepare procedures made.

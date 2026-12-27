@@ -58,7 +58,7 @@ contains_sub :: proc(haystack, needle: string) -> bool {
 	}
 	return false
 }
-Test_Client :: struct {
+Socket_Client :: struct {
 	sock: net.TCP_Socket,
 	buf:  [8192]u8,
 	pos:  int,
@@ -66,23 +66,23 @@ Test_Client :: struct {
 	open: bool,
 }
 @(private)
-client_dial :: proc(port: int) -> (Test_Client, bool) {
+client_dial :: proc(port: int) -> (Socket_Client, bool) {
 	sock, err := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = port})
 	if err != nil {
 		return {}, false
 	}
 	_ = net.set_option(sock, .Receive_Timeout, 3 * time.Second)
-	return Test_Client{sock = sock, open = true}, true
+	return Socket_Client{sock = sock, open = true}, true
 }
 @(private)
-client_close :: proc(c: ^Test_Client) {
+client_close :: proc(c: ^Socket_Client) {
 	if c.open {
 		net.close(c.sock)
 		c.open = false
 	}
 }
 @(private)
-client_send_str :: proc(c: ^Test_Client, data: string) -> bool {
+client_send_str :: proc(c: ^Socket_Client, data: string) -> bool {
 	bytes := transmute([]u8)data
 	sent := 0
 	for sent < len(bytes) {
@@ -95,7 +95,7 @@ client_send_str :: proc(c: ^Test_Client, data: string) -> bool {
 	return true
 }
 @(private)
-client_fill :: proc(c: ^Test_Client) -> bool {
+client_fill :: proc(c: ^Socket_Client) -> bool {
 	if c.pos < c.end {
 		return true
 	}
@@ -109,7 +109,7 @@ client_fill :: proc(c: ^Test_Client) -> bool {
 	return true
 }
 @(private)
-client_read_byte :: proc(c: ^Test_Client) -> (u8, bool) {
+client_read_byte :: proc(c: ^Socket_Client) -> (u8, bool) {
 	if !client_fill(c) {
 		return 0, false
 	}
@@ -118,7 +118,7 @@ client_read_byte :: proc(c: ^Test_Client) -> (u8, bool) {
 	return b, true
 }
 @(private)
-client_read_exact :: proc(c: ^Test_Client, out: []u8) -> bool {
+client_read_exact :: proc(c: ^Socket_Client, out: []u8) -> bool {
 	written := 0
 	for written < len(out) {
 		if !client_fill(c) {
@@ -132,7 +132,7 @@ client_read_exact :: proc(c: ^Test_Client, out: []u8) -> bool {
 	return true
 }
 @(private)
-client_read_line :: proc(c: ^Test_Client, out: []u8) -> (int, bool) {
+client_read_line :: proc(c: ^Socket_Client, out: []u8) -> (int, bool) {
 	n := 0
 	for {
 		b, ok := client_read_byte(c)

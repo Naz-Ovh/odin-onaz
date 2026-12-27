@@ -134,7 +134,7 @@ test_abort_abandoned_uploads :: proc(t: ^testing.T) {
 	}
 	defer fixture_stop(&f)
 	// The clients stay open after ending their sending side, as a hostile one would.
-	clients: [10]Test_Client
+	clients: [10]Socket_Client
 	defer for &c in clients {
 		client_close(&c)
 	}

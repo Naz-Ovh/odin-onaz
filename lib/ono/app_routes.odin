@@ -150,12 +150,19 @@ route_add :: proc (
 	if len(name) > 0 && !name_add(root, name, final_pattern) {
 		app_note_pattern(root, "route", label, final_pattern, .Out_Of_Memory)
 	}
+	record_name := ""
+	if len(name) > 0 {
+		if found := named_find(root, name); found >= 0 {
+			record_name = root.named[found].name
+		}
+	}
 	group_mw_count := 0
 	if group_id >= 0 && group_id < len(root.groups) {
 		group_mw_count = len(root.groups[group_id].mw_ids)
 	}
 	record := Route_Record(S){
 		handler = handler,
+		name = record_name,
 		group_id = group_id,
 		group_mw_count = group_mw_count,
 		mw_ids = make([dynamic]int, 0, max(len(mws), 1), root.allocator),
