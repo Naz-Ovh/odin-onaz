@@ -1,5 +1,6 @@
 package ono
 
+import "core:net"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -47,6 +48,8 @@ acap_b: Access_Capture
 acap_c: Access_Capture
 @(private)
 acap_d: Access_Capture
+@(private)
+acap_e: Access_Capture
 
 @(private)
 acap_a_write :: proc(lines: []u8) { acap_append(&acap_a, lines) }
@@ -56,6 +59,8 @@ acap_b_write :: proc(lines: []u8) { acap_append(&acap_b, lines) }
 acap_c_write :: proc(lines: []u8) { acap_append(&acap_c, lines) }
 @(private)
 acap_d_write :: proc(lines: []u8) { acap_append(&acap_d, lines) }
+@(private)
+acap_e_write :: proc(lines: []u8) { acap_append(&acap_e, lines) }
 
 @(private)
 ac_log_error :: proc(c: ^Ctx(Test_State), e: Http_Error) -> Res {
@@ -296,4 +301,46 @@ test_access_log_middleware_two_loops_exact :: proc(t: ^testing.T) {
 	testing.expect_value(t, ac_line_count(text), 200)
 	testing.expect_value(t, strings.count(text, "path=/x"), 100)
 	testing.expect_value(t, strings.count(text, "path=/y"), 100)
+}
+
+@(private = "file")
+gone_entered, gone_closed: sync.Sema
+
+// ac_log_wait_gone answers only after the client has closed its connection.
+@(private = "file")
+ac_log_wait_gone :: proc(c: ^Ctx(Test_State)) -> Res {
+	_ = c
+	sync.sema_post(&gone_entered)
+	_ = sync.sema_wait_with_timeout(&gone_closed, 2 * time.Second)
+	return text(200, "hi")
+}
+
+@(test)
+test_access_log_has_the_address_of_a_client_that_is_gone :: proc(t: ^testing.T) {
+	acap_reset(&acap_e)
+	app := app_init(Test_State, Test_State{})
+	defer app_destroy(&app)
+	use(&app, Access_Log_Config{fields = {.Path, .Address}, output = acap_e_write})
+	get(&app, "/gone", ac_log_wait_gone)
+	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	testing.expect_value(t, serr, loop.Error.None)
+	if serr != .None {
+		return
+	}
+	sock, derr := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = rs.port})
+	testing.expect_value(t, derr, nil)
+	if derr == nil {
+		_, werr := net.send_tcp(sock, transmute([]u8)string("GET /gone HTTP/1.1\r\nHost: x\r\n\r\n"))
+		testing.expect(t, werr == nil, "the request was sent")
+		testing.expect(t, sync.sema_wait_with_timeout(&gone_entered, 2 * time.Second), "the handler runs")
+		// Without lingering the close is a reset, and the server cannot ask for the address any more.
+		testing.expect(t, net.set_option(sock, .Linger, time.Duration(0)) == nil, "no lingering")
+		net.close(sock)
+		time.sleep(5 * time.Millisecond)
+		sync.sema_post(&gone_closed)
+	}
+	stop(&rs)
+	defer acap_free(&acap_e)
+	text := acap_text(&acap_e)
+	testing.expectf(t, strings.contains(text, "address=127.0.0.1"), "log line %q", text)
 }

@@ -42,9 +42,11 @@ Access_Log_State :: struct {
 
 @(private)
 Access_Log_Req :: struct {
-	hook:  Hook_Node,
-	start: time.Tick,
-	data:  ^Access_Log_Data,
+	hook:        Hook_Node,
+	start:       time.Tick,
+	data:        ^Access_Log_Data,
+	address:     net.Address,
+	has_address: bool,
 }
 
 @(private)
@@ -140,6 +142,10 @@ access_log_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 		return next(c)
 	}
 	req.data = d
+	if .Address in d.fields {
+		// Asked before the answer is sent: after that the client may be gone, and its address with it.
+		req.address, req.has_address = client_address(c)
+	}
 	req.start = time.tick_now()
 	req.hook.finish = access_log_finish
 	req.hook.data = req
@@ -172,10 +178,8 @@ access_log_finish :: proc(r: ^Request, status: u16, body_bytes: int, data: rawpt
 	if .Time in d.fields {
 		rec.time_unix_ns = time.time_to_unix_nano(time.now())
 	}
-	if .Address in d.fields {
-		if addr, ok := client_address(r); ok {
-			rec.address = net.address_to_string(addr, r.arena)
-		}
+	if req.has_address {
+		rec.address = net.address_to_string(req.address, r.arena)
 	}
 	if .User_Agent in d.fields {
 		rec.user_agent = req_header(r, "User-Agent")

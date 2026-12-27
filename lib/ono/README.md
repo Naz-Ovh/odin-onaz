@@ -508,6 +508,8 @@ that is not trusted. `App_Options.trusted_proxies` takes addresses, networks
 (`10.0.0.0/8`) and `unix` for a Unix socket peer. An IPv4-mapped IPv6 address
 counts as IPv4. The default is no trusted proxy, so a forged header is ignored.
 `start` returns `.Invalid` for an entry that is not an address.
+In an `on_finish` procedure the client may be gone already, and its address with it:
+ask for it in the middleware before `next(c)`.
 
 ### Mounted apps
 
