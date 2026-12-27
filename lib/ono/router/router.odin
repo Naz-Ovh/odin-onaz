@@ -248,8 +248,28 @@ router_match :: proc (
 	params: ^[MAX_PARAMS]Param,
 	allow_buf: []u8,
 ) -> Router_Result {
+	res: Router_Result = ---
+	router_match_into(r, method, path, params, allow_buf, &res)
+	return res
+}
+
+// router_match_into is router_match writing the result field by field into
+// the caller's own struct, so the hot dispatch path copies no result
+// through a stack temporary.
+router_match_into :: proc (
+	r: ^Router,
+	method: string,
+	path: string,
+	params: ^[MAX_PARAMS]Param,
+	allow_buf: []u8,
+	out: ^Router_Result,
+) {
+	out.status = .Not_Found
+	out.route_index = -1
+	out.param_count = 0
+	out.allow = ""
 	if r == nil || !r.compiled || len(path) == 0 || path[0] != '/' {
-		return Router_Result{status = .Not_Found, route_index = -1}
+		return
 	}
 	t := &r.tables
 	want := method_mask(method)
@@ -270,22 +290,23 @@ router_match :: proc (
 		entry, count = lookup(t, path, BIT_GET, vals, &seen)
 	}
 	if entry != ROUTER_NONE {
-		return found(t, entry, count, vals)
+		found_into(t, entry, count, vals, out)
+		return
 	}
 	if seen != 0 {
 		if seen & BIT_GET != 0 {
 			seen |= BIT_HEAD
 		}
-		return Router_Result{status = .Method_Not_Allowed, route_index = -1, allow = build_allow(t, seen, allow_buf)}
+		out.status = .Method_Not_Allowed
+		out.allow = build_allow(t, seen, allow_buf)
 	}
-	return Router_Result{status = .Not_Found, route_index = -1}
 }
 
-// found adds the names to the values the search wrote, and returns the result for entry.
+// found_into adds the names to the values the search wrote, and fills out for entry.
 // A route that ends in `*` has one more parameter than the search took when the `*` matched nothing.
 // Bounds checks stay on. tables_check proved route < len(routes), keys + n <= len(keys) and n <= MAX_PARAMS.
 @(private)
-found :: #force_inline proc "contextless" (t: ^Tables, entry: u32, count: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
+found_into :: #force_inline proc "contextless" (t: ^Tables, entry: u32, count: int, vals: ^[MAX_PARAMS]Param, out: ^Router_Result) {
 	route := int(entry & ENTRY_MASK)
 	n := int(entry >> ENTRY_BITS)
 	if n > 0 {
@@ -294,20 +315,24 @@ found :: #force_inline proc "contextless" (t: ^Tables, entry: u32, count: int, v
 		}
 		first := t.routes[route].keys
 		if first >= ROUTE_DROPS {
-			return found_drops(t, route, n, vals)
+			found_drops_into(t, route, n, vals, out)
+			return
 		}
 		keys := t.keys[first:]
 		for i in 0 ..< n {
 			vals[i].key = keys[i]
 		}
 	}
-	return Router_Result{status = .Found, route_index = route, param_count = n}
+	out.status = .Found
+	out.route_index = route
+	out.param_count = n
+	out.allow = ""
 }
 
-// found_drops is found for a route with a middle `*`: its value was taken like the
+// found_drops_into is found_into for a route with a middle `*`: its value was taken like the
 // others, and now it is left out, so the names that follow move up.
 @(private)
-found_drops :: #force_no_inline proc "contextless" (t: ^Tables, route, n: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
+found_drops_into :: #force_no_inline proc "contextless" (t: ^Tables, route, n: int, vals: ^[MAX_PARAMS]Param, out: ^Router_Result) {
 	keys := t.keys[t.routes[route].keys & ~ROUTE_DROPS:]
 	kept := 0
 	for i in 0 ..< n {
@@ -316,5 +341,8 @@ found_drops :: #force_no_inline proc "contextless" (t: ^Tables, route, n: int, v
 			kept += 1
 		}
 	}
-	return Router_Result{status = .Found, route_index = route, param_count = kept}
+	out.status = .Found
+	out.route_index = route
+	out.param_count = kept
+	out.allow = ""
 }

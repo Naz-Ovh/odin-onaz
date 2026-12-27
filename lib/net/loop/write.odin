@@ -61,6 +61,7 @@ cork :: proc(l: ^Loop, s: Socket) -> Error {
 		return .Invalid
 	}
 	l.corked = s
+	l.cork_slot = p
 	l.cork_auto = false
 	return .None
 }
@@ -77,11 +78,11 @@ is_corked :: proc(l: ^Loop, s: Socket) -> bool {
 // corked, is not open, or need does not fit beside what is already batched.
 @(require_results)
 cork_reserve :: proc(l: ^Loop, s: Socket, need: int) -> ([]u8, bool) {
-	if l == nil || s == 0 || need < 0 {
+	if l == nil || need < 0 || l.corked != s || l.cork_slot == nil {
 		return nil, false
 	}
-	p := slot_fast(l, s)
-	if p == nil || p.kind != .Open || p.closing || l.corked != s {
+	p := l.cork_slot
+	if p.kind != .Open || p.closing {
 		return nil, false
 	}
 	occupied := p.end - p.start
@@ -128,6 +129,7 @@ flush :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, more: bool) -> Error 
 @(private, require_results)
 uncork_slot :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
 	l.corked = 0
+	l.cork_slot = nil
 	l.cork_auto = false
 	if l.cork_len == 0 {
 		return .None
@@ -138,6 +140,9 @@ uncork_slot :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
 // uncork sends the final batch without MSG_MORE. Queued bytes drain on OUT.
 @(require_results)
 uncork :: proc(l: ^Loop, s: Socket) -> Error {
+	if l != nil && l.corked == s && l.cork_slot != nil {
+		return uncork_slot(l, s, l.cork_slot)
+	}
 	p := slot_fast(l, s)
 	if p == nil || l.corked != s {
 		return .Invalid
@@ -149,7 +154,7 @@ uncork :: proc(l: ^Loop, s: Socket) -> Error {
 // the bounded queue occupancy plus any bytes still in the cork
 // buffer when s is the corked socket. Unknown sockets report 0.
 queued_bytes :: proc(l: ^Loop, s: Socket) -> int {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil {
 		return 0
 	}
@@ -163,7 +168,7 @@ queued_bytes :: proc(l: ^Loop, s: Socket) -> int {
 // queued_unsent is queued_bytes without the cork buffer: the bytes that the kernel already
 // refused and that on_writable follows once they have left.
 queued_unsent :: proc(l: ^Loop, s: Socket) -> int {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil {
 		return 0
 	}
@@ -174,6 +179,14 @@ queued_unsent :: proc(l: ^Loop, s: Socket) -> int {
 // retry only data[written:] after on_writable. No borrowed slice is retained.
 @(require_results)
 write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error) {
+	if l != nil && l.corked == s && l.cork_slot != nil {
+		p := l.cork_slot
+		if p.kind != .Open || p.closing {
+			return 0, .Closed
+		}
+		l.cork_auto = false
+		return write_corked(l, s, p, data)
+	}
 	p: ^Slot
 	if l != nil && l.hot_socket == s {
 		p = l.hot_slot
@@ -295,7 +308,7 @@ send_tail :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, n:
 // shutdown sends FIN once all accepted bytes have reached the kernel.
 @(require_results)
 shutdown :: proc(l: ^Loop, s: Socket) -> Error {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil || p.kind != .Open || p.closing {
 		return .Closed
 	}

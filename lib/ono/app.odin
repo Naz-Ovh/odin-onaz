@@ -153,6 +153,9 @@ on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res) {
 		return
 	}
 	root.error_handler = fn
+	if root.compiled {
+		app_flags_compute(root)
+	}
 }
 
 // on_not_found installs the handler called when no route matches the path.

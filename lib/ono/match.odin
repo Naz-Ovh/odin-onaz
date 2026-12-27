@@ -37,7 +37,7 @@ match_request :: #force_inline proc (
 	out.allow = ""
 	out.body_plan = {}
 	path := path
-	if root._url_rules_active {
+	if root._flags & APP_FLAG_URL_RULES != 0 {
 		begun := url_rules_begin(root, method, path, query, headers, arena)
 		out.method, out.path = begun.method, begun.path
 		path = begun.path
@@ -48,8 +48,8 @@ match_request :: #force_inline proc (
 	}
 	routes := &root.routes
 	host_view := 0
-	if len(root.hosts) == 0 {
-		out.mres = router_match(&root.router, out.method, out.path, params, allow_buf)
+	if root._flags & APP_FLAG_HOSTS == 0 {
+		router_match_into(&root.router, out.method, out.path, params, allow_buf, &out.mres)
 	} else {
 		out.mres, routes, host_view = match_hosts(root, out.method, out.path, headers, params, allow_buf)
 	}

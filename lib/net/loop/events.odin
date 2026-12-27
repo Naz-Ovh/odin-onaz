@@ -180,12 +180,14 @@ receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) -> Error {
 		auto := l.corked == 0
 		if auto {
 			l.corked = s
+			l.cork_slot = p
 			l.cork_auto = true
 		}
 		// Future TLS ingress transform goes here, before exposing plaintext.
 		p.ctx.on_data(l, s, buf[:n])
 		if auto && l.corked == s {
 			l.corked = 0
+			l.cork_slot = nil
 			l.cork_auto = false
 			if l.cork_len > 0 {
 				_ = flush(l, s, p, false)
@@ -239,6 +241,13 @@ dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error 
 	}
 	l.hot_socket = s
 	l.hot_slot = p
+	// The one slot lookup of this event also fixes the extension address, so
+	// later calls for this socket in the event need no index arithmetic.
+	if p.ctx.ext_size > 0 {
+		l.hot_ext = &l.memory[(int(u32(u64(s) & 0xffff_ffff)) - 1) * l.stride + HEADER]
+	} else {
+		l.hot_ext = nil
+	}
 	if p.kind != .Open {
 		return dispatch_other(l, s, p, readable, writable, fault)
 	}

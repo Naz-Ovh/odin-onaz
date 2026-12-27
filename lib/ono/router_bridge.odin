@@ -18,5 +18,6 @@ router_add :: route_core.router_add
 router_compile :: route_core.router_compile
 router_method_from_string :: route_core.router_method_from_string
 router_match :: route_core.router_match
+router_match_into :: route_core.router_match_into
 Param :: route_core.Param
 MAX_PARAMS :: route_core.MAX_PARAMS

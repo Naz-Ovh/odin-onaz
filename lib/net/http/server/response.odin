@@ -73,7 +73,11 @@ resp_headers_clear :: #force_inline proc (r: ^Resp_State) {
 @(private)
 resp_reset_state :: proc (r: ^Resp_State) {
 	resp_headers_clear(r)
-	release_file_stream(&r.send_file)
+	// A finished answer already released its file stream; only a live one
+	// (file open or corked) needs the close and the zeroing.
+	if r.send_file.file != nil || r.send_file.corked {
+		release_file_stream(&r.send_file)
+	}
 	if r.pending != nil {
 		delete(r.pending)
 		r.pending = {}

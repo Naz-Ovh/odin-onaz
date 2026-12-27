@@ -5,7 +5,7 @@ import "onaz:net/http/server"
 import "onaz:net/loop"
 
 @(private)
-copy_str_into :: proc(buf: []u8, off: ^int, s: string) -> string {
+copy_str_into :: #force_inline proc(buf: []u8, off: ^int, s: string) -> string {
 	start := off^
 	end := start + len(s)
 	if len(s) > 0 {
@@ -90,6 +90,35 @@ dispatch_request :: proc (
 	#force_inline dispatch_matched(w, req, &m, &ctx, path, query, headers, body_data, upload, pending)
 }
 
+// dispatch_request_live is dispatch_request for a request with no body:
+// the strings and headers come from req itself, so nothing is passed by
+// value beyond the one request pointer.
+@(private)
+dispatch_request_live :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
+	if w == nil || w.app == nil {
+		return
+	}
+	ctx: Ctx(S) = ---
+	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	m: Match_Result(S) = ---
+	match_request(w.app, req.method, req.path, req.query, req.headers, &ctx.params, allow_buf[:], w.arena_alloc, &m)
+	#force_inline dispatch_matched(w, req, &m, &ctx, req.path, req.query, req.headers, nil, false)
+}
+
+// dispatch_request_pending is dispatch_request for a body request whose
+// head was copied into p: the fields come from p itself.
+@(private)
+dispatch_request_pending :: proc(w: ^Loop_Worker($S), req: ^server.Request, p: ^Pending_Req) {
+	if w == nil || w.app == nil {
+		return
+	}
+	ctx: Ctx(S) = ---
+	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	m: Match_Result(S) = ---
+	match_request(w.app, p.method, p.path, p.query, p.headers[:], &ctx.params, allow_buf[:], w.arena_alloc, &m)
+	#force_inline dispatch_matched(w, req, &m, &ctx, p.path, p.query, p.headers[:], p.body[:], false, p)
+}
+
 // dispatch_matched runs one already matched request; the caller filled ctx.params.
 @(private)
 dispatch_matched :: proc (
@@ -137,11 +166,11 @@ dispatch_matched :: proc (
 			_ = late_cancel_reserved(w.late_loop)
 		}
 	}
-	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
+	if e, is_err := res.(Http_Error); is_err && root._flags & APP_FLAG_ERROR_HANDLER != 0 {
 		res = root.error_handler(ctx, e)
 	}
 	if ctx._hooks == nil {
-		_, _ = flush_outcome(ctx, res)
+		_, _ = flush_outcome_ptr(ctx, &res)
 		req_arena_free_all(&w.arena.arena)
 		return
 	}
@@ -171,7 +200,7 @@ ctx_begin :: #force_inline proc(
 	ctx._timeout, ctx._block = nil, nil
 	ctx._answer_run, ctx._late_slot = nil, nil
 	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
-	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
+	ctx.app, ctx._root, ctx._cursor, ctx._frame = &root.state, root, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 }
 
@@ -190,7 +219,7 @@ flush_with_hooks :: proc(c: ^Ctx($S), res: ^Res, w: ^Loop_Worker(S), req: ^serve
 			return answer_first_park(c, res, w, req, pending, &run)
 		}
 	}
-	status, body_bytes := flush_outcome(r, res^)
+	status, body_bytes := flush_outcome_ptr(r, res)
 	hooks_finish(r, status, body_bytes)
 	return false
 }
@@ -209,7 +238,7 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 	_, has_cl := req.content_length.(u64)
 	has_body := req.chunked || has_cl
 	if !has_body {
-		dispatch_request(w, req, req.method, req.path, req.query, req.headers, nil, false)
+		dispatch_request_live(w, req)
 		return
 	}
 	p := worker_pending_acquire(w)
@@ -222,7 +251,7 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 		worker_send_no_memory(req)
 		return
 	}
-	if w.app._body_limits {
+	if w.app._flags & APP_FLAG_BODY_LIMITS != 0 {
 		limited := limited_pending(p)
 		body_limit_head(w, req, limited)
 		if length, ok := req.content_length.(u64); ok && length > limited.body_limit {
@@ -249,7 +278,7 @@ worker_on_request_matched :: proc(w: ^Loop_Worker($S), req: ^server.Request, m: 
 		worker_send_no_memory(req)
 		return
 	}
-	if w.app._body_limits {
+	if w.app._flags & APP_FLAG_BODY_LIMITS != 0 {
 		limited := limited_pending(p)
 		body_limit_head_matched(w, req, limited, m)
 		if length, ok := req.content_length.(u64); ok && length > limited.body_limit {
@@ -271,7 +300,7 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	if p == nil {
 		return
 	}
-	if w.app._body_limits {
+	if w.app._flags & APP_FLAG_BODY_LIMITS != 0 {
 		limited := limited_pending(p)
 		if u64(len(data)) > limited.body_limit - u64(len(p.body)) {
 			message := limited.body_message
@@ -295,13 +324,13 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	}
 	// Detached first: a failed send aborts the request inside dispatch, which must not free the slot.
 	req.user_data = nil
-	if w.app._uploads && matched_keep(p).matched {
+	if w.app._flags & APP_FLAG_UPLOADS != 0 && matched_keep(p).matched {
 		ctx: Ctx(S) = ---
 		ctx.params = matched_keep(p).params
 		m := pending_match(p, w.app)
 		dispatch_matched(w, req, &m, &ctx, p.path, p.query, p.headers[:], p.body[:], false, p)
 	} else {
-		dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:], false, p)
+		dispatch_request_pending(w, req, p)
 	}
 	worker_pending_release(w, p)
 }

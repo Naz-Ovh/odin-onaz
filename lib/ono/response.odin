@@ -184,30 +184,31 @@ content_type_clean :: proc(s: string) -> bool #no_bounds_check {
 }
 
 @(private)
-flush_body :: proc(r: ^Request, b: Body) -> u16 {
-	status := int(b.status)
+flush_body :: proc(r: ^Request, b: ^Body) -> u16 {
+	status := int(b^.status)
 	if status <= 0 {
 		status = 200
 	}
 	h := r.raw_resp
 	// No app headers and no Location: the answer is exactly the engine's
-	// one-call response (status, Content-Type, end), in one lookup. A bad
+	// one-call response (status, Content-Type, end), in one lookup, with
+	// the Content-Type checked here and not again in the engine. A bad
 	// Content-Type keeps the general path, which drops that header only.
-	if r.resp_hdr_len == 0 && len(b.location) == 0 && content_type_clean(b.content_type) {
-		_ = server.response_send(h, status, b.data, b.content_type)
+	if r.resp_hdr_len == 0 && len(b^.location) == 0 && content_type_clean(b^.content_type) {
+		_ = server.response_send_checked(&r.raw_resp, status, b^.data, b^.content_type)
 		return u16(status)
 	}
 	if !server.response_status(h, status) {
 		return u16(status)
 	}
 	has_location, has_content_type := apply_resp_headers(r, h)
-	if len(b.location) > 0 && !has_location {
-		_ = server.response_header(h, "Location", b.location)
+	if len(b^.location) > 0 && !has_location {
+		_ = server.response_header(h, "Location", b^.location)
 	}
-	if len(b.content_type) > 0 && !has_content_type {
-		_ = server.response_header(h, "Content-Type", b.content_type)
+	if len(b^.content_type) > 0 && !has_content_type {
+		_ = server.response_header(h, "Content-Type", b^.content_type)
 	}
-	_ = server.response_end_with_body(h, b.data)
+	_ = server.response_end_with_body(h, b^.data)
 	return u16(status)
 }
 
@@ -237,30 +238,42 @@ flush_stream_end :: proc(r: ^Request) -> (status: u16, bytes: int) {
 	if r._stream_open {
 		return r._stream_state.status, r._stream_state.bytes
 	}
-	return flush_body(r, Body{status = 204}), 0
+	empty_body := Body{status = 204}
+	return flush_body(r, &empty_body), 0
 }
 
 // flush_outcome writes the final handler Res through the raw server writer. It returns the status and the
 // number of body bytes that went out, for on_finish.
 flush_outcome :: proc(r: ^Request, res: Res) -> (status: u16, bytes: int) {
+	local := res
+	return flush_outcome_ptr(r, &local)
+}
+
+// flush_outcome_ptr is flush_outcome on the caller's own Res, so the
+// dispatch path copies the handler result into no further struct. The
+// variant checks read the tag through the pointer; no payload is copied.
+@(private)
+flush_outcome_ptr :: proc(r: ^Request, res: ^Res) -> (status: u16, bytes: int) {
 	if r == nil {
 		return 0, 0
 	}
-	switch v in res {
-	case nil:
-		return flush_stream_end(r)
-	case Body:
-		return flush_body(r, v), len(v.data)
-	case Streamed:
-		return flush_stream_end(r)
-	case Later:
-		b := error_body(Http_Error{status = 500, message = "deferred reply not prepared"})
-		return flush_body(r, b), len(b.data)
-	case Http_Error:
-		b := error_body(v)
-		return flush_body(r, b), len(b.data)
+	// The tag checks read no payload. A variant payload lies at offset 0
+	// of an Odin union, so the cast reaches it in place: res points at
+	// the caller's Res, alive for the call, with Body's alignment.
+	if _, is_body := res^.(Body); is_body {
+		b := cast(^Body)res
+		return flush_body(r, b), len(b^.data)
 	}
-	return 0, 0
+	if _, is_error := res^.(Http_Error); is_error {
+		b := error_body((cast(^Http_Error)res)^)
+		return flush_body(r, &b), len(b.data)
+	}
+	if _, is_later := res^.(Later); is_later {
+		b := error_body(Http_Error{status = 500, message = "deferred reply not prepared"})
+		return flush_body(r, &b), len(b.data)
+	}
+	// nil and Streamed both end the stream (or answer 204 when none ran).
+	return flush_stream_end(r)
 }
 
 // stream_begin starts a streamed response with status and optional media type.

@@ -3,7 +3,7 @@ package server
 import "core:mem"
 
 @(private)
-header_current :: proc (r: ^Resp_State) -> []u8 {
+header_current :: #force_inline proc (r: ^Resp_State) -> []u8 {
 	if len(r.headers_dyn) > 0 || r.headers_total > HEADER_INLINE {
 		return r.headers_dyn[:]
 	}
@@ -186,16 +186,16 @@ build_head_buffer :: proc (c: ^Conn_State, r: ^Resp_State, out: []u8) -> (pos: i
 		if total > len(out) {
 			return 0, .None, false
 		}
-		copy(out[0:], prefix)
+		store_wide(out, prefix)
 		pos = len(prefix)
-		copy(out[pos:], date)
-		pos += len(date)
-		copy(out[pos:], mid)
+		pos = copy_chunks(out, pos, transmute([]u8)date)
+		store_wide(out[pos:], mid)
 		pos += len(mid)
-		if !put_uint(out, &pos, r.auto_content_length, 0) {
+		pos = put_u64_at(out, pos, r.auto_content_length)
+		if pos < 0 {
 			return 0, .Invalid, false
 		}
-		copy(out[pos:], "\r\n\r\n")
+		store_wide(out[pos:], "\r\n\r\n")
 		pos += 4
 		return pos, .None, true
 	}

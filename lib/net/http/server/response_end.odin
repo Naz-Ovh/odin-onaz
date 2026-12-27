@@ -127,23 +127,43 @@ response_end :: proc (h: Response_Handle) -> bool {
 // copy first. It applies only to a fresh, unchunked, unpending answer whose
 // body is ready; anything else returns false with nothing committed and no
 // response state changed, so the caller falls back to the general path.
-// content_type, when given, is written as the Content-Type header after the
-// headers already in the response buffer (the caller checked its value).
+// An empty reason asks for the ready status line of a usual code; a code
+// without one also falls back. content_type, when given, is written as the
+// Content-Type header after the headers already in the response buffer
+// (the caller checked its value or checked it by using a trusted send).
 @(private)
 try_direct_answer :: proc (c: ^Conn_State, r: ^Resp_State, code: int, reason: string, content_type: string, body: []u8, use_auto: bool, auto_length: u64) -> bool {
 	if c.closed || r.head_sent || r.is_head || r.chunked || r.has_transfer_encoding ||
 	   r.body_written != 0 || len(r.pending) > 0 || code < 100 || code > 599 {
 		return false
 	}
-	date := ""
-	if !r.has_date {
-		date = format_http_date(c.server)
-		if len(date) == 0 {
+	ready := len(reason) == 0
+	default_reason := ""
+	if ready {
+		default_reason = reason_for_status(code)
+		if len(default_reason) == 0 {
 			return false
 		}
 	}
+	date := ""
+	if !r.has_date {
+		// The cached date of this receive batch needs no call or clock read.
+		if c.server.date_fresh && c.server.date_len > 0 {
+			date = string(c.server.date_buf[:c.server.date_len])
+		} else {
+			date = format_http_date(c.server)
+			if len(date) == 0 {
+				return false
+			}
+		}
+	}
 	hbytes := header_current(r)
-	need := 9 + count_u64_digits(u64(code)) + 1 + len(reason) + 2
+	need := 0
+	if ready {
+		need = 15 + len(default_reason)
+	} else {
+		need = 9 + count_u64_digits(u64(code)) + 1 + len(reason) + 2
+	}
 	if !r.has_date {
 		need += 6 + len(date) + 2
 	}
@@ -165,41 +185,66 @@ try_direct_answer :: proc (c: ^Conn_State, r: ^Resp_State, code: int, reason: st
 	if !fits {
 		return false
 	}
+	// Bounds: len(out) == need, every segment below has exactly the length
+	// need counted for it, and pos only grows by those lengths, so every
+	// fixed store stays inside out. pos != need at the end refuses to commit
+	// if that accounting ever disagrees.
 	pos := 0
-	ok := put_bytes(out, &pos, "HTTP/1.1 ") &&
-		put_uint(out, &pos, u64(code), 0) &&
-		put_bytes(out, &pos, " ") &&
-		put_bytes(out, &pos, reason) &&
-		put_bytes(out, &pos, "\r\n")
-	if ok && !r.has_date {
-		ok = put_bytes(out, &pos, "Date: ") &&
-			put_bytes(out, &pos, date) &&
-			put_bytes(out, &pos, "\r\n")
+	if ready {
+		if !copy_ready_status_line(out, code) {
+			return false
+		}
+		pos = 15 + len(default_reason)
+	} else {
+		store_wide(out[pos:], "HTTP/1.1 ")
+		pos += 9
+		pos = put_u64_at(out, pos, u64(code))
+		if pos < 0 {
+			return false
+		}
+		out[pos] = ' '
+		pos += 1
+		pos = copy_chunks(out, pos, transmute([]u8)reason)
+		store_wide(out[pos:], "\r\n")
+		pos += 2
 	}
-	if ok && use_auto && !r.has_content_length {
-		ok = put_bytes(out, &pos, "Content-Length: ") &&
-			put_uint(out, &pos, auto_length, 0) &&
-			put_bytes(out, &pos, "\r\n")
+	if !r.has_date {
+		store_wide(out[pos:], "Date: ")
+		pos += 6
+		pos = copy_chunks(out, pos, transmute([]u8)date)
+		store_wide(out[pos:], "\r\n")
+		pos += 2
 	}
-	if ok && r.close_after && !r.has_connection {
-		ok = put_bytes(out, &pos, "Connection: close\r\n")
+	if use_auto && !r.has_content_length {
+		store_wide(out[pos:], "Content-Length: ")
+		pos += 16
+		pos = put_u64_at(out, pos, auto_length)
+		if pos < 0 {
+			return false
+		}
+		store_wide(out[pos:], "\r\n")
+		pos += 2
 	}
-	if ok && len(hbytes) > 0 {
-		ok = put_bytes(out, &pos, transmute(string)hbytes)
+	if r.close_after && !r.has_connection {
+		store_wide(out[pos:], "Connection: close\r\n")
+		pos += len("Connection: close\r\n")
 	}
-	if ok && len(content_type) > 0 {
-		ok = put_bytes(out, &pos, "Content-Type: ") &&
-			put_bytes(out, &pos, content_type) &&
-			put_bytes(out, &pos, "\r\n")
+	if len(hbytes) > 0 {
+		pos = copy_chunks(out, pos, hbytes)
 	}
-	if ok {
-		ok = put_bytes(out, &pos, "\r\n")
+	if len(content_type) > 0 {
+		store_wide(out[pos:], "Content-Type: ")
+		pos += 14
+		pos = copy_chunks(out, pos, transmute([]u8)content_type)
+		store_wide(out[pos:], "\r\n")
+		pos += 2
 	}
-	if ok && len(body) > 0 {
-		copy(out[pos:], body)
-		pos += len(body)
+	store_wide(out[pos:], "\r\n")
+	pos += 2
+	if len(body) > 0 {
+		pos = copy_chunks(out, pos, body)
 	}
-	if !ok || pos != need || !loop.cork_commit(&c.server.lp, c.sock, pos) {
+	if pos != need || !loop.cork_commit(&c.server.lp, c.sock, pos) {
 		return false
 	}
 	r.head_sent = true
@@ -241,7 +286,7 @@ end_with_body :: proc (c: ^Conn_State, body: []u8) -> bool {
 	// buffer in one pass, with no intermediate copy.
 	if r.body_written == 0 {
 		code := r.status if r.status_set else 200
-		reason := string(r.reason_buf[:r.reason_len]) if r.reason_len > 0 else reason_for_status(code)
+		reason := string(r.reason_buf[:r.reason_len]) if r.reason_len > 0 else ""
 		if try_direct_answer(c, r, code, reason, "", body, r.use_auto_length, r.auto_content_length) {
 			return complete_wire(c)
 		}
@@ -256,8 +301,7 @@ end_with_body :: proc (c: ^Conn_State, body: []u8) -> bool {
 		}
 		if fits && len(body) <= len(head_buf) - pos {
 			if len(body) > 0 {
-				copy(head_buf[pos:], body)
-				pos += len(body)
+				pos = copy_chunks(head_buf[:], pos, body)
 			}
 			if !out_emit(c, head_buf[:pos]) {
 				return false
@@ -315,26 +359,43 @@ response_end_with_body :: proc (h: Response_Handle, body: []u8) -> bool {
 	return done
 }
 
-// response_send is the high-level one-call response: status code, optional
-// Content-Type header, automatic Content-Length, body and end. A fresh
-// answer with no earlier headers goes straight into the loop cork buffer:
-// the constant header name is not rechecked, and the value is checked for
-// CR, LF and NUL only. Everything else keeps the general path below.
-@(require_results)
-response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type := "") -> bool {
-	_, c, x, ok := validate_handle(h)
-	if !ok || x.resp.head_sent || status < 100 || status > 599 {
+// send_content_type appends the Content-Type line for response_send_core.
+// With checked=true the caller already rejected CR, LF and NUL in the
+// value, so only the head-size limit is tested here.
+@(private)
+send_content_type :: proc (h: Response_Handle, c: ^Conn_State, r: ^Resp_State, content_type: string, checked: bool) -> bool {
+	if !checked {
+		return response_header(h, "Content-Type", content_type)
+	}
+	line_len := len("Content-Type") + 2 + len(content_type) + 2
+	if line_len > c.server.options.max_head_bytes - r.headers_total {
+		return false
+	}
+	if !header_append_line(r, "Content-Type", content_type, c.server.allocator) {
+		return false
+	}
+	r.started = true
+	return true
+}
+
+// response_send_core is the body of response_send_checked and
+// response_send on an already validated connection. Forced inline: the
+// wrappers validate from a handle (by value or by pointer) without copying
+// the handle through a stack temporary on the way in.
+@(private, require_results)
+response_send_core :: #force_inline proc (c: ^Conn_State, x: ^Conn_Extra, status: int, body: []u8, content_type: string, ct_checked: bool) -> bool {
+	if x.resp.head_sent || status < 100 || status > 599 {
 		return false
 	}
 	r := &x.resp
 	fresh := r.headers_total == 0 && !r.has_transfer_encoding && !r.chunked &&
 		!r.is_head && r.body_written == 0 && len(r.pending) == 0 &&
-		(len(content_type) == 0 || valid_header_value(content_type)) &&
+		(len(content_type) == 0 || ct_checked || valid_header_value(content_type)) &&
 		(len(content_type) == 0 ||
 		 len("Content-Type: ") + len(content_type) + 2 <= c.server.options.max_head_bytes)
 	if fresh {
 		did := cork_begin(c)
-		if try_direct_answer(c, r, status, reason_for_status(status), content_type, body, true, u64(len(body))) {
+		if try_direct_answer(c, r, status, "", content_type, body, true, u64(len(body))) {
 			// Mirror the state the general path sets before it sends.
 			r.status = status
 			r.status_set = true
@@ -352,7 +413,7 @@ response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type
 		r.status_set = true
 		r.started = true
 		r.reason_len = 0
-		if len(content_type) > 0 && !response_header(h, "Content-Type", content_type) {
+		if len(content_type) > 0 && !send_content_type(x.req.resp, c, r, content_type, ct_checked) {
 			cork_end(c, did)
 			return false
 		}
@@ -367,10 +428,8 @@ response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type
 	r.status_set = true
 	r.started = true
 	r.reason_len = 0
-	if len(content_type) > 0 {
-		if !response_header(h, "Content-Type", content_type) {
-			return false
-		}
+	if len(content_type) > 0 && !send_content_type(x.req.resp, c, r, content_type, ct_checked) {
+		return false
 	}
 	did := cork_begin(c)
 	done := end_with_body(c, body)
@@ -379,6 +438,33 @@ response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type
 		response_after_end(c)
 	}
 	return done
+}
+
+// response_send is the high-level one-call response: status code, optional
+// Content-Type header, automatic Content-Length, body and end. A fresh
+// answer with no earlier headers goes straight into the loop cork buffer:
+// the constant header name is not rechecked, and the value is checked for
+// CR, LF and NUL only. Everything else keeps the general path below.
+@(require_results)
+response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type := "") -> bool {
+	_, c, x, ok := validate_handle(h)
+	if !ok {
+		return false
+	}
+	return response_send_core(c, x, status, body, content_type, false)
+}
+
+// response_send_checked is response_send through a pointer to the handle
+// for a caller that already checked content_type for CR, LF and NUL, so
+// the value is not checked a second time and the handle is not copied.
+// Giving it an unchecked value can inject response headers.
+@(require_results)
+response_send_checked :: proc (h: ^Response_Handle, status: int, body: []u8, content_type := "") -> bool {
+	_, c, x, ok := validate_handle(h^)
+	if !ok {
+		return false
+	}
+	return response_send_core(c, x, status, body, content_type, true)
 }
 
 @(private)

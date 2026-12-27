@@ -215,9 +215,11 @@ main :: proc() {
 | input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
 | response.odin | Corked response writer, Content-Length/chunked framing, pending buffer and backpressure |
 | response_head.odin | Response header storage and single-write head/head+body assembly |
+| response_direct.odin | Fixed-size stores for the direct answer: ready status lines, digits and chunk copies without libc calls |
 | send_file.odin | Zero-copy `response_send_file` streaming, File_Stream state, cork and resume |
 | send_file_path.odin | MIME detection, safe path resolution, ETag/range parsing and formatting |
 | clock_linux.odin, clock_other.odin | Wall-clock seconds for the cached Date header (vDSO via libc on Linux) |
+| date.odin | Cached IMF-fixdate formatting, refreshed once per receive batch |
 | router.odin | Exact and wildcard route table, HEAD fallback, 404/405 Allow |
 | http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |

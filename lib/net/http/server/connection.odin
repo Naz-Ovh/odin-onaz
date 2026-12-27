@@ -41,7 +41,6 @@ Conn_Extra :: struct {
 	in_feed:        bool,
 	in_data:        bool,
 	in_cork:        bool,
-	body_present:   bool,
 	body_complete:  bool,
 	body_last_sent: bool,
 	chunk_dec:      parse.Chunked_Decoder,
@@ -131,7 +130,6 @@ extra_reset_idle :: proc (x: ^Conn_Extra) {
 	x.input_state = .Head
 	x.body_remaining = 0
 	x.chunk_dec = {}
-	x.body_present = false
 	x.body_complete = false
 	x.body_last_sent = false
 	x.body_bytes = 0

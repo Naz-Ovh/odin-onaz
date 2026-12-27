@@ -103,65 +103,85 @@ transfer_tokens_ok :: proc "contextless" (value: string, chunked: ^bool) -> bool
 }
 
 // scan_request_headers classifies framing, connection, Expect and Upgrade
-// headers in one pass. Names are grouped by length so other headers pay one
-// switch arm instead of a case-insensitive comparison per helper.
+// headers in one pass into info, which the caller owns on its stack: no
+// result struct is copied back. Names are grouped by length so other
+// headers pay one switch arm instead of a case-insensitive comparison.
 @(private)
-scan_request_headers :: proc "contextless" (
+scan_request_headers_into :: proc "contextless" (
 	headers: []parse.Header,
 	minor_version: int,
-) -> (info: Request_Header_Info) {
-	info.content_ok = true
-	info.transfer_ok = true
+	info: ^Request_Header_Info,
+) {
+	info^.content_ok = true
+	info^.transfer_ok = true
+	info^.content_length = nil
+	info^.transfer_present = false
+	info^.transfer_chunked = false
+	info^.upgrade_seen = false
+	info^.upgrade_present = false
+	info^.connection_close = false
+	info^.connection_keep_alive = false
+	info^.expect_continue = false
 	for h in headers {
 		switch len(h.name) {
 		case 14:
-			if !info.content_ok || !eq_ci(h.name, "Content-Length") {
+			if !info^.content_ok || !eq_ci(h.name, "Content-Length") {
 				continue
 			}
 			value, parsed := parse.parse_u64_decimal(h.value)
 			if !parsed {
-				info.content_ok = false
+				info^.content_ok = false
 				continue
 			}
-			if existing, has := info.content_length.(u64); has && existing != value {
-				info.content_ok = false
+			if existing, has := info^.content_length.(u64); has && existing != value {
+				info^.content_ok = false
 				continue
 			}
-			info.content_length = value
+			info^.content_length = value
 		case 17:
-			if !info.transfer_ok || !eq_ci(h.name, "Transfer-Encoding") {
+			if !info^.transfer_ok || !eq_ci(h.name, "Transfer-Encoding") {
 				continue
 			}
-			info.transfer_present = true
-			if !transfer_tokens_ok(h.value, &info.transfer_chunked) {
-				info.transfer_ok = false
+			info^.transfer_present = true
+			if !transfer_tokens_ok(h.value, &info^.transfer_chunked) {
+				info^.transfer_ok = false
 			}
 		case 10:
 			if !eq_ci(h.name, "Connection") {
 				continue
 			}
-			if !info.connection_close && has_ci_token(h.value, "close") {
-				info.connection_close = true
-			} else if minor_version == 0 && !info.connection_close &&
-			          !info.connection_keep_alive && has_ci_token(h.value, "keep-alive") {
-				info.connection_keep_alive = true
+			if !info^.connection_close && has_ci_token(h.value, "close") {
+				info^.connection_close = true
+			} else if minor_version == 0 && !info^.connection_close &&
+			          !info^.connection_keep_alive && has_ci_token(h.value, "keep-alive") {
+				info^.connection_keep_alive = true
 			}
 		case 7:
-			if info.upgrade_seen || !eq_ci(h.name, "Upgrade") {
+			if info^.upgrade_seen || !eq_ci(h.name, "Upgrade") {
 				continue
 			}
-			info.upgrade_seen = true
-			info.upgrade_present = len(h.value) > 0
+			info^.upgrade_seen = true
+			info^.upgrade_present = len(h.value) > 0
 		case 6:
-			if minor_version >= 1 && !info.expect_continue && eq_ci(h.name, "Expect") &&
+			if minor_version >= 1 && !info^.expect_continue && eq_ci(h.name, "Expect") &&
 			   has_ci_token(h.value, "100-continue") {
-				info.expect_continue = true
+				info^.expect_continue = true
 			}
 		}
 	}
-	if info.transfer_present && !info.transfer_chunked {
-		info.transfer_ok = false
+	if info^.transfer_present && !info^.transfer_chunked {
+		info^.transfer_ok = false
 	}
+}
+
+// scan_request_headers is scan_request_headers_into returning the info by
+// value, for callers off the hot path (tests).
+@(private)
+scan_request_headers :: proc "contextless" (
+	headers: []parse.Header,
+	minor_version: int,
+) -> (info: Request_Header_Info) {
+	scan_request_headers_into(headers, minor_version, &info)
 	return info
 }
 

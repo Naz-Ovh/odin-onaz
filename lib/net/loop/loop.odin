@@ -75,6 +75,8 @@ Loop :: struct {
 	corked, hot_socket: Socket,
 	cork_len: int,
 	hot_slot: ^Slot,
+	hot_ext: rawptr, // Extension of hot_slot, computed once when the event starts.
+	cork_slot: ^Slot, // Slot of the corked socket, set exactly while corked is.
 	cork_auto: bool,
 	phase: u64,
 	lock: sync.Mutex,

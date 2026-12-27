@@ -33,38 +33,37 @@ fail_head :: proc (c: ^Conn_State, status: parse.Status) -> (int, Head_Step) {
 parse_head_step :: proc (
 	c: ^Conn_State,
 	buf: []u8,
-	storage: []parse.Header,
 	line: ^parse.Request_Line,
-	hdrs: ^[]parse.Header,
-) -> (consumed: int, step: Head_Step) {
+) -> (consumed: int, step: Head_Step, hdrs: []parse.Header) {
 	x := c.extra
 	if x == nil {
 		loop.close(&c.server.lp, c.sock)
-		return len(buf), .Stop
+		return len(buf), .Stop, nil
 	}
+	storage := c.server.headers_scratch[:]
 	max_head := c.server.options.max_head_bytes
 	if len(x.head_buf) == 0 {
 		n, status := parse.parse_request(buf, line, storage, 0, max_head)
 		switch status {
 		case .Complete:
-			hdrs^ = storage[:line.header_count]
-			return n, .Ready
+			return n, .Ready, storage[:line.header_count]
 		case .Incomplete:
 			if !dyn_append_bytes(&x.head_buf, buf, c.server.allocator) {
 				loop.close(&c.server.lp, c.sock)
-				return len(buf), .Stop
+				return len(buf), .Stop, nil
 			}
 			arm_header_timer(c)
-			return len(buf), .Need_More
+			return len(buf), .Need_More, nil
 		case .Too_Large, .Invalid, .Too_Many_Headers:
-			return fail_head(c, status)
+			fconsumed, fstep := fail_head(c, status)
+			return fconsumed, fstep, nil
 		}
 	}
 	old_len := len(x.head_buf)
 	remain := max_head - old_len
 	if remain <= 0 {
 		send_error_close(c, 431)
-		return 0, .Stop
+		return 0, .Stop, nil
 	}
 	add := len(buf)
 	if add > remain {
@@ -73,7 +72,7 @@ parse_head_step :: proc (
 	if add > 0 {
 		if !dyn_append_bytes(&x.head_buf, buf[:add], c.server.allocator) {
 			loop.close(&c.server.lp, c.sock)
-			return 0, .Stop
+			return 0, .Stop, nil
 		}
 	}
 	n, status := parse.parse_request(x.head_buf[:], line, storage, old_len, max_head)
@@ -86,19 +85,19 @@ parse_head_step :: proc (
 		if new_used > add {
 			new_used = add
 		}
-		hdrs^ = storage[:line.header_count]
-		return new_used, .Ready
+		return new_used, .Ready, storage[:line.header_count]
 	case .Incomplete:
 		if len(x.head_buf) >= max_head {
 			send_error_close(c, 431)
-			return add, .Stop
+			return add, .Stop, nil
 		}
 		arm_header_timer(c)
-		return add, .Need_More
+		return add, .Need_More, nil
 	case .Too_Large, .Invalid, .Too_Many_Headers:
-		return fail_head(c, status)
+		fconsumed, fstep := fail_head(c, status)
+		return fconsumed, fstep, nil
 	}
-	return 0, .Stop
+	return 0, .Stop, nil
 }
 
 @(private)
@@ -310,45 +309,50 @@ fill_request :: proc (
 	upgrade: bool,
 ) {
 	path, query := split_target(line.target)
-	x.req = Request{
-		server = c.server,
-		sock = c.sock,
-		method = line.method,
-		target = line.target,
-		path = path,
-		query = query,
-		minor_version = line.minor_version,
-		headers = headers,
-		content_length = cl_value,
-		chunked = chunked,
-		keep_alive = keep_alive,
-		expect_continue = expect_continue,
-		upgrade = upgrade,
-		is_head = line.method == "HEAD",
-		resp = Response_Handle{server = c.server, sock = c.sock, seq = c.seq},
-	}
+	// Field by field: only what this request changes is written. The chunk
+	// decoder and its byte count are reset only for a chunked body, the one
+	// place that reads them.
+	req := &x.req
+	req.server = c.server
+	req.sock = c.sock
+	req.method = line.method
+	req.target = line.target
+	req.path = path
+	req.query = query
+	req.minor_version = line.minor_version
+	req.headers = headers
+	req.content_length = cl_value
+	req.chunked = chunked
+	req.keep_alive = keep_alive
+	req.expect_continue = expect_continue
+	req.upgrade = upgrade
+	req.is_head = line.method == "HEAD"
+	req.user_data = nil
+	req.resp.server = c.server
+	req.resp.sock = c.sock
+	req.resp.seq = c.seq
 	x.resp.active = true
-	x.resp.is_head = x.req.is_head
+	x.resp.is_head = req.is_head
 	// c.draining is the one extra check of a drain: it sits beside c.seq, already loaded here.
 	x.resp.close_after = !keep_alive || c.draining
-	x.body_remaining = 0
-	x.chunk_dec = {}
-	x.body_present = false
-	x.body_complete = false
-	x.body_last_sent = false
-	x.body_bytes = 0
 	if chunked {
+		x.chunk_dec = {}
+		x.body_bytes = 0
+		x.body_remaining = 0
+		x.body_complete = false
+		x.body_last_sent = false
 		x.input_state = .Body_Chunked
-		x.body_present = true
 	} else if has_cl {
 		length, _ := cl_value.(u64)
-		x.input_state = .Body_Length
 		x.body_remaining = length
-		x.body_present = true
+		x.body_complete = false
+		x.body_last_sent = false
+		x.input_state = .Body_Length
 	} else {
-		x.input_state = .Wait_Response
+		x.body_remaining = 0
 		x.body_complete = true
 		x.body_last_sent = true
+		x.input_state = .Wait_Response
 	}
 }
 
@@ -388,7 +392,8 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 	if c.timer_kind == .Header {
 		cancel_timer(c)
 	}
-	hinfo := scan_request_headers(headers, line.minor_version)
+	hinfo: Request_Header_Info = ---
+	scan_request_headers_into(headers, line.minor_version, &hinfo)
 	if !hinfo.content_ok {
 		send_error_close(c, 400)
 		return false
@@ -497,8 +502,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			}
 			line: parse.Request_Line
-			hdrs: []parse.Header
-			consumed, step := #force_inline parse_head_step(c, buf[pos:], c.server.headers_scratch[:], &line, &hdrs)
+			consumed, step, hdrs := #force_inline parse_head_step(c, buf[pos:], &line)
 			pos += consumed
 			switch step {
 			case .Need_More:

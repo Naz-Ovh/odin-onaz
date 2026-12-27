@@ -189,6 +189,7 @@ app_compile_locked :: proc(root: ^App($S)) {
 	ok = loop_parts_compile(root) && ok
 	ok = ws_compile(root) && ok
 	ok = openapi_compile(root) && ok
+	app_flags_compute(root)
 	root.compile_failed = !ok
 	root.compiled = true
 }
@@ -216,4 +217,29 @@ app_compile_error :: proc(root: ^App($S)) -> loop.Error {
 		return .Invalid
 	}
 	return .Allocation
+}
+
+// app_flags_compute snapshots the feature tests of the request path into
+// the one flag word _flags, so a request tests bits, not separate fields
+// scattered over the app. Registration is closed once an app runs, so the
+// snapshot cannot go stale while serving.
+@(private)
+app_flags_compute :: proc(root: ^App($S)) {
+	flags: u32 = 0
+	if root._url_rules_active {
+		flags |= APP_FLAG_URL_RULES
+	}
+	if len(root.hosts) > 0 {
+		flags |= APP_FLAG_HOSTS
+	}
+	if root._body_limits {
+		flags |= APP_FLAG_BODY_LIMITS
+	}
+	if root._uploads {
+		flags |= APP_FLAG_UPLOADS
+	}
+	if root.error_handler != nil {
+		flags |= APP_FLAG_ERROR_HANDLER
+	}
+	root._flags = flags
 }

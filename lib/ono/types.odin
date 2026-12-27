@@ -250,6 +250,17 @@ Block_Pool_State :: enum int {
 	Failed,
 }
 
+@(private)
+APP_FLAG_URL_RULES :: u32(1) << 0
+@(private)
+APP_FLAG_HOSTS :: u32(1) << 1
+@(private)
+APP_FLAG_BODY_LIMITS :: u32(1) << 2
+@(private)
+APP_FLAG_UPLOADS :: u32(1) << 3
+@(private)
+APP_FLAG_ERROR_HANDLER :: u32(1) << 4
+
 // App owns routes, middleware and the typed user state. group() returns an
 // App view whose _root field points at the owning App; Odin does not support
 // generic type aliases, so the group view shares the App type.
@@ -258,6 +269,7 @@ App :: struct($State: typeid) {
 	options:                    App_Options,
 	state:                      State,
 	router:                     Router,
+	_flags:                     u32, // Feature bits for the request path, set by app_flags_compute at compile time.
 	routes:                     [dynamic]Route_Record(State),
 	groups:                     [dynamic]Group_Record(State),
 	static_mounts:              [dynamic]Static_Mount,
