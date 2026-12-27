@@ -115,8 +115,44 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	if add {
 		op = .ADD
 	}
-	if linux.epoll_ctl(l.backend.epoll, op, p.fd, &event) != .NONE {
+	if e := linux.epoll_ctl(l.backend.epoll, op, p.fd, &event); e != .NONE {
+		return watch_error(e)
+	}
+	return .None
+}
+
+// watch_error tells a shortage of kernel memory or watches from a failure that will not heal.
+@(private = "file")
+watch_error :: proc(e: linux.Errno) -> Error {
+	if e == .ENOMEM || e == .ENOSPC {
+		return .Allocation
+	}
+	return .System
+}
+
+// backend_pause stops all events of a listener. A shared descriptor is removed from this loop only.
+@(private = "package", require_results)
+backend_pause :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	_ = s
+	event: linux.EPoll_Event
+	if linux.epoll_ctl(l.backend.epoll, .DEL, p.fd, &event) != .NONE {
 		return .System
+	}
+	return .None
+}
+
+// backend_resume watches a paused listener again. EPOLLEXCLUSIVE cannot be changed, only added,
+// so it is added again here. Every Unix listener may be shared and so comes back exclusive.
+// For a descriptor that only this loop watches, that changes nothing.
+@(private = "package", require_results)
+backend_resume :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	event := linux.EPoll_Event{events = {.IN, .RDHUP}}
+	if p.local {
+		event.events = {.IN, .EXCLUSIVE}
+	}
+	event.data.u64 = u64(s)
+	if e := linux.epoll_ctl(l.backend.epoll, .ADD, p.fd, &event); e != .NONE {
+		return watch_error(e)
 	}
 	return .None
 }
@@ -130,7 +166,7 @@ backend_callback :: #force_no_inline proc(l: ^Loop, marker: u64) -> Error {
 		run_jobs(l)
 	case 1:
 		ticks := counter(b.timer) or_return
-		sweep(l, ticks)
+		return sweep(l, ticks)
 	case:
 	}
 	return .None
@@ -273,20 +309,25 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(private = "package", require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	addr: linux.Sock_Addr_Any
 	for {
 		// core:sys/linux.accept uses SYS_accept4. NODELAY is inherited.
 		client, err := linux.accept(fd, &addr, {.NONBLOCK, .CLOEXEC})
 		#partial switch err {
 		case .NONE:
-			return client, true, .None
-		case .EINTR, .ECONNABORTED, .EPROTO:
-			continue
+			return client, .Taken, .None
 		case .EAGAIN:
-			return 0, false, .None
+			return 0, .Empty, .None
+		// No handle or memory left. accept4 fails before it takes the connection, which waits.
+		case .EMFILE, .ENFILE, .ENOBUFS, .ENOMEM:
+			return 0, .Short, .None
+		// These belong to one connection. Linux passes network errors on through accept (see accept(2)).
+		case .EINTR, .ECONNABORTED, .EPROTO, .ENETDOWN, .ENOPROTOOPT, .EHOSTDOWN,
+		     .ENONET, .EHOSTUNREACH, .EOPNOTSUPP, .ENETUNREACH:
+			continue
 		case:
-			return 0, false, .System
+			return 0, .Empty, .System
 		}
 	}
 }

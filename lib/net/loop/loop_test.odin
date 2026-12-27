@@ -195,7 +195,7 @@ test_lazy_queue_refill_after_idle :: proc(t: ^testing.T) {
 		testing.expect(t, lazy_drain(&l, a, &st), "first drain delivers every byte")
 		testing.expect_value(t, queued_bytes(&l, a), 0)
 		testing.expect(t, lookup(&l, a).queue != nil, "drained queue retained until sweep")
-		sweep(&l, 1)
+		testing.expect_value(t, sweep(&l, 1), Error.None)
 		testing.expect(t, lookup(&l, a).queue == nil, "idle sweep frees the queue")
 		testing.expect_value(t, queued_bytes(&l, a), 0)
 		testing.expect(t, lazy_fill(&l, a, &st), "refill after idle reaches backpressure")
@@ -204,7 +204,7 @@ test_lazy_queue_refill_after_idle :: proc(t: ^testing.T) {
 			"queue reallocated within its cap on refill")
 		testing.expect(t, lazy_drain(&l, a, &st), "second drain delivers every byte")
 		testing.expect_value(t, st.got, st.accepted)
-		sweep(&l, 1)
+		testing.expect_value(t, sweep(&l, 1), Error.None)
 		testing.expect(t, lookup(&l, a).queue == nil, "second idle sweep frees the queue")
 		close(&l, a)
 		close(&l, b)
@@ -224,14 +224,14 @@ test_sweep_hook :: proc(t: ^testing.T) {
 		}
 		defer loop_destroy(&l)
 		testing.expect(t, l.on_sweep == nil)
-		sweep(&l, 1)
+		testing.expect_value(t, sweep(&l, 1), Error.None)
 		calls := 0
 		l.sweep_data = &calls
 		l.on_sweep = test_hook
-		sweep(&l, 1)
+		testing.expect_value(t, sweep(&l, 1), Error.None)
 		testing.expect_value(t, calls, 1)
 		// Several elapsed ticks are still one sweep.
-		sweep(&l, 3)
+		testing.expect_value(t, sweep(&l, 3), Error.None)
 		testing.expect_value(t, calls, 2)
 	} else {
 		testing.expect_value(t, err, .Unsupported)

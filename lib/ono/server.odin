@@ -29,7 +29,11 @@ Loop_Worker :: struct($State: typeid) {
 	sweeps:       u64,
 	dispatched:   bool, // A request used the arena since the last sweep.
 	bound_port:   int,
-	err:          loop.Error,
+	err:          loop.Error, // Why the loop could not start.
+	end_err:      loop.Error, // How the loop ended. Atomic: the owner reads it while others run.
+	// Every loop posts this when it ends. It lives in worker 0, so it costs no allocation.
+	ended_sema:   sync.Sema,
+	ended:        ^sync.Sema,
 	ready:        int,
 	running:      int,
 	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
@@ -302,7 +306,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	}
 	sync.atomic_store(&w.running, 1)
 	sync.atomic_store(&w.ready, 1)
-	_ = server.server_run(&w.server)
+	sync.atomic_store(&w.end_err, server.server_run(&w.server))
 	sync.atomic_store(&w.running, 0)
 	if w.server.initialized {
 		server.server_destroy(&w.server)
@@ -312,6 +316,8 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		vmem.arena_destroy(&w.arena)
 		w.arena_ready = false
 	}
+	// Last, so that the owner never joins a thread that is still cleaning up.
+	sync.sema_post(w.ended)
 }
 
 @(private)
@@ -444,6 +450,9 @@ launch_workers :: proc(
 		unix = unix,
 		path = loop.unix_path(unix),
 	}
+	for &w in workers {
+		w.ended = &workers[0].ended_sema
+	}
 	spawn_workers(workers, threads)
 	failed, fail_err := wait_workers_ready(workers)
 	if failed {
@@ -487,10 +496,31 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
+// server_error reports the first error with which a loop of the running server ended, looking at
+// the loops in order, and .None while all is well. Call it from the thread that owns rs.
+@(require_results)
+server_error :: proc(rs: ^Running_Server($State)) -> loop.Error {
+	if rs == nil || !rs.started {
+		return .None
+	}
+	for i in 0 ..< min(rs.loop_count, len(rs.workers)) {
+		if err := sync.atomic_load(&rs.workers[i].end_err); err != .None {
+			return err
+		}
+	}
+	return .None
+}
+
 // stop signals every running loop and joins its worker thread.
 stop :: proc(rs: ^Running_Server($State)) {
+	_ = shutdown(rs)
+}
+
+// shutdown does what stop does and returns server_error, read after every loop has ended.
+@(private, require_results)
+shutdown :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if rs == nil || !rs.started {
-		return
+		return .None
 	}
 	// The file goes before the loops, so no new client queues on a closing server.
 	// A file left behind is replaced by the next start.
@@ -517,6 +547,7 @@ stop :: proc(rs: ^Running_Server($State)) {
 			rs.threads[i] = nil
 		}
 	}
+	err := server_error(rs)
 	if rs.unix != nil {
 		_ = loop.unix_close(rs.unix) // Reports only the removal tried above.
 		free(rs.unix, rs.allocator)
@@ -524,27 +555,25 @@ stop :: proc(rs: ^Running_Server($State)) {
 	delete(rs.workers, rs.allocator)
 	delete(rs.threads, rs.allocator)
 	rs^ = {}
+	return err
 }
 
 // listen blocks after starting the server; stop has no handle from here, so
-// it is a convenience for a long-lived foreground process.
+// it is a convenience for a long-lived foreground process. It returns .None after a
+// normal stop, or the error with which a loop ended.
 listen :: proc(a: ^App($State), host: string, port: int, loops := 0) -> loop.Error {
 	rs, err := start(a, host, port, loops)
 	if err != .None {
 		return err
 	}
-	serve_until_exit(&rs)
-	return .None
+	return serve_until_exit(&rs)
 }
 
-// serve_until_exit waits for the first loop to end, then stops the rest.
+// serve_until_exit waits for any loop to end, stops the rest and returns the first error.
 @(private)
-serve_until_exit :: proc(rs: ^Running_Server($State)) {
-	if len(rs.threads) > 0 && rs.threads[0] != nil {
-		t0 := rs.threads[0]
-		thread.join(t0)
-		thread.destroy(t0)
-		rs.threads[0] = nil
+serve_until_exit :: proc(rs: ^Running_Server($State)) -> loop.Error {
+	if len(rs.workers) > 0 {
+		sync.sema_wait(&rs.workers[0].ended_sema)
 	}
-	stop(rs)
+	return shutdown(rs)
 }

@@ -82,6 +82,8 @@ Loop :: struct {
 	jobs: [256]Job,
 	head, pending: int,
 	initialized, stopped, running, dispatching: bool,
+	// Zero, or the highest slot that held a paused listener. Resume looks no further (see accept.odin).
+	paused_top: u32,
 	// on_sweep, when set, runs on the owner thread at the end of each timeout sweep (about every 4 s).
 	on_sweep: Hook,
 	sweep_data: rawptr,

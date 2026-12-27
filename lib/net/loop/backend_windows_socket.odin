@@ -141,23 +141,26 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	for {
 		sock := win.accept(fd.sock, nil, nil)
 		if sock != win.INVALID_SOCKET {
 			if e := win_configure(sock); e != .None {
 				_ = win.closesocket(sock)
-				return {}, false, e
+				return {}, .Empty, e
 			}
-			return FD{sock = sock}, true, .None
+			return FD{sock = sock}, .Taken, .None
 		}
 		switch win.WSAGetLastError() {
 		case win.WSAEINTR, win.WSAECONNRESET, win.WSAECONNABORTED:
 			continue
 		case win.WSAEWOULDBLOCK:
-			return {}, false, .None
+			return {}, .Empty, .None
+		// No socket handle or buffer space left. The connection still waits in the queue.
+		case win.WSAEMFILE, win.WSAENOBUFS:
+			return {}, .Short, .None
 		case:
-			return {}, false, .System
+			return {}, .Empty, .System
 		}
 	}
 }
@@ -260,8 +263,8 @@ backend_pair :: proc() -> (pair: [2]FD, err: Error) {
 	if win.WSAPoll(&ready, 1, 5000) != 1 || ready.revents & win.POLLRDNORM == 0 {
 		return {}, .System
 	}
-	peer, accepted := backend_accept(listener) or_return
-	if !accepted {
+	peer, got := backend_accept(listener) or_return
+	if got != .Taken {
 		return {}, .System
 	}
 	defer if err != .None {

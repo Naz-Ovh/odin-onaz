@@ -359,9 +359,9 @@ timer_and_coalesced_minutes :: proc(t: ^testing.T) {
 	testing.expect(t, time.tick_diff(start, time.tick_now()) >= 3 * time.Second)
 	testing.expect_value(t, f.timed, 1)
 	testing.expect_value(t, f.minutes, 0)
-	sweep(&l, 13)
+	testing.expect_value(t, sweep(&l, 13), Error.None)
 	testing.expect_value(t, f.minutes, 0)
-	sweep(&l, 1)
+	testing.expect_value(t, sweep(&l, 1), Error.None)
 	testing.expect_value(t, f.minutes, 1)
 	testing.expect_value(t, f.timed, 1)
 }

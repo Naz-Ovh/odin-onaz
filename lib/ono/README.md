@@ -246,7 +246,13 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
   targets loops clamp to 1 and reuse_port is disabled.
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
   arenas, pooled pending requests, servers and slices.
-- `listen` is the blocking convenience wrapper.
+- `listen` is the blocking convenience wrapper. It returns when any loop ends,
+  stops the others, and gives `.None` after a normal stop or the error of the
+  loop that failed. `server_error(&rs)` reports the first loop error of a
+  running server (lowest loop number), `.None` while all is well.
+- A full server keeps running. At `App_Options.capacity`, or when the process
+  runs out of file handles, the listener pauses and clients wait in the kernel
+  queue until a slot or a handle is free again.
 - `host` is an IPv4 or IPv6 address, or `"localhost"` (IPv4). `"::1"` and
   `"[::1]"` mean the same. `""` and `"0.0.0.0"` serve IPv4 only. `"::"` serves
   IPv6 and IPv4.

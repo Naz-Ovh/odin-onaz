@@ -87,6 +87,5 @@ listen_unix :: proc(a: ^App($State), path: string, loops := 0, mode := UNIX_MODE
 	if err != .None {
 		return err
 	}
-	serve_until_exit(&rs)
-	return .None
+	return serve_until_exit(&rs)
 }

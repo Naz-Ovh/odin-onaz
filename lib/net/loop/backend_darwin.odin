@@ -72,6 +72,9 @@ kevent_apply :: proc(kq: kqueue.KQ, changes: []kqueue.KEvent) -> Error {
 		if err == .EINTR {
 			continue
 		}
+		if err == .ENOMEM {
+			return .Allocation
+		}
 		if err != .NONE {
 			return .System
 		}
@@ -141,6 +144,18 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	return .None
 }
 
+// backend_pause stops the events of a listener, which is marked ended: its read filter goes.
+@(private = "package", require_results)
+backend_pause :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return backend_watch(l, s, p, false)
+}
+
+// backend_resume watches a paused listener again; the caller has cleared ended.
+@(private = "package", require_results)
+backend_resume :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return backend_watch(l, s, p, false)
+}
+
 @(private = "package", require_results)
 backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
 	b := &l.backend
@@ -171,7 +186,9 @@ backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
 			if ev.data > 0 {
 				ticks = u64(ev.data)
 			}
-			sweep(l, ticks)
+			if e := sweep(l, ticks); e != .None && result == .None {
+				result = e
+			}
 		case .Read, .Write:
 			readable := ev.filter == .Read
 			writable := ev.filter == .Write

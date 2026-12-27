@@ -67,6 +67,14 @@ creation, the example announces the change and uses `echo_pair` and
   POSIX Unix sockets. Unix sockets skip TCP options and use the local write
   path; on Windows and unsupported platforms these calls return
   `.Unsupported`.
+- A listener never ends the loop because the loop is busy. When every slot is
+  in use, or the system has no file handles or kernel memory left (`EMFILE`,
+  `ENFILE`, `ENOBUFS`, `ENOMEM`), the listener pauses: it is not watched, and
+  waiting clients stay in the kernel queue. None is accepted and then dropped.
+  It resumes when a slot is freed, or at the next 4-second sweep. A paused
+  loop costs no CPU beyond that sweep. An error that belongs to one incoming
+  connection (aborted, protocol or network errors) skips that connection. An
+  error of the listener itself still ends the loop. Cost: one `u32` per loop.
 - `unix_open(path, mode)` returns a `Unix_Listener`: a listening socket that
   no loop owns, plus the identity of its file. `listen_shared(loop, ctx, &u)`
   accepts from it, `unix_unlink` removes the file, and `unix_close` removes the
@@ -290,6 +298,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | --- | --- |
 | loop.odin | Ownership, hooks, deferred jobs and lifecycle |
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
+| accept.odin | Accepting, and pausing and resuming a listener |
 | shared.odin | Unix listeners that several loops can accept from |
 | backend_linux_shared.odin, backend_darwin_shared.odin | Socket file rules, directory lock and listener sharing |
 | events.odin | Listen, connect, callbacks and deadline sweep |

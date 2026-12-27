@@ -177,29 +177,32 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(private = "package", require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	for {
 		client := posix.accept(fd.fd, nil, nil)
 		if client >= 0 {
 			if e := configure_socket(client); e != .None {
 				posix.close(client)
-				return {}, false, e
+				return {}, .Empty, e
 			}
 			if !fd.unix {
 				if e := setsockopt_int(client, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1); e != .None {
 					posix.close(client)
-					return {}, false, e
+					return {}, .Empty, e
 				}
 			}
-			return FD{fd = client, unix = fd.unix}, true, .None
+			return FD{fd = client, unix = fd.unix}, .Taken, .None
 		}
 		#partial switch posix.errno() {
 		case .EINTR, .ECONNABORTED, .EPROTO:
 			continue
 		case .EAGAIN:
-			return {}, false, .None
+			return {}, .Empty, .None
+		// No handle or memory left. The connection still waits in the queue.
+		case .EMFILE, .ENFILE, .ENOBUFS, .ENOMEM:
+			return {}, .Short, .None
 		case:
-			return {}, false, .System
+			return {}, .Empty, .System
 		}
 	}
 }

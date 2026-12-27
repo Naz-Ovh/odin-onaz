@@ -89,8 +89,18 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(private = "package", require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
-	return 0, false, .Unsupported
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
+	return 0, .Empty, .Unsupported
+}
+
+@(private = "package", require_results)
+backend_pause :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return .Unsupported
+}
+
+@(private = "package", require_results)
+backend_resume :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return .Unsupported
 }
 
 @(private = "package", require_results)
