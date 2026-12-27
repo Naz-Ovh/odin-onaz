@@ -63,8 +63,8 @@ drain_conn :: proc (s: ^Server, c: ^Conn_State) {
 @(private)
 drain_job :: proc (l: ^loop.Loop, data: rawptr) {
 	_ = data
-	s := cast(^Server)l.user_data
-	if s == nil || s.draining {
+	s := server_of(l)
+	if s.draining {
 		return
 	}
 	s.draining = true

@@ -93,6 +93,12 @@ creation, the example announces the change and uses `echo_pair` and
   handle. `close` invalidates the handle before `on_close`. Extension data
   survives that callback and the remainder of dispatch. Closed records return
   to the free list after post. Outside dispatch reclamation follows on_close.
+- `rebind(l, s, ctx)` gives an open socket to another context (from `rebind.odin`):
+  events go to `ctx`, the extension is cleared to `ctx.ext_size` bytes, deadlines are
+  off, queued output stays. The old owner must not touch the extension afterwards.
+  `can_rebind` checks without changing anything and `context_of` returns the
+  context of a live socket. The HTTP server uses it to hand a connection to the
+  WebSocket server (`response_take_over`).
 - `on_data` receives a mutable borrow of the loop's 512 KiB receive buffer with
   32 bytes of padding on both sides. The buffer is allocated with the loop
   allocator on the first receive, independently of the cork buffer. If that
@@ -391,6 +397,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | ffi_darwin.odin | Darwin socket option constants and integer setsockopt helper |
 | unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
+| rebind.odin | `rebind`, `can_rebind`, `context_of`: hand a socket to another context |
 | loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin, shared_linux_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
 | timer_test.odin, post_test.odin, post_linux_test.odin, stress_test.odin | Timers against a model, posts from many threads, and a stress test with four loops and a work pool |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |

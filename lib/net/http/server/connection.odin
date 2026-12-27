@@ -22,6 +22,9 @@ Timer_Kind :: enum u8 {
 // idle keep-alive connection only occupies the loop slot and Conn_State.
 Conn_Extra :: struct {
 	next_free:      ^Conn_Extra,
+	// tail is set for a request with an Upgrade header: the bytes after its head in the buffer
+	// being parsed. Only response_take_over reads it, while on_request runs.
+	tail:           []u8,
 	resp:           Resp_State,
 	req:            Request,
 	handler:        Handler,
@@ -287,9 +290,9 @@ arm_idle_after_input :: proc (c: ^Conn_State) {
 
 @(private)
 conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	// loop.adopt zeroed the extension; set only the persistent fields.
@@ -306,9 +309,9 @@ conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
 
 @(private)
 conn_close :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -396,9 +399,8 @@ reject_unanswered :: proc (c: ^Conn_State, x: ^Conn_Extra, code: int) {
 
 @(private)
 conn_timeout :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -426,9 +428,9 @@ conn_timeout :: proc (l: ^loop.Loop, s: loop.Socket) {
 
 @(private)
 conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -463,9 +465,9 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 
 @(private)
 conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -622,9 +624,9 @@ flush_pending_output :: proc (c: ^Conn_State) -> (ok: bool, blocked: bool) {
 
 @(private)
 conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext

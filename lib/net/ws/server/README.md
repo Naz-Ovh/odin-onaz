@@ -77,7 +77,8 @@ loop.loop_run(&l)
 Low level (compose your own path):
 
 - `server_init(loop, opts, allocator)` + `server_listen(srv, ep)` —
-  the two halves of `listen`. One Server per Loop: the first
+  the two halves of `listen` (a `Server` that is never given a listener
+  serves `adopt` only). One Server per Loop: the first
   ws_server user on a loop installs a hub (loop post hook +
   `user_data`, previous values chained and restored on destroy)
   that drains publications and reaps closed connections.
@@ -91,6 +92,10 @@ Low level (compose your own path):
 - `upgrade_context(srv) -> ^loop.Context` — context to adopt
   upgrade sockets with; such sockets also auto-upgrade when their
   buffered head completes.
+- `request_check(headers, method, minor_version) -> Upgrade_Check`,
+  `adopt(srv, sock, headers, rest, opts) -> (^Conn, Error)` and
+  `close_all(srv, code, reason)` — WebSocket routes on the loop of an HTTP
+  server (see "Sharing a loop with the HTTP server").
 - `send_fragment(c, kind, data, fin)` — fragmented sends ( never
   compressed; text validated across fragments).
 - `send_ping(c, payload)`, `buffered_amount(c)`, `conn_socket(c)`,
@@ -144,9 +149,73 @@ in it is live, so idle plain server connections keep only the small
 `Conn` core and allocate the extension and codec lazily on the next
 data or send.
 
+## Sharing a loop with the HTTP server
+
+One loop can run an `onaz:net/http/server` and one WebSocket `Server` that has
+no listener. The HTTP server accepts every connection. The application decides,
+in `on_request`, which requests become WebSockets:
+
+    hub, _ := ws.server_init(server.server_loop(&http), ws.Server_Options{})
+    // in on_request:
+    switch ws.request_check(req.headers, req.method, req.minor_version) {
+    case .Ok:
+        sock, rest, ok := server.response_take_over(req.resp, ws.upgrade_context(hub))
+        if ok {
+            conn, err := ws.adopt(hub, sock, req.headers, rest, ws.Adopt_Options{
+                handlers = chat_handlers, user_data = room,
+            })
+        }
+    case .Not_Upgrade:   // a normal request: answer it
+    case .Wrong_Version: // answer 426 with `Sec-WebSocket-Version: 13`
+    case .Bad:           // answer 400
+    }
+
+- `request_check` changes nothing and does not allocate. Call it before the
+  take-over, so a refused request still gets a normal HTTP answer.
+- `adopt` checks the headers again, sends the 101, calls `on_open` and feeds
+  `rest` (the first frames, mutable) to the codec. `headers` and `rest` are
+  read during the call only.
+- `Adopt_Options` are per connection. A zero value means the server's setting:
+  `handlers` (all zero), `max_payload`, `max_backpressure` (-1 = no limit),
+  `idle_timeout_secs`. `protocol` is the only subprotocol of the route, and
+  `extra_headers` go into the 101 (names `Upgrade`, `Connection` and
+  `Sec-WebSocket-*` are refused). `user_data` is stored in `Conn.user_data`
+  before `on_open`, so the handler can find the route's data.
+- Different routes may use different `Adopt_Options` on one `Server`. Distinct
+  handler tables are kept once per server, so a connection costs one pointer.
+- Errors: `.Invalid` means nothing was done and the socket is untouched (bad
+  options, wrong context, destroyed server). Any other error means the
+  connection is closed. `.Closed` means `on_open` or the first frames closed
+  it; `on_close` ran. For a failed handshake `on_close` runs with 1002.
+- `Conn.user_data` is the application's pointer. The library never reads it.
+
+Who waits for whom:
+
+- `server_drain` of the HTTP server ends its own connections only. A taken
+  connection is neither closed nor counted by it.
+- The loop (`server_run`) returns when its last socket is gone, WebSockets
+  included. So close them yourself: call `close_all(hub, 1001, "going away")` on
+  the loop thread together with `server_drain`.
+  `close_all` sends a Close frame to every connection and returns. A client that
+  does not answer is closed after `close_timeout_secs` (rounded up to the
+  4-second timer tick). Connections that did not finish a handshake are closed
+  at once.
+- `server_stop` is the hard stop. Call `server_destroy(hub)` before
+  `server_destroy` of the HTTP server: it closes the connections and gives the
+  loop back its `post` and `user_data`.
+
+The hub of this package lives in `Loop.user_data` and uses `Loop.post`. The HTTP
+server leaves both free, so the two do not collide.
+
+Memory of a quiet adopted connection (10,000 measured): the `Conn` core of 96
+bytes plus 8 bytes in the connection list, so 104 bytes of heap, and the loop
+slot of 128 bytes (the same slot an HTTP connection has). The HTTP state is
+gone and the WebSocket extension is released after the handshake.
+
 ## Files
 
 - `types.odin` — options, handlers, Conn/Server/Topic types, error mapping.
+- `adopt.odin` — `request_check`, `adopt`, `close_all`: WebSocket routes on the loop of an HTTP server.
 - `conn.odin` — shared loop hooks, feed processing, timers, cleanup.
 - `send.odin` — encoding, overflow buffering, send/end API.
 - `server.odin` — listener, upgrade handshake, upgrade_socket.
@@ -155,6 +224,9 @@ data or send.
 - `hub.odin` — per-loop post-hook hub and connection reaping.
 - `server_test.odin`, `blocking_test.odin` — loopback tests incl.
   the blocking `onaz:net/ws` client against this server.
+- `adopt_test.odin`, `adopt_edge_test.odin`, `adopt_support_test.odin`,
+  `adopt_memory_linux_test.odin` — HTTP and WebSocket on one loop and one port
+  over real sockets (the HTTP server is a test-only import).
 - `example/main.odin` — loopback echo plus an in-memory codec round trip.
 - `tools/bench_ws_server/main.odin` (repo root) — echo/pub-sub/RSS bench.
 
@@ -177,6 +249,15 @@ either side, oversized → 1009, invalid UTF-8 → 1007, backpressure
 drop and close (1013), pub/sub fan-out to 1,000 subscribers, idle
 timeout, `upgrade_socket` over a socket pair, and the blocking
 client (with deflate) against this server. 0 leaks.
+
+`adopt` is tested with an HTTP server on the same loop and port: an upgrade
+after the handler decided, a refused upgrade answered as HTTP, first frames in
+the head packet, head and frames cut at every byte, a pipelined request after
+the head (it is frame data), HTTP and WebSocket traffic at the same time,
+publish to adopted connections, close in both directions, a client that does
+not answer the close, a client that vanishes, a close inside `on_open`, a drain
+with an open WebSocket, route protocol, extra headers and payload limit, and the
+memory of 10,000 quiet connections.
 
 ## Credits
 

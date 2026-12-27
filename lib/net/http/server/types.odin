@@ -120,6 +120,8 @@ Request :: struct {
 // Initialize, listen and run it on the loop's owner thread. Use
 // server_stop from any thread to end server_run. Run one Server per
 // loop thread; pass reuse_port when several threads share an endpoint.
+// lp must stay the first field: the callbacks find the Server from the Loop
+// without a load (see server_of), so Loop.user_data is free for the application.
 Server :: struct {
 	lp:          loop.Loop,
 	ctx:         loop.Context,
@@ -130,6 +132,7 @@ Server :: struct {
 	conns:       [dynamic]^Conn_State,
 	extras:      [dynamic]^Conn_Extra,
 	extra_free:  ^Conn_Extra,
+	limbo:       ^Conn_Extra, // Extra of the last take-over whose buffers are still read; see take_over.odin.
 	listener:    loop.Socket,
 	headers_scratch: [parse.MAX_HEADERS]parse.Header,
 	date_sec:    i64,
@@ -145,3 +148,11 @@ Server :: struct {
 
 // Endpoint is re-exported for callers that only import this package.
 Endpoint :: net.Endpoint
+
+#assert(offset_of(Server, lp) == 0)
+
+// server_of is the Server that owns l. Every loop of this package is the lp of a Server.
+@(private)
+server_of :: #force_inline proc "contextless" (l: ^loop.Loop) -> ^Server {
+	return cast(^Server)l
+}

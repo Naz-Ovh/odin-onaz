@@ -85,7 +85,6 @@ server_init :: proc (s: ^Server, options: Server_Options, allocator := context.a
 		on_end = conn_end,
 		on_timeout = conn_timeout,
 	}
-	s.lp.user_data = s
 	s.initialized = true
 	return .None
 }
@@ -152,7 +151,7 @@ server_run :: proc (s: ^Server) -> loop.Error {
 stop_job :: proc (l: ^loop.Loop, data: rawptr) {
 	_ = data
 	// A hard stop ends a drain: what is left is closed here, so unfinished requests hear on_aborted.
-	if s := cast(^Server)l.user_data; s != nil && s.draining {
+	if s := server_of(l); s.draining {
 		close_all_conns(s)
 	}
 	loop.loop_stop(l)

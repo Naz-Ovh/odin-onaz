@@ -236,6 +236,7 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 	e.close_timeout_secs = norm.close_timeout_secs
 	c.ext = e
 	e.handlers = norm.handlers
+	c.handlers = &e.handlers
 	e.client_deflate = norm.permessage_deflate
 	if norm.permessage_deflate {
 		e.offer = wc.Permessage_Deflate{server_no_context_takeover = true, client_no_context_takeover = true}

@@ -83,6 +83,8 @@ connections retain no request-sized state.
 - `Upgrade_Hooks{user_data, on_upgrade, on_data, on_writable, on_end,
   on_close}`. If `on_upgrade` returns true, the HTTP parser stops and later
   socket events go to the hooks.
+- `response_take_over(h, ctx) -> (sock, rest, ok)`: hands the connection of a
+  request to other code (see "Taking over a connection").
 - Limits: a head over `max_head_bytes` returns 431 and closes; invalid or
   too many headers return 400; a Content-Length or chunked body over
   `max_body_bytes` returns 413. A body is delivered in pieces through
@@ -105,11 +107,66 @@ the last connection is gone, or the first error of the accept.
 - The connection ends with a FIN, as after any `Connection: close`. The loop
   closes the socket when the client closes too.
 - Upgraded connections are left alone; `server_stop` ends them.
+- A connection that was taken over (see below) is not an HTTP connection any
+  more. The drain does not close it and does not wait for it. See "Who waits
+  for whom".
 - `server_stop` is still the hard stop. After a drain it closes what is left,
   and `on_aborted` fires once for each unfinished request.
 - The cost on the request path is one test of `Conn_State.draining` where
   `fill_request` sets `close_after`. The flag shares a cache line with `seq`,
   which that function already loads.
+
+## Taking over a connection
+
+`response_take_over(h, ctx)` gives the socket of a request to other code, for
+example a WebSocket server on the same loop (`adopt` in `onaz:net/ws/server`).
+The decision is made after the handler ran, so it can look at the route, the
+headers and its own state first. A request that is not taken is answered as
+usual.
+
+    sock, rest, ok := server.response_take_over(req.resp, ws.upgrade_context(hub))
+
+- The HTTP server forgets the connection: it leaves `server_connection_count`,
+  its state and its timers are gone, and the socket stays open. Later events go
+  to `ctx`. `ctx` is a `loop.Context` that must stay alive until the socket
+  closes. Its extension is cleared for the new owner (`loop.rebind`).
+- `rest` holds the bytes that came after the request head. They are mutable,
+  so a codec may unmask them in place. A request that follows an upgrade
+  request is not an HTTP request any more: it is part of `rest`.
+- In `on_request` the call works for a request with an `Upgrade` header
+  (`req.upgrade`). `rest` is the tail of the receive buffer, and `req.headers`
+  stay valid until `on_request` returns, so the new owner can read them.
+- Later, while the answer is still due (for example after `loop_defer`), the
+  call works for any request. `rest` is what the server kept for the
+  connection. The headers are gone by then: copy what you need before.
+- `rest` is valid until the next take-over of this server. When the head came
+  in several packets, the headers live in the head buffer, which the server keeps
+  for the same time.
+- `ok` is `false`, and nothing changes, when the answer has started (status
+  line or any body byte sent), the body is not read to its end, the client
+  half-closed, or the connection is shutting down. In `on_request`, `ok` is also
+  `false` when the request has no `Upgrade` header, or when it is a pipelined
+  request that waited behind a slower one and new bytes arrived in the same
+  read. Answer such a request as HTTP.
+- Do not call `response_*` for the request after a successful take-over.
+
+Cost: the receive path passes one slice more to the head handler and stores it
+only for requests with an `Upgrade` header. The callbacks find their `Server`
+from the `Loop` by address (`lp` is the first field of `Server`) instead of
+reading `Loop.user_data`. So `Loop.user_data` is free for the application or a
+second server, such as the WebSocket server hub.
+
+### Who waits for whom
+
+- `server_drain` ends the HTTP connections. A taken connection is not one of
+  them: it is neither closed nor waited for.
+- `server_run` returns when the loop has no live socket. So after a drain it
+  still runs while a taken connection is open. The new owner ends its
+  connections. For WebSockets call `close_all(ws, 1001, "going away")` at the
+  same time as `server_drain`. Clients that do not answer the close frame are
+  closed after `close_timeout_secs`.
+- `server_stop` is the hard stop of the loop. Destroy the WebSocket server
+  (`server_destroy(ws)`) before `server_destroy` of this server.
 
 ## Unix sockets
 
@@ -154,6 +211,7 @@ main :: proc() {
 | server.odin | Server lifecycle, listen/run/stop, multi-core serve wrapper |
 | connection.odin | Small persistent Conn_State, pooled Conn_Extra, loop callbacks, connection list, timers, close/abort |
 | drain.odin | `server_drain`: graceful stop, and the close of what is left on a hard stop |
+| take_over.odin | `response_take_over`: gives a connection to other code, keeps the head buffer until the hand-over ends |
 | input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
 | response.odin | Corked response writer, Content-Length/chunked framing, pending buffer and backpressure |
 | response_head.odin | Response header storage and single-write head/head+body assembly |
@@ -165,6 +223,7 @@ main :: proc() {
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |
 | server_test.odin, features_test.odin, timeout_test.odin, body_timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
 | drain_test.odin | Graceful stop: idle, slow upload, pipelined, large answer, queued clients, hard stop after a drain |
+| take_over_test.odin | Take-over: rest bytes, head cut at every byte, refusals, later take-over, no timer left, drain |
 | send_file_test.odin | sendfile streaming, ranges, ETag/If-Range, path safety and abort fd tests |
 | ../../tools/bench_http_server/main.odin | Keep-alive throughput and idle RSS benchmark |
 
@@ -189,6 +248,9 @@ Linux loopback tests (real TCP) cover:
   match, keep-alive reuse, HEAD, 304 ETag, 206 byte ranges, If-Range, 416,
   traversal-safe path resolution, early-abort fd cleanup and zero leaks;
 - Upgrade hook handoff and subsequent data forwarding;
+- `response_take_over`: bytes behind the head, the head cut at every byte, a
+  late take-over, refusal after the answer started, no timer on the taken
+  socket, and a drain that does not wait for it;
 - 1,000 concurrent connections;
 - custom allocator tracking with zero leaks.
 

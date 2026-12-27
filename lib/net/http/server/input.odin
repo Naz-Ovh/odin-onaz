@@ -365,7 +365,7 @@ start_100_continue :: proc (c: ^Conn_State) -> bool {
 }
 
 @(private)
-handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers: []parse.Header) -> bool {
+handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers: []parse.Header, rest: []u8) -> bool {
 	x := c.extra
 	if x == nil {
 		return false
@@ -408,6 +408,9 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 	}
 	expect_continue := (te_present || has_cl) && line.minor_version >= 1 && hinfo.expect_continue
 	fill_request(c, x, line, headers, cl_value, has_cl, te_present && te_chunked, keep_alive, expect_continue, upgrade)
+	if upgrade {
+		x.tail = rest
+	}
 	if upgrade && c.server.upgrade.on_upgrade != nil {
 		took := c.server.upgrade.on_upgrade(c.server, c.sock, &x.req, c.server.upgrade.user_data)
 		if c.closed || took {
@@ -494,7 +497,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			case .Ready:
 			}
-			cont := handle_request_head(c, &line, hdrs)
+			cont := handle_request_head(c, &line, hdrs, buf[pos:])
 			if c.extra == x {
 				clear(&x.head_buf)
 			}
