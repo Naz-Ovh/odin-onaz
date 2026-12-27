@@ -35,3 +35,13 @@ on_finish :: request.on_finish
 eq_ci_ascii :: request.eq_ci_ascii
 trim_ows :: request.trim_ows
 static_header :: request.static_header
+Later :: request.Later
+block_lock :: request.block_lock
+Answer_Hold :: request.Answer_Hold
+answer_hold :: request.answer_hold
+answer_release :: request.answer_release
+answer_replace :: request.answer_replace
+Late_Bridge :: request.Late_Bridge
+late_bridge :: request.late_bridge
+set_late_cancel :: request.set_late_cancel
+Timeout_Data :: request.Timeout_Data

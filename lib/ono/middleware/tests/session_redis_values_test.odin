@@ -4,7 +4,6 @@ import "onaz:ono"
 import "onaz:ono/middleware"
 import session_core "onaz:ono/middleware/session"
 import "core:encoding/endian"
-import "core:strconv"
 import "core:strings"
 import "core:testing"
 
@@ -313,88 +312,13 @@ test_session_redis_renew_and_destroy :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "empty")
 }
 
-@(private)
-Srs_Line_Status :: enum u8 {
-	Need_More,
-	Ok,
-	Bad,
-}
 
-// srs_line returns the bytes before the next CRLF and the position after it.
-@(private)
-srs_line :: proc(buf: []u8, pos: int) -> (line: []u8, next: int, status: Srs_Line_Status) {
-	for i := pos; i + 1 < len(buf); i += 1 {
-		if buf[i] == '\r' && buf[i + 1] == '\n' {
-			return buf[pos:i], i + 2, .Ok
-		}
-	}
-	return nil, pos, .Need_More
-}
 
-// srs_int parses a short decimal integer.
-@(private)
-srs_int :: proc(s: []u8) -> (int, bool) {
-	if len(s) == 0 || len(s) > 9 {
-		return 0, false
-	}
-	v := 0
-	neg := false
-	start := 0
-	if s[0] == '-' {
-		neg = true
-		start = 1
-	}
-	for i := start; i < len(s); i += 1 {
-		d := int(s[i]) - int('0')
-		if d < 0 || d > 9 {
-			return 0, false
-		}
-		v = v * 10 + d
-	}
-	if neg {
-		v = -v
-	}
-	return v, true
-}
 
-// srs_put copies a literal reply into out.
-@(private)
-srs_put :: proc(out: []u8, pos: int, s: string) -> int {
-	return pos + copy(out[pos:], transmute([]u8)s)
-}
 
-// srs_bulk writes one bulk string reply into out.
-@(private)
-srs_bulk :: proc(out: []u8, data: []u8) -> int {
-	pos := srs_put(out, 0, "$")
-	tmp: [32]u8
-	pos = srs_put(out, pos, strconv.write_int(tmp[:], i64(len(data)), 10))
-	pos = srs_put(out, pos, "\r\n")
-	pos += copy(out[pos:], data)
-	pos = srs_put(out, pos, "\r\n")
-	return pos
-}
 
-// srs_int_reply writes one integer reply into out.
-@(private)
-srs_int_reply :: proc(out: []u8, v: int) -> int {
-	pos := srs_put(out, 0, ":")
-	tmp: [32]u8
-	pos = srs_put(out, pos, strconv.write_int(tmp[:], i64(v), 10))
-	pos = srs_put(out, pos, "\r\n")
-	return pos
-}
 
-// srs_bytes_eq compares two byte slices for equality.
-@(private)
-srs_bytes_eq :: proc(a, b: []u8) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
+
+
+
+

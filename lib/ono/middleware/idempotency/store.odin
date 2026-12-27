@@ -4,6 +4,8 @@ import "core:hash/xxhash"
 import "core:mem"
 import "core:sync"
 import "core:time"
+import "onaz:net/loop"
+import rstore "onaz:ono/middleware/redis_store"
 
 // The memory store of the idempotency middleware. It is shared by all loops and split into shards
 // with short locks. Entries live in one flat array with a free list and u32 handles (bucket chain,
@@ -58,11 +60,13 @@ Store :: struct {
 }
 
 // Loop is the per-loop state of the idempotency middleware: a small replay buffer and the
-// shared store it sweeps.
+// shared store it sweeps. With a Redis store it also holds the client of this loop.
 Loop :: struct {
-	data:    ^Data,
-	bytes:   [256]u8,
-	headers: [8]Static_Header,
+	data:      ^Data,
+	bytes:     [256]u8,
+	headers:   [8]Static_Header,
+	client:    ^rstore.Client,
+	allocator: mem.Allocator,
 }
 
 Acquire_Kind :: enum u8 {
@@ -87,12 +91,29 @@ entry_at :: #force_inline proc(store: ^Store, handle: u32) -> ^Entry {
 
 // loop_make makes the replay buffer and sweep state of one loop.
 loop_make :: proc(data: rawptr, allocator: mem.Allocator) -> rawptr {
-	loop, err := new(Loop, allocator)
+	state, err := new(Loop, allocator)
 	if err != nil {
 		return nil
 	}
-	loop.data = (^Data)(data)
-	return rawptr(loop)
+	state.data = (^Data)(data)
+	state.allocator = allocator
+	return rawptr(state)
+}
+
+// loop_start creates the Redis client of one loop at startup, when a Redis store is set.
+@(private)
+loop_start :: proc(data: rawptr, state: rawptr, lp: ^loop.Loop) -> loop.Error {
+	d := (^Data)(data)
+	st := (^Loop)(state)
+	if d == nil || d.redis == nil {
+		return .None
+	}
+	client, ok := rstore.client_create(d.redis, lp, st.allocator)
+	if !ok {
+		return .Allocation
+	}
+	st.client = client
+	return .None
 }
 
 // loop_sweep frees a bounded step of expired idempotency entries.
@@ -101,18 +122,24 @@ loop_sweep :: proc(data, state: rawptr) {
 	if state == nil {
 		return
 	}
-	loop := (^Loop)(state)
-	if loop.data != nil {
-		store_sweep(&loop.data.store)
+	st := (^Loop)(state)
+	if st.data != nil && st.data.redis == nil {
+		store_sweep(&st.data.store)
 	}
 }
 
-// loop_destroy frees the replay buffer of one loop.
+// loop_destroy ends the Redis client of one loop and frees the replay buffer of one loop.
 loop_destroy :: proc(data, state: rawptr, allocator: mem.Allocator) {
 	_ = data
-	if state != nil {
-		free(state, allocator)
+	st := (^Loop)(state)
+	if st == nil {
+		return
 	}
+	if st.client != nil {
+		rstore.client_destroy(st.client)
+		st.client = nil
+	}
+	free(st, allocator)
 }
 
 mix :: proc(a, b: u64) -> u64 {

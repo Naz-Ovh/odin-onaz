@@ -518,8 +518,8 @@ runs gets `409`; the same key with another method, path or body gets `422` (with
 and `5xx` answers are not kept. Put `compress` before (outside) `idempotency`, so one stored answer
 serves different encodings. A repeated key gets the stored page as it was, so inline scripts with an old
 CSP nonce do not run in it. All loops agree through sharded locks, `max_bytes` is the shared memory
-limit, and an entry in progress is never dropped. The memory store sits behind the acquire, complete,
-drop, sweep and destroy operations in `lib/ono/middleware/idempotency/store.odin` for a future Redis store.
+limit, and an entry in progress is never dropped. With `redis` set, several servers share the keys
+through Redis or Valkey instead; see the package README for claims and failure rules.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -530,6 +530,7 @@ drop, sweep and destroy operations in `lib/ono/middleware/idempotency/store.odin
 | `methods` | `POST` | HTTP methods that are watched. |
 | `scope` | nil | Extra key part from a `proc(r: ^Request) -> string`, such as the user. |
 | `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+| `redis` | nil | A shared `redis_store.Store`; nil keeps the answers in this server's memory. |
 
 ```odin
 ono.use(&app, middleware.Idempotency{required = true, methods = []string{"POST"}})

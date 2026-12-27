@@ -1,5 +1,6 @@
 package idempotency
 
+import rstore "onaz:ono/middleware/redis_store"
 
 
 DEFAULT_HEADER :: "Idempotency-Key"
@@ -17,14 +18,17 @@ MAX_KEY_BYTES :: 1024
 
 // Data is the prepared state of the idempotency middleware.
 Data :: struct {
-	skip:      Skip,
-	header:    string,
-	required:  bool,
-	methods:   []string,
-	scope:     proc(r: ^Request) -> string,
-	replayed:  Static_Header,
-	loop_slot: int,
-	store:     Store,
+	skip:             Skip,
+	header:           string,
+	required:         bool,
+	methods:          []string,
+	scope:            proc(r: ^Request) -> string,
+	replayed:         Static_Header,
+	loop_slot:        int,
+	store:            Store,
+	redis:            ^rstore.Store, // nil keeps the memory store.
+	lifetime_seconds: int,
+	max_bytes:        int,
 }
 
 // Req is the hook data of a running idempotent request in the request arena.
@@ -36,7 +40,7 @@ Req :: struct {
 	baseline: []Resp_Header,
 }
 
-// idempotency_prepare checks the settings and sets up the shared memory store.
+// idempotency_prepare checks the settings and sets up the shared memory store, unless a Redis store is set.
 prepare :: proc(cfg: Config, env: ^Prepare_Env) -> Prepared {
 	d, p := prepared_new(env, Data)
 	if d == nil {
@@ -98,14 +102,19 @@ prepare :: proc(cfg: Config, env: ^Prepare_Env) -> Prepared {
 	d.methods = methods
 	lifetime := cfg.lifetime_seconds if cfg.lifetime_seconds > 0 else DEFAULT_LIFETIME_SECONDS
 	max_bytes := cfg.max_bytes if cfg.max_bytes > 0 else DEFAULT_MAX_BYTES
-	if problem := store_prepare(&d.store, lifetime, max_bytes, env); len(problem) > 0 {
-		return Prepared{problem = problem}
+	d.redis = cfg.redis
+	d.lifetime_seconds = lifetime
+	d.max_bytes = max_bytes
+	if cfg.redis == nil {
+		if problem := store_prepare(&d.store, lifetime, max_bytes, env); len(problem) > 0 {
+			return Prepared{problem = problem}
+		}
 	}
 	ok: bool
 	if d.replayed, ok = static_header("Idempotency-Replayed", "true", env.allocator); !ok {
 		return Prepared{problem = "out of memory"}
 	}
-	part := Loop_Part{make = loop_make, sweep = loop_sweep, destroy = loop_destroy}
+	part := Loop_Part{make = loop_make, start = loop_start, sweep = loop_sweep, destroy = loop_destroy}
 	slot, sok := loop_part_add(env, d, part)
 	if !sok {
 		return Prepared{problem = "out of memory"}
@@ -146,6 +155,10 @@ run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res, $wait
 		return Http_Error{status = 400, message = "idempotency key is too long"}
 	}
 	scope := d.scope(c) if d.scope != nil else ""
+	if d.redis != nil {
+		fp := fingerprint_parts(c, REDIS_FINGERPRINT_SEED, auth, cookie, d.scope == nil)
+		return run_redis_claim(c, d, scope, key_text, fp, next)
+	}
 	fingerprint := fingerprint_parts(c, d.store.hash_seed, auth, cookie, d.scope == nil)
 	loop := (^Loop)(loop_state(c, d.loop_slot))
 	if waiting(c) {
