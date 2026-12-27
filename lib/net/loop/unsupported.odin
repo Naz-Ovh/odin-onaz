@@ -5,6 +5,12 @@ package loop
 
 import "core:net"
 import "core:os"
+import "core:time"
+
+@(private = "package")
+backend_now :: proc "contextless" () -> i64 {
+	return i64(time.tick_diff(time.Tick{}, time.tick_now()))
+}
 
 @(private = "package", require_results)
 backend_pair :: proc() -> ([2]FD, Error) {

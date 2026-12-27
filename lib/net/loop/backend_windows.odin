@@ -235,6 +235,11 @@ win_complete :: proc(l: ^Loop, r: ^Win_Poll) -> Error {
 	return result
 }
 
+// backend_now reads the monotonic clock in nanoseconds.
+backend_now :: proc "contextless" () -> i64 {
+	return i64(time.tick_diff(time.Tick{}, time.tick_now()))
+}
+
 SWEEP_INTERVAL :: 4 * time.Second
 
 @(require_results)

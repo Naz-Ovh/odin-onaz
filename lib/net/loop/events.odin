@@ -27,6 +27,8 @@ long_timeout :: proc(l: ^Loop, s: Socket, minutes: int) -> Error {
 // sweep also tries paused listeners again. Only that can fail, and it ends the loop.
 @(private = "package", require_results)
 sweep :: proc(l: ^Loop, ticks: u64) -> (err: Error) {
+	// A post whose wake failed is found here, so it waits 4 s at most.
+	run_posts(l)
 	if l.paused_top != 0 {
 		err = resume_listeners(l)
 	}

@@ -5,9 +5,22 @@ import "core:mem"
 import "core:net"
 import "core:os"
 import "core:sys/linux"
+import "core:sys/posix"
 
 @(private = "package")
 FD :: linux.Fd
+
+// backend_now reads the monotonic clock in nanoseconds. libc resolves it through the vDSO,
+// so it costs no system call. core:sys/linux would make one.
+@(private = "package")
+backend_now :: proc "contextless" () -> i64 {
+	ts: posix.timespec
+	if posix.clock_gettime(.MONOTONIC, &ts) != .OK {
+		// Cannot happen: the clock exists and the pointer is valid.
+		panic_contextless("clock_gettime failed")
+	}
+	return i64(ts.tv_sec) * 1_000_000_000 + i64(ts.tv_nsec)
+}
 
 // Socket option level and name from <netinet/in.h>.
 @(private = "file")

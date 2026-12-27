@@ -4,6 +4,13 @@ package loop
 import "core:c"
 import "core:sys/kqueue"
 import "core:sys/posix"
+import "core:time"
+
+// backend_now reads the monotonic clock in nanoseconds.
+@(private = "package")
+backend_now :: proc "contextless" () -> i64 {
+	return i64(time.tick_diff(time.Tick{}, time.tick_now()))
+}
 
 // The descriptor carries its current kqueue interest so backend_watch only
 // sends EV_ADD or EV_DELETE when the read or write filter changes.
