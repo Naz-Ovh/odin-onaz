@@ -35,6 +35,7 @@ Mix :: struct {
 	adopt_err:   int, // The Error of the last adopt, as an int.
 	capacity:    int,
 	idle_secs:   int,
+	deflate:     bool,
 	ws_allocator: runtime.Allocator, // The WebSocket server's allocator; zero means the default.
 }
 
@@ -119,6 +120,10 @@ mix_request :: proc(srv: ^hs.Server, req: ^hs.Request) {
 		h := echo_handlers(m)
 		h.on_open = close_in_open
 		upgrade_with(m, req, Adopt_Options{handlers = h, user_data = tag})
+	case "/ws/deflate":
+		upgrade_with(m, req, Adopt_Options{handlers = echo_handlers(m), user_data = tag, permessage_deflate = true})
+	case "/ws/nodeflate":
+		upgrade_with(m, req, Adopt_Options{handlers = echo_handlers(m), user_data = tag, permessage_deflate = false})
 	case "/ws/refuse":
 		_ = hs.response_send(req.resp, 403, transmute([]u8)string("no"))
 	case "/publish":
@@ -147,7 +152,12 @@ mix_worker :: proc(data: rawptr) {
 	}
 	m.err = hs.server_init(&m.http, opts)
 	if m.err == .None {
-		sopts := Server_Options{subprotocols = SERVER_PROTOCOLS[:], close_timeout_secs = 1}
+		sopts := Server_Options{
+			subprotocols = SERVER_PROTOCOLS[:],
+			close_timeout_secs = 1,
+			permessage_deflate = m.deflate,
+			shared_compressor = m.deflate,
+		}
 		allocator := m.ws_allocator
 		if allocator.procedure == nil {
 			allocator = context.allocator
@@ -344,24 +354,30 @@ masked_text :: proc(buf: []u8, text: string) -> []u8 {
 
 // read_frame reads one server frame (never masked, payload below 65536 bytes).
 read_frame :: proc(c: ^Cli, payload: []u8) -> (opcode: u8, n: int, ok: bool) {
+	opcode, n, _, ok = read_frame_ex(c, payload)
+	return opcode, n, ok
+}
+
+// read_frame_ex reads one server frame and also reports its RSV1 bit.
+read_frame_ex :: proc(c: ^Cli, payload: []u8) -> (opcode: u8, n: int, rsv1: bool, ok: bool) {
 	b0, ok0 := cli_byte(c)
 	b1, ok1 := cli_byte(c)
 	if !ok0 || !ok1 {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
 	length := int(b1 & 0x7f)
 	if length == 126 {
 		hi, _ := cli_byte(c)
 		lo, lok := cli_byte(c)
 		if !lok {
-			return 0, 0, false
+			return 0, 0, false, false
 		}
 		length = int(hi) << 8 | int(lo)
 	}
 	if length > len(payload) || !cli_read_exact(c, payload[:length]) {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	return b0 & 0x0f, length, true
+	return b0 & 0x0f, length, b0 & 0x40 != 0, true
 }
 
 // expect_text_frame requires the next frame to be a text frame with this payload.

@@ -28,6 +28,7 @@ Adopt_Options :: struct {
 	max_payload:       int,
 	max_backpressure:  int,
 	idle_timeout_secs: int,
+	permessage_deflate: Maybe(bool), // nil uses the server's setting.
 }
 
 // request_check tells if a parsed request is a WebSocket upgrade, before anything is taken over.

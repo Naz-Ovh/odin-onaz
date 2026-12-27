@@ -234,10 +234,17 @@ pick_token :: proc(offered: []u8, list: []string) -> string {
 
 // negotiate_deflate agrees on permessage-deflate with the client. ext_owned is the
 // response value (allocated with the connection allocator); negotiated is false when
-// the extension is off. The caller frees ext_owned.
-negotiate_deflate :: proc(c: ^Conn, req: wc.Server_Request) -> (params: wc.Permessage_Deflate, ext_owned: string, negotiated: bool) {
+// the extension is off. The caller frees ext_owned. route may turn the extension on or
+// off for one connection.
+negotiate_deflate :: proc(c: ^Conn, req: wc.Server_Request, route: ^Adopt_Options = nil) -> (params: wc.Permessage_Deflate, ext_owned: string, negotiated: bool) {
 	srv := c.server
-	if !srv.opts.permessage_deflate || !req.has_extensions {
+	enabled := srv.opts.permessage_deflate
+	if route != nil {
+		if use, ok := route.permessage_deflate.?; ok {
+			enabled = use
+		}
+	}
+	if !enabled || !req.has_extensions {
 		return
 	}
 	offer, found, perr := wc.deflate_params_parse(req.extensions)
@@ -275,7 +282,7 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8, 
 	}
 	e := c.ext
 	selected := select_protocol(c.server, req, route)
-	params, ext_owned, negotiated := negotiate_deflate(c, req)
+	params, ext_owned, negotiated := negotiate_deflate(c, req, route)
 	// A negotiated permessage-deflate connection keeps its codec
 	// initialized (and its extension alive). Plain connections skip
 	// codec_init here and create the codec lazily on their first

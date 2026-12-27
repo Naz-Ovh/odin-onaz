@@ -207,11 +207,39 @@ pending_frame_add :: proc(srv: ^Server, frame: []u8) -> bool {
 	return true
 }
 
+// make_published_frame builds and registers one shared encoded frame.
+@(require_results)
+make_published_frame :: proc(srv: ^Server, kind: Message_Kind, payload: []u8, rsv1: bool) -> ([]u8, bool) {
+	opcode := wc.Opcode.Text if kind == .Text else wc.Opcode.Binary
+	hlen := wc.header_len_of(len(payload), false)
+	if len(payload) > max(int) - hlen {
+		return nil, false
+	}
+	frame, aerr := make([]u8, hlen + len(payload), srv.allocator)
+	if aerr != nil {
+		return nil, false
+	}
+	hn, herr := wc.encode_message_header(frame[:], opcode, len(payload), true, rsv1, {}, false)
+	if herr != .None || hn != hlen {
+		delete(frame, srv.allocator)
+		return nil, false
+	}
+	if len(payload) > 0 {
+		copy(frame[hlen:], payload)
+	}
+	if !pending_frame_add(srv, frame) {
+		delete(frame, srv.allocator)
+		return nil, false
+	}
+	return frame, true
+}
+
 // publish_from queues one delivery per subscriber into that
 // subscriber's own queue (registering it dirty on first use). The
-// frame is encoded once into a shared owned buffer; the post-hook
-// drain sends that frame per subscriber as one corked batch.
-// Returns the queued delivery count.
+// frame is encoded once into a shared owned buffer; with a shared
+// compressor the deflate connections also share one compressed frame.
+// The post-hook drain sends that frame per subscriber as one corked
+// batch. Returns the queued delivery count.
 publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8) -> int {
 	if srv == nil {
 		return 0
@@ -225,9 +253,13 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 		return 0
 	}
 	live := 0
+	deflate_live := 0
 	for sub in subs {
 		if sub != nil && !sub.cleaned && !sub.dead {
 			live += 1
+			if sub.deflate_on {
+				deflate_live += 1
+			}
 		}
 	}
 	if live == 0 {
@@ -238,32 +270,28 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 	if kind == .Text && !wc.utf8_validate(data) {
 		return live
 	}
-	opcode := wc.Opcode.Text if kind == .Text else wc.Opcode.Binary
-	hlen := wc.header_len_of(len(data), false)
-	total := hlen + len(data)
-	frame, aerr := make([]u8, total, srv.allocator)
-	if aerr != nil {
+	frame, frame_ok := make_published_frame(srv, kind, data, false)
+	if !frame_ok {
 		return 0
 	}
-	hn, herr := wc.encode_message_header(frame[:], opcode, len(data), true, false, {}, false)
-	if herr != .None || hn != hlen {
-		delete(frame, srv.allocator)
-		return 0
-	}
-	if len(data) > 0 {
-		copy(frame[hlen:], data)
-	}
-	if !pending_frame_add(srv, frame) {
-		delete(frame, srv.allocator)
-		return 0
+	compressed: []u8
+	if deflate_live > 0 && len(data) > 0 && srv.opts.permessage_deflate && srv.opts.shared_compressor {
+		if payload, cerr := wc.compress_permessage(data, srv.allocator); cerr == .None {
+			compressed, _ = make_published_frame(srv, kind, payload, true)
+			delete(payload, srv.allocator)
+		}
 	}
 	queued := 0
 	for sub in subs {
 		if sub == nil || sub.cleaned || sub.dead {
 			continue
 		}
+		chosen := frame
+		if compressed != nil && sub.deflate_on {
+			chosen = compressed
+		}
 		first := sub.ext == nil || sub.ext.pub_queue_len == 0
-		if !pub_queue_append(sub, Pending_Publish{kind = kind, data = frame}, srv.allocator) {
+		if !pub_queue_append(sub, Pending_Publish{kind = kind, data = chosen}, srv.allocator) {
 			continue
 		}
 		if first && !dirty_append(srv, sub) {

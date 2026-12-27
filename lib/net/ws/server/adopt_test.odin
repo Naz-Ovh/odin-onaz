@@ -1,5 +1,6 @@
 package ws_server
 
+import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -7,6 +8,7 @@ import "core:time"
 import hs "onaz:net/http/server"
 import hp "onaz:net/http/parse"
 import loop "onaz:net/loop"
+import wc "onaz:net/ws/codec"
 
 // ---------------- request_check ----------------
 
@@ -248,6 +250,108 @@ test_route_protocol_headers_and_payload_limit :: proc(t: ^testing.T) {
 	// The limit of this route is 16 bytes: a longer message closes with 1009.
 	testing.expect(t, cli_send(&c, masked_text(buf[:], "this one is longer than sixteen")))
 	testing.expect_value(t, expect_close_frame(t, &c), 1009)
+}
+
+@(test)
+test_adopt_route_deflate_override :: proc(t: ^testing.T) {
+	// The server has deflate off; a route can turn it on.
+	m: Mix
+	if !start_mix(t, &m) {
+		return
+	}
+	defer stop_mix(&m)
+	ext := "Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; client_no_context_takeover\r\n"
+	c, ok := dial(t, m.port)
+	if !ok {
+		return
+	}
+	req := ws_deflate_request("/ws/deflate", ext)
+	defer delete(req)
+	testing.expect(t, cli_send_str(&c, req))
+	buf: [1024]u8
+	head, hok := cli_head(&c, buf[:])
+	testing.expect(t, hok && strings.has_prefix(head, "HTTP/1.1 101 "), "101 answer")
+	testing.expect(t, strings.contains(head, "Sec-WebSocket-Extensions: permessage-deflate"), "the route turned deflate on")
+	cli_close(&c)
+	// The server has deflate on; a route can turn it off.
+	m2: Mix
+	m2.deflate = true
+	if !start_mix(t, &m2) {
+		return
+	}
+	defer stop_mix(&m2)
+	c2, ok2 := dial(t, m2.port)
+	if !ok2 {
+		return
+	}
+	req2 := ws_deflate_request("/ws/nodeflate", ext)
+	defer delete(req2)
+	testing.expect(t, cli_send_str(&c2, req2))
+	head, hok = cli_head(&c2, buf[:])
+	testing.expect(t, hok && strings.has_prefix(head, "HTTP/1.1 101 "), "101 answer")
+	testing.expect(t, !strings.contains(head, "Sec-WebSocket-Extensions"), "the route turned deflate off")
+	cli_close(&c2)
+}
+
+@(test)
+test_adopt_shared_compressed_publish :: proc(t: ^testing.T) {
+	m: Mix
+	m.deflate = true
+	if !start_mix(t, &m) {
+		return
+	}
+	defer stop_mix(&m)
+	ext := "Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; client_no_context_takeover\r\n"
+	a, head_a, ok_a := raw_deflate_open(t, m.port, "/ws/room", ext)
+	defer delete(head_a)
+	b, head_b, ok_b := raw_deflate_open(t, m.port, "/ws/room", ext)
+	defer delete(head_b)
+	if !ok_a || !ok_b {
+		return
+	}
+	defer cli_close(&a)
+	defer cli_close(&b)
+	testing.expect(t, strings.contains(head_a, "Sec-WebSocket-Extensions: permessage-deflate"), "deflate negotiated")
+	status, body := http_get(t, m.port, "/publish")
+	defer delete(body)
+	testing.expect_value(t, status, 200)
+	testing.expect_value(t, body, "2")
+	payload_a, payload_b: [1024]u8
+	op_a, na, rsv1_a, ra := read_frame_ex(&a, payload_a[:])
+	op_b, nb, rsv1_b, rb := read_frame_ex(&b, payload_b[:])
+	testing.expect(t, ra && rb && op_a == 1 && op_b == 1, "text frames arrive")
+	testing.expect(t, rsv1_a && rsv1_b, "the shared frame is compressed")
+	testing.expect_value(t, na, nb)
+	testing.expect_value(t, string(payload_a[:na]), string(payload_b[:nb]))
+	plain, derr := wc.decompress_permessage(payload_a[:na], 1024, context.allocator)
+	defer delete(plain)
+	testing.expect_value(t, derr, wc.Error.None)
+	testing.expect_value(t, string(plain), "from-http")
+}
+
+@(private)
+raw_deflate_open :: proc(t: ^testing.T, port: int, path, extra: string) -> (c: Cli, head: string, ok: bool) {
+	c, ok = dial(t, port)
+	if !ok {
+		return
+	}
+	req := ws_deflate_request(path, extra)
+	defer delete(req)
+	testing.expect(t, cli_send_str(&c, req))
+	buf := make([]u8, 1024)
+	defer delete(buf)
+	text, hok := cli_head(&c, buf)
+	head = strings.clone(text)
+	testing.expectf(t, hok && strings.has_prefix(head, "HTTP/1.1 101 "), "no 101: %q", head)
+	return c, head, hok
+}
+
+@(private)
+ws_deflate_request :: proc(path, extra: string) -> string {
+	return fmt.aprintf(
+		"GET %s HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n%s\r\n",
+		path, KEY, extra,
+	)
 }
 
 // ---------------- close ----------------
