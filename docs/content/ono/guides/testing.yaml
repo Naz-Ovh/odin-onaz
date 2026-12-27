@@ -1,0 +1,133 @@
+key: ono-testing
+title: "Test without a network"
+brief: "Run requests through the real stack on one thread, with no port."
+see: [ono-routing, ono-requests, ono-errors]
+blocks:
+  - code:
+      lang: odin
+      title: "A test client against two routes"
+      code: |
+        package main
+
+        import "core:strings"
+        import "core:testing"
+        import "onaz:net/loop"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	name: string,
+        }
+
+        show_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param(c, "id") or_return
+        	return ono.text(200, strings.concatenate({c.app.name, " ", id}, c.arena))
+        }
+
+        save_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	body := ono.bind_json(c, struct {
+        		name: string `json:"name"`,
+        	}) or_return
+        	return ono.json(c, 201, struct {
+        		saved: string `json:"saved"`,
+        	}{body.name})
+        }
+
+        @(test)
+        test_items :: proc(t: ^testing.T) {
+        	app := ono.app_init(App_State, App_State{name = "onaz"})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/items/:id", show_item)
+        	ono.post(&app, "/items", save_item)
+
+        	client, err := ono.test_client(&app, ono.Test_Options{timeout_ms = 1000})
+        	if !testing.expect_value(t, err, loop.Error.None) {
+        		return
+        	}
+        	defer ono.test_end(client)
+
+        	a := ono.test_send(client, "GET", "/items/42")
+        	testing.expect_value(t, a.error, ono.Test_Error.None)
+        	testing.expect_value(t, a.status, 200)
+        	testing.expect_value(t, string(a.body), "onaz 42")
+
+        	body := transmute([]u8)string(`{"name":"book"}`)
+        	a = ono.test_send(client, "POST", "/items", body, []ono.Header_Pair{
+        		{name = "Content-Type", value = "application/json"},
+        	})
+        	saved: struct {
+        		saved: string `json:"saved"`,
+        	}
+        	defer delete(saved.saved)
+        	testing.expect(t, ono.test_json(&a, &saved))
+        	testing.expect_value(t, saved.saved, "book")
+        }
+
+        main :: proc() {}
+  - p: >-
+      `ono.test_client` joins a test to the app with no port and no thread. It
+      runs the real parser, router, middleware, handler and answer writer on a
+      local socket pair. `ono.test_send` runs the loop until the answer is
+      complete. `Test_Answer` carries the status, headers, body and error.
+      Slices stay valid until the next `test_send` or `test_more`.
+  - h2: "Streams, cookies, and the route table"
+  - code:
+      lang: odin
+      title: "`test_more`, cookie keeping, and `routes`"
+      code: |
+        import "core:strings"
+        import "core:testing"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        events :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "event")
+        }
+
+        @(test)
+        test_stream_case :: proc(t: ^testing.T) {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/events", events)
+
+        	client, err := ono.test_client(&app, ono.Test_Options{timeout_ms = 1000, keep_cookies = true})
+        	if err != .None {
+        		testing.expect(t, false, "client failed")
+        		return
+        	}
+        	defer ono.test_end(client)
+
+        	a := ono.test_send(client, "GET", "/events")
+        	a = ono.test_more(client)
+        	testing.expect(t, a.error != ono.Test_Error.Timeout, "stream gave nothing")
+
+        	list := ono.routes(&app)
+        	defer delete(list)
+        	testing.expect_value(t, len(list), 1)
+        	testing.expect_value(t, list[0].pattern, "/events")
+        }
+  - p: >-
+      `ono.test_more` reads the next piece of an answer that stays open, such
+      as a stream or a late reply. A request that never ends gives
+      `Test_Error.Timeout`, not a hang. `Test_Options.timeout_ms` defaults to
+      5000. With `keep_cookies`, later requests send the saved `Set-Cookie`
+      values. `ono.routes` lists method, pattern and name of every route.
+      `ono.routes_print` writes the table to an `io.Writer`.
+  - p: >-
+      Create and use a client on one thread, and call `ono.test_end` on that
+      thread. Many threads may each own a client. The test client has no
+      network address, so `ono.client_address` finds none.
+  - do_dont:
+      - title: "Give the test client a trusted peer for address rules"
+        lang: odin
+        dont: |
+          // No client address on a test client. Ip_Filter answers 403.
+          app := ono.app_init(State, State{})
+        do: |
+          app := ono.app_init(State, State{}, ono.App_Options{
+          	trusted_proxies = {"unix", "127.0.0.1"},
+          })
+          // Send the address in X-Forwarded-For.
+        note: >-
+          A rate limit or IP filter needs a client address. Trust the test peer
+          and send the address in the forwarded header.

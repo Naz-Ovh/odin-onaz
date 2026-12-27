@@ -1,0 +1,24 @@
+package: onaz:ono/middleware
+groups:
+  - title: Login
+    names: [Basic, Basic_User, basic_user, Bearer, Jwt, Jwt_Keys, JWT_MIN_BUFFER, jwt_keys_set, jwt_keys_destroy, Token_From, Token_State, token_from_check, token_from_clone, token_read, parse_bearer_token]
+  - title: Protection
+    names: [Cors, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, CORS_DEFAULT_MAX_AGE, cors, Csrf, Ip_Filter, Secure_Headers, Body_Limit]
+  - title: Speed and cache
+    names: [Zstd, ZSTD_MIN_BYTES, zstd, Compress, Cache, Etag, Idempotency]
+  - title: Logs and limits
+    names: [Timing, timing, Access_Log, Metrics, Rate, Request_Id, REQUEST_ID_DEFAULT_HEADER, request_id, Timeout]
+  - title: Sessions and language
+    names: [Session, Language, Language_Source, language, language_index]
+  - title: Proxy
+    names: [Proxy, Proxy_Request, Proxy_Response]
+  - title: Request helpers
+    names: [Skip, Request, Res, Body, Http_Error, Later, Cookie, set_cookie, url_decode, req_header, cookie, client_address, header, header_static, header_static_list, has_resp_header, resp_headers, resp_header_append, add_vary, Static_Header, static_header, set_value, value, on_answer, on_finish]
+advanced: [basic_digest, basic_prepare, basic_run, bearer_prepare, bearer_run, cors_prepare, cors_run, csrf_prepare, csrf_run, ip_filter_prepare, ip_filter_run, jwt_prepare, jwt_reject, jwt_run, language_prepare, language_run, rate_prepare, rate_run, request_id_prepare, request_id_run, timeout_prepare, timeout_run, timing_prepare, timing_run, zstd_prepare, zstd_run, hook_link, hook_add_answer]
+internal: [Body_Limit_Data, body_limit_prepare, body_limit_run, etag_prepare, etag_run, Basic_Identity, Language_Data, Prepare_Env, Prepared, prepared_new, clone_text, clone_texts, loop_part_add, Loop_Part, Hook_Node, Resp_Header, loop_state, eq_ci_ascii, trim_ows, hex_nibble, query_raw, MAX_PARAMS, ip_parse, ip_bytes, trusted_parse, header_token_char]
+symbols:
+  Cache:
+    trap:
+      wrong: "ono.use(&app, middleware.Cache{}, middleware.Compress{})"
+      right: "ono.use(&app, middleware.Compress{}, middleware.Cache{})"
+      why: "Compression first stores the plain answer, so one stored answer serves every encoding."

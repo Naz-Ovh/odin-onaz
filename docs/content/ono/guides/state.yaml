@@ -1,0 +1,132 @@
+key: ono-state
+title: "State across loops"
+brief: "Keep shared state safe when several loops run handlers at once."
+see: [ono-think, ono-own-middleware, ono-errors]
+blocks:
+  - code:
+      lang: odin
+      title: "One counter, two loops, one short lock"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:sync"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	mu:   sync.Mutex,
+        	hits: int,
+        }
+
+        count_hit :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	sync.mutex_lock(&c.app.mu)
+        	defer sync.mutex_unlock(&c.app.mu)
+        	c.app.hits += 1
+        	return ono.json(c, 200, struct {
+        		hits: int `json:"hits"`,
+        	}{c.app.hits})
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/hits", count_hit)
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      The app holds one `State` value. Every loop runs handlers against it, so
+      two loops can write at the same time. Guard mutable fields with a short
+      lock, an atomic, or one shard per loop. Never hold the lock across
+      blocking I/O. Read-only fields need no lock.
+  - table:
+      headers: ["Lives in", "Shared by", "Valid until"]
+      rows:
+        - ["App state (`c.app`)", "All loops of the app.", "You free it. Stop the server, then `ono.app_destroy`."]
+        - ["Request values (`ono.set_value`)", "One request.", "The request ends. The arena resets."]
+        - ["Prepared middleware data", "All loops. Read-only after start.", "The app is destroyed."]
+        - ["Built-in per-loop state (cache, metrics)", "One loop each.", "The loop stops. `middleware.Cache` keeps answers per loop."]
+        - ["A copy you made with your allocator", "Whoever you give it to.", "You free it."]
+  - h2: "Keep a request string: copy it first"
+  - code:
+      lang: odin
+      title: "Store a copy in state, under the lock"
+      code: |
+        import "core:strings"
+        import "core:sync"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	mu:   sync.Mutex,
+        	name: string,
+        }
+
+        remember_name :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	name := ono.param(c, "name") or_return
+        	copied, cerr := strings.clone(name)
+        	if cerr != nil {
+        		return ono.err(500, "out of memory")
+        	}
+        	sync.mutex_lock(&c.app.mu)
+        	delete(c.app.name)
+        	c.app.name = copied
+        	sync.mutex_unlock(&c.app.mu)
+        	return ono.text(200, name)
+        }
+  - p: >-
+      `ono.param` returns arena text. The arena resets when the answer is sent,
+      so the stored string would point at reused memory. `strings.clone` copies
+      to the heap and can fail; on failure the handler answers 500. You own the
+      copy and free the old one under the lock. The answer uses the request's
+      own `name`, never the shared field.
+  - h2: "Slow work: late, or on a blocking thread"
+  - code:
+      lang: odin
+      title: "A blocking handler for a database call"
+      code: |
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        report :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if ono.cancelled(c) {
+        		return ono.err(499, "cancelled")
+        	}
+        	// A database query, file read or network call goes here.
+        	return ono.text(200, "report")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.get_blocking(&app, "/report/:id", report)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - table:
+      headers: ["Form", "Runs on", "Use it for"]
+      rows:
+        - ["Plain handler", "The loop thread.", "Quick work that never waits."]
+        - ["Late (`ono.defer_reply`)", "The loop now, the answer later.", "A timer, a callback, or a thread that answers with `ono.late_run`."]
+        - ["Blocking (`get_blocking`, `ono.blocking`)", "A pool thread.", "Database, file and network calls that wait."]
+  - p: >-
+      A late answer pays one copy of the request when it waits. A blocking
+      handler pays a copy and one pool thread. The pool starts with the first
+      blocking request. `middleware.Timeout` limits both forms. A blocking
+      handler polls `ono.cancelled` in long loops and stops when it is true.
+  - do_dont:
+      - title: "Lock shared state, or shard it"
+        lang: odin
+        dont: |
+          // Two loops write hits at once. The count loses updates.
+          c.app.hits += 1
+        do: |
+          sync.mutex_lock(&c.app.mu)
+          defer sync.mutex_unlock(&c.app.mu)
+          c.app.hits += 1
+        note: >-
+          Hold the lock for the write only. Never hold it across a blocking
+          call.

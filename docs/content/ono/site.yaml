@@ -4,8 +4,8 @@ tagline: "Web framework for Odin."
 accent: orange
 packages: [onaz:ono, onaz:ono/middleware, onaz:ono/realtime, onaz:ono/middleware/redis_store]
 landing:
-  headline: "HTTP apps with routing and middleware."
-  text: "ono sits on net/http/server. You register routes and middleware on an app. A handler receives the context and returns a response, or nil for success."
+  headline: "Web framework for Odin on one event loop per thread."
+  text: "You register routes and middleware on an app. A handler reads the request, returns an answer, and never blocks its loop."
   code: |
     package main
 
@@ -21,16 +21,41 @@ landing:
     	defer ono.app_destroy(&app)
     	ono.get(&app, "/hello", hello)
     	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-    		fmt.eprintln("cannot serve:", err)
+    		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
     	}
     }
+  drawing: |
+    one loop, one thread:
+
+    request ─> router ─> middleware ─> handler
+                                          │
+    answer <─ send buffer <─ middleware <─┘
   does:
-    - "Routes a request to a handler and reads path parameters and query values."
-    - "Runs middleware before the handler and after it."
-    - "Answers with text, JSON, HTML or a redirect."
+    - "Routes with static text, rules, `:param`, `*` and `*name`. Matching allocates nothing."
+    - "Runs middleware around the handler: global first, then group, then route."
+    - "Answers text, JSON, HTML, protobuf, redirects, files, streams and Server-Sent Events."
+    - "Runs one event loop per thread. Each loop owns its request arena, so a simple request allocates nothing on the heap."
+    - "Lets slow work answer late, or run on a blocking thread, without stopping the loop."
+    - "Tests handlers without a network through `test_client`."
   does_not:
-    - "It does not render a user interface. Use onaz:ui for that."
-    - "It does not validate fields. Use onaz:valo in a handler."
+    - "No HTTPS inside the server. Terminate TLS in front of it, for example with nginx."
+    - "No HTTP/2. The server speaks HTTP/1.1."
+    - "It does not draw a user interface. `onaz:ui` does that."
+    - "A handler must not block, sleep or wait on the network. Its loop serves no other request while it waits."
+    - "Routes and middleware cannot be registered after the server starts."
+    - "It does not keep request text for you. Request strings die with the arena when the answer is sent. Copy them to keep them."
 menu:
-  - title: Guides
-    pages: [guides/web-ono, guides/build-web]
+  - title: Start
+    pages: [start, think, why-fast, decisions, mistakes]
+  - title: Requests and answers
+    pages: [guides/routing, guides/requests, guides/answers, guides/errors, guides/files, guides/streaming]
+  - title: Structure
+    pages: [guides/modules, guides/state, guides/slow-work, guides/testing]
+  - title: Middleware
+    pages: [guides/middleware, guides/settings, guides/own-middleware, guides/login, guides/protect, guides/cache, guides/openapi, guides/proxy]
+  - title: Real time
+    pages: [guides/websocket, guides/realtime]
+  - title: Operation
+    pages: [guides/production]
+  - title: Recipes
+    pages: [recipes/json-api, recipes/login-session, recipes/file-upload, recipes/chat, recipes/live-prices, recipes/job-queue]

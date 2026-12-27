@@ -1,0 +1,56 @@
+key: ono-why-fast
+title: "Why it is fast"
+brief: "See where the time goes, and what each design choice costs in return."
+see: [ono-think, ono-decisions, ono-state]
+blocks:
+  - p: >-
+      Five choices carry the speed. Each one names its place in the code. The
+      numbers below come from `tools/bench_http_server`, recorded in
+      `docs/benchmarks.md`. That program measures `onaz:net/http/server` with
+      `onaz:net/loop`. It does not include ono routing or middleware.
+  - h2: "The answer goes straight into the send buffer"
+  - p: >-
+      `flush_body` in `lib/ono/response.odin` sends a plain `Body` with one call,
+      `server.response_send_checked`, when the answer has no extra headers and
+      no `Location`. Prepared headers go as one batch of prepared lines. Nothing
+      copies the body into a second buffer first.
+  - h2: "A simple request allocates nothing"
+  - p: >-
+      A request with no body is dispatched from the engine buffers where it
+      arrived (`dispatch_request_live` in `lib/ono/server_dispatch.odin`). A
+      request with a body copies its head into a pooled `Pending_Req` slot that
+      the loop reuses. Handler memory comes from the loop arena and resets when
+      the answer is sent. Plaintext and `json_raw` answers take no per-request
+      heap allocation.
+  - bullets:
+      - "Measured 2026-12-19 (Linux x86-64, Intel Core i3-10100, Odin `dev-2026-12-nightly:709b1cf`): the median process RSS increase was 335.87 B per keep-alive connection in `tools/bench_http_server`, client included."
+      - "In the same run, `test_keepalive_requests_no_allocations` saw no new allocations through the server allocator over 64 requests after warmup."
+  - h2: "The router is tables, built once"
+  - p: >-
+      `router_compile` in `lib/ono/router` builds flat read-only tables in one
+      memory block. Routes without a parameter sit in a hash table keyed by the
+      whole path. Other routes sit in a compressed prefix tree of 32-byte nodes,
+      with one DFA table per rule. `router_match` only reads. It allocates
+      nothing, recurses never, and its stack use is constant. The 130 routes of
+      the GitHub REST API shape compile to 10,912 bytes.
+  - h2: "One loop per thread, no shared lock"
+  - p: >-
+      Each loop owns its arena, its pooled requests and its middleware state.
+      Loops share only the compiled router and app state, both read-only on the
+      hot path. On Linux, several loops share one socket with `SO_REUSEPORT`.
+  - bullets:
+      - "Measured 2026-12-17, same machine as above, `tools/bench_http_server` with 100 keep-alive connections: 1 loop reached 274,121 requests/s at pipeline depth 1 and 2,360,023 at depth 16. With 4 loops it reached 584,556 and 5,788,482."
+  - h2: "Settings are prepared once"
+  - p: >-
+      A middleware settings struct is checked and copied when you register it
+      (`lib/ono/chain_prepare.odin`). Fixed headers are built once with
+      `ono.static_header` and sent as prepared lines. At `start`, the chain of
+      each route is flattened into one slice. A request reads prepared data. It
+      pays no check and no copy for settings.
+  - h2: "What it costs in return"
+  - bullets:
+      - "A handler that blocks stops its loop. Slow work must answer late or run on a blocking thread, and both pay a copy of the request."
+      - "Builders do not copy strings. A string that lives on your stack dies before the answer is sent."
+      - "A wrong setting fails `start` with `.Invalid`. You read the reason from `ono.app_error` and fix it before serving."
+      - "Shared mutable state is your lock to add. The framework adds none between loops."
+      - "There is no TLS and no HTTP/2 inside. A proxy in front terminates TLS and speaks HTTP/1.1 to the loop."

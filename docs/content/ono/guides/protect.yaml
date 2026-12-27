@@ -1,0 +1,262 @@
+key: ono-protect
+title: "Protect the app"
+brief: "You can limit rates and body size, filter client addresses, send security headers, allow other sites to call you, and replay a repeated request once."
+see:
+  - ono-settings
+  - ono-login
+  - ono-production
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: rate limit and body limit"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        create :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(201, "created")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.use(&app, middleware.Rate{limit = 100, window_seconds = 60})
+        	ono.post(&app, "/items", create, middleware.Body_Limit{max_bytes = 1024 * 1024})
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - h2: "Rate limit per key"
+  - p: >-
+      `middleware.Rate` limits requests per key across all loops. The
+      default key is the client address, with IPv6 grouped by /64. Over
+      the limit the answer is 429. A key from a header is only a limit
+      when a login checked that header first. Shown below, `Bearer` checks
+      the token, and `Rate` then limits per checked key. The table holds
+      at most `max_keys` keys. The least recently used key leaves first.
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`limit`"
+          - "100"
+          - "Requests allowed in the window."
+        - - "`window_seconds`"
+          - "60"
+          - "Window in seconds."
+        - - "`key`"
+          - "client address"
+          - "Proc that returns the request key."
+        - - "`max_keys`"
+          - "4096"
+          - "Most remembered keys."
+        - - "`on_limit`"
+          - "429 answer"
+          - "Answer when the limit is reached."
+  - code:
+      lang: odin
+      title: "Limit by checked API key, not by address"
+      code: |
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        api_key :: proc(r: ^ono.Request) -> string {
+        	key := ono.req_header(r, "X-Api-Key")
+        	if len(key) == 0 {
+        		return "anonymous"
+        	}
+        	return key
+        }
+
+        use_rate :: proc(app: ^ono.App(App_State)) {
+        	token := os.get_env("API_TOKEN", context.allocator)
+        	defer delete(token)
+        	// An empty token is an app_error: the server does not start.
+        	// Bearer checks the token first. Rate then limits per checked key.
+        	ono.use(app, middleware.Bearer{
+        		tokens = []string{token},
+        		from = {header = "X-Api-Key"},
+        	})
+        	ono.use(app, middleware.Rate{limit = 1000, window_seconds = 60, key = api_key})
+        }
+  - do_dont:
+      - title: "Limit per checked key, not per unchecked header"
+        lang: odin
+        dont: |
+          // The client sends a new X-Api-Key each time and gets a fresh limit.
+          api_key_wrong :: proc(r: ^ono.Request) -> string {
+          	return ono.req_header(r, "X-Api-Key")
+          }
+          use_wrong_rate :: proc(app: ^ono.App(App_State)) {
+          	ono.use(app, middleware.Rate{limit = 1000, window_seconds = 60, key = api_key_wrong})
+          }
+        do: |
+          // Bearer refuses a wrong token first. Only checked keys reach Rate.
+          use_right_rate :: proc(app: ^ono.App(App_State), token: string) {
+          	ono.use(app, middleware.Bearer{
+          		tokens = []string{token},
+          		from = {header = "X-Api-Key"},
+          	})
+          	ono.use(app, middleware.Rate{limit = 1000, window_seconds = 60, key = api_key})
+          }
+        note: >-
+          A header the client chooses is not a key. Check it with `Bearer`
+          first, or limit by the client address instead.
+  - h2: "Body size"
+  - p: >-
+      `middleware.Body_Limit` refuses an oversized body before it is read.
+      The innermost limit wins, also across a mounted app. It may be above
+      or below `ono.App_Options.max_body_bytes`. Zero permits an empty
+      body only. Do not put a body limit inside `ono.some`: the framework
+      cannot know which alternative will pass before the body arrives. Put
+      the limit outside `some`.
+  - code:
+      lang: odin
+      title: "One route with a small body"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        small_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "small")
+        }
+
+        use_body :: proc(app: ^ono.App(App_State)) {
+        	ono.post(app, "/small", small_handler, middleware.Body_Limit{max_bytes = 1024})
+        }
+  - h2: "Client addresses"
+  - p: >-
+      `middleware.Ip_Filter` checks the address from `ono.client_address`.
+      A missing address is refused. Deny entries win over allow entries.
+      Entries are addresses, CIDR networks or inclusive ranges. An empty
+      `allow` allows all.
+  - code:
+      lang: odin
+      title: "Allow one network"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_ip :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Ip_Filter{allow = []string{"192.0.2.0/24", "2001:db8::/32"}})
+        }
+  - h2: "Security headers"
+  - p: >-
+      `middleware.Secure_Headers` sends modern security headers. The zero
+      value sends the defaults: `Referrer-Policy: no-referrer`,
+      `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` and
+      HSTS. A header your handler sets itself wins over the default. A
+      wrong setting is an `app_error` at start.
+  - code:
+      lang: odin
+      title: "Deny framing and set a CSP"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:ono/middleware/secure_headers"
+
+        use_headers :: proc(app: ^ono.App(App_State)) {
+        	policy := secure_headers.Csp{
+        		default_src = []string{"'self'"},
+        		script_src = []string{"'self'", secure_headers.CSP_NONCE},
+        	}
+        	ono.use(app, middleware.Secure_Headers{
+        		content_security_policy = policy,
+        		x_frame_options = "DENY",
+        	})
+        }
+  - p: >-
+      A source list may hold `secure_headers.CSP_NONCE`. The middleware
+      then makes a fresh nonce per request. `secure_headers.nonce(c)`
+      returns its base64 text for your templates.
+  - h2: "Other sites calling you"
+  - p: >-
+      `middleware.Cors` sends CORS headers. A preflight, an `OPTIONS`
+      request with `Access-Control-Request-Method`, gets 204. A plain
+      `OPTIONS` reaches the route. The zero value allows every origin.
+      With `allow_credentials`, the origin is reflected, never `*`.
+  - code:
+      lang: odin
+      title: "CORS for one origin with credentials"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_cors :: proc(app: ^ono.App(App_State)) {
+        	origins := []string{"https://app.example"}
+        	ono.use(app, middleware.Cors{
+        		allow_origins = origins[:],
+        		allow_credentials = true,
+        		expose_headers = "X-Request-Id",
+        		max_age = 600,
+        	})
+        }
+  - h2: "One answer per key"
+  - p: >-
+      `middleware.Idempotency` keeps the first answer of a request with an
+      `Idempotency-Key` header and replays it with
+      `Idempotency-Replayed: true`. The same key while the first request
+      runs gets 409. The same key with another method, path or body gets
+      422. Answers with 401, 403, 408, 409, 425, 429 or 5xx are not kept.
+      Put `compress` outside `idempotency`, so one stored answer serves
+      every encoding.
+  - code:
+      lang: odin
+      title: "Require a key on writes"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_idem :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Compress{})
+        	ono.use(app, middleware.Idempotency{required = true, methods = []string{"POST"}})
+        }
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`header`"
+          - "`Idempotency-Key`"
+          - "Request header that carries the key."
+        - - "`required`"
+          - "false"
+          - "Refuse a watched request without the key with 400."
+        - - "`lifetime_seconds`"
+          - "86400"
+          - "How long a completed entry is kept."
+        - - "`max_bytes`"
+          - "4 MiB"
+          - "Shared memory limit of the store."
+        - - "`methods`"
+          - "`POST`"
+          - "HTTP methods that are watched."
+  - do_dont:
+      - title: "Put the body limit outside some"
+        lang: odin
+        dont: |
+          // The framework cannot pick the alternative before the body arrives.
+          auth_a :: proc(c: ^ono.Ctx(App_State)) -> ono.Res { return ono.next(c) }
+          auth_b :: proc(c: ^ono.Ctx(App_State)) -> ono.Res { return ono.next(c) }
+          use_wrong :: proc(app: ^ono.App(App_State)) {
+          	ono.use(app, ono.some(app, auth_a, middleware.Body_Limit{max_bytes = 1024}))
+          }
+        do: |
+          // The limit stands outside. Every alternative sees the same limit.
+          auth_a2 :: proc(c: ^ono.Ctx(App_State)) -> ono.Res { return ono.next(c) }
+          auth_b2 :: proc(c: ^ono.Ctx(App_State)) -> ono.Res { return ono.next(c) }
+          use_right :: proc(app: ^ono.App(App_State)) {
+          	ono.use(app, middleware.Body_Limit{max_bytes = 1024}, ono.some(app, auth_a2, auth_b2))
+          }
+        note: >-
+          A body limit inside `some` is not supported. Outside, the
+          innermost limit on the request wins.

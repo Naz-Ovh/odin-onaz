@@ -20,7 +20,7 @@ platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
 depends: ["onaz:net/http/server", "onaz:net/loop", "onaz:encoding/njson", "onaz:encoding/protobuf", "onaz:compress/zstd", "onaz:ratelimit"]
-guide: "web-ono"
+guide: "ono-start"
 highlights:
   - "Typed App(State) and per-request Ctx(State) with a reusable per-loop arena and zero-allocation trie matching."
   - "Onion middleware with flattened per-route chains, built-in cors/timing/zstd/ratelimit middleware and batteries for JWT, multipart and SSE."

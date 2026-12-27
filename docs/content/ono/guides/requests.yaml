@@ -1,0 +1,96 @@
+key: ono-requests
+title: "Read a request"
+brief: "Read parameters, query values, headers, cookies and bodies with one line each."
+see: [ono-routing, ono-answers, ono-errors]
+blocks:
+  - code:
+      lang: odin
+      title: "A JSON body in, a page number from the query"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        Item_In :: struct {
+        	name: string `json:"name"`,
+        }
+
+        create :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	page := ono.query_or(c, "page", 1)
+        	item := ono.bind_json(c, Item_In) or_return
+        	return ono.json(c, 201, struct {
+        		name: string `json:"name"`,
+        		page: i64    `json:"page"`,
+        	}{item.name, page})
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.post(&app, "/items", create)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      Readers that can fail return a value and a `Res`. `or_return` sends the
+      error answer at once on failure. Readers that cannot fail return a plain
+      value, with `""` or a fallback when the name is absent.
+  - table:
+      headers: ["Reader", "Returns", "Fails"]
+      rows:
+        - ["`ono.param(c, name)`", "Decoded route parameter. `+` stays `+`.", "400 when the route has no such parameter or its encoding is bad."]
+        - ["`ono.param_i64`, `ono.param_u64`", "The parameter as a number.", "400 when missing, badly encoded or not a number."]
+        - ["`ono.query(c, name)`", "First decoded query value, or `\"\"`. `+` becomes a space.", "Never. A bad escape keeps the raw text."]
+        - ["`ono.query_req(c, name)`", "First decoded query value.", "400 when absent or badly encoded."]
+        - ["`ono.query_i64(c, name)`", "The value as an `i64`.", "400 when absent or not a number."]
+        - ["`ono.query_or(c, name, fallback)`", "The value as an `i64`, or the fallback.", "Never."]
+        - ["`ono.req_header(c, name)`", "First request header value, any case. `\"\"` when absent.", "Never."]
+        - ["`ono.cookie(c, name)`", "Request cookie value, or `\"\"`.", "Never."]
+        - ["`ono.bind_json(c, T)`", "The body as a `T`, through `onaz:encoding/njson`.", "400 on an empty body or invalid JSON."]
+        - ["`ono.bind_proto(c, T)`", "The body as a protobuf3 `T`. An empty body is the zero value.", "400 on malformed input."]
+        - ["`ono.body(c)`", "The raw body bytes.", "Never."]
+  - p: >-
+      Every string above is valid until the request ends. Copy it with your own
+      allocator to keep it past the handler. The errors guide covers
+      `ono.valid_json`, `ono.valid_form`, `ono.valid_query` and
+      `ono.valid_params` for checked input.
+  - h2: "Repeated values and forms"
+  - code:
+      lang: odin
+      title: "All values of one name, and one form field"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        list_tags :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	tags := ono.query_all(c, "tag")
+        	title, has_title := ono.form_value(c, "title")
+        	if !has_title {
+        		return ono.err(400, "title is required")
+        	}
+        	return ono.json(c, 200, struct {
+        		tags:  []string `json:"tags"`,
+        		title: string   `json:"title"`,
+        	}{tags, title})
+        }
+  - p: >-
+      `ono.query_all` returns every decoded value of a repeated name, in order,
+      or nil when none. `ono.query_pairs` with `ono.query_next` walks all pairs.
+      `ono.form_value` and `ono.form_all` read urlencoded and multipart forms.
+      A form is parsed at most once per request. `ono.form_file` returns one
+      uploaded file part with its client name, content type and data.
+  - do_dont:
+      - title: "An optional number needs a fallback"
+        lang: odin
+        dont: |
+          page := ono.query_i64(c, "page") or_return // 400 when page is absent.
+        do: |
+          page := ono.query_or(c, "page", 1)
+        note: >-
+          `query_i64` fails with 400 when the pair is absent. `query_or` never
+          fails and gives you the fallback instead.

@@ -1,0 +1,90 @@
+key: ono-live-prices
+title: "Live prices recipe"
+brief: "A complete program that pushes price ticks to browsers over server-sent events, with replay after a reconnect."
+see:
+  - ono-streaming
+  - ono-realtime
+  - ono-chat
+blocks:
+  - p: >-
+      This program shows a price feed: one channel encodes each tick once,
+      every browser gets it, and a reconnected browser gets the missed
+      ticks first.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:thread"
+        import "core:time"
+        import "onaz:net/sse"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	prices: ^ono.Channel,
+        }
+
+        feed :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.sse_begin(c) {
+        		return ono.err(500, "stream")
+        	}
+        	if live, open := ono.live_open(c); open {
+        		ono.channel_join(c.app.prices, live, ono.req_header(c, "Last-Event-ID"))
+        	}
+        	return ono.streamed()
+        }
+
+        ticks :: proc(prices: ^ono.Channel) {
+        	for id := 1; ; id += 1 {
+        		data_buf: [32]u8
+        		id_buf: [32]u8
+        		ono.channel_send(prices, sse.Event{
+        			data = string(fmt.bprintf(data_buf[:], "%d", 64123 + id)),
+        			id = string(fmt.bprintf(id_buf[:], "%d", id)),
+        			has_id = true,
+        		})
+        		time.sleep(time.Second)
+        	}
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+
+        	prices, ok := ono.channel_make(&app, ono.Channel_Options{history = 100})
+        	if !ok {
+        		fmt.eprintln("cannot make channel")
+        		return
+        	}
+        	defer ono.channel_destroy(prices)
+        	app.state.prices = prices
+
+        	ono.get(&app, "/prices", feed)
+        	if thread.create_and_start_with_poly_data(prices, ticks, self_cleanup = true) == nil {
+        		fmt.eprintln("cannot start tick thread")
+        		return
+        	}
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: js
+      title: "Browser code"
+      code: |
+        const es = new EventSource("/prices");
+        es.onmessage = e => log.textContent += e.data + "\n";
+  - code:
+      lang: sh
+      title: "Try it in a terminal"
+      code: |
+        curl -N http://127.0.0.1:8080/prices
+  - bullets:
+      - "The handler starts the stream, opens the live stream, and joins the channel with the client's `Last-Event-ID`. Missed events come first, in order, none twice."
+      - "Every tick carries an `id`. That is what the browser sends back after a lost connection. An empty id gives no missed events. An id the history no longer holds gives the whole history."
+      - "`channel_make` with `history = 100` keeps the last 100 events. The oldest leaves first. One event must fit in the live waiting limit, 64 KB by default."
+      - "The tick thread only sends. `channel_send` encodes once and shares the bytes with every client on every loop. The sender does not wait for any client."
+      - "A stream with nothing to send for 15 seconds gets a comment line the browser ignores, so a proxy does not close it as idle."

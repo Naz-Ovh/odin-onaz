@@ -13,7 +13,7 @@ platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
 depends: ["onaz:net/http/server"]
-guide: "web-ono"
+guide: "ono-start"
 highlights:
   - "Settings are checked and prepared once at startup, never per request."
   - "Security, login, cache, compression, rate limit, session and metrics middleware."

@@ -1,0 +1,208 @@
+key: ono-streaming
+title: "Streaming answers"
+brief: "You can send an answer in pieces, send server-sent events, and keep a stream open for later events."
+see:
+  - ono-slow-work
+  - ono-live-prices
+  - ono-chat
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: text in pieces"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        stream_text :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.stream_begin(c, 200, "text/plain; charset=utf-8") {
+        		return ono.err(500, "stream busy")
+        	}
+        	if _, err := ono.write_str(c, "hello "); err != .None {
+        		return ono.streamed()
+        	}
+        	if _, err := ono.write_str(c, "stream"); err != .None {
+        		return ono.streamed()
+        	}
+        	if !ono.end(c) {
+        		return ono.streamed()
+        	}
+        	return ono.streamed()
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/stream", stream_text)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.stream_begin` returns false when a stream is already open.
+      `ono.write_str` and `ono.write` return a server error when the write
+      fails. Finish with `ono.end`, then return `ono.streamed()`. Headers
+      set before `stream_begin` go out with the first piece.
+  - h2: "Server-sent events in the handler"
+  - p: >-
+      `ono.sse_begin` starts a `text/event-stream` answer with
+      `Cache-Control: no-cache`. `ono.sse_send` writes one
+      `onaz:net/sse.Event`. `ono.sse_comment` writes a comment line the
+      browser ignores. End the stream and return `ono.streamed()`.
+  - code:
+      lang: odin
+      title: "Two events, then end"
+      code: |
+        import "onaz:net/sse"
+        import "onaz:ono"
+
+        events :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.sse_begin(c) {
+        		return ono.err(500, "sse begin failed")
+        	}
+        	if !ono.sse_send(c, sse.Event{event = "greet", data = "hello", id = "1", has_id = true}) {
+        		return ono.streamed()
+        	}
+        	if !ono.sse_send(c, sse.Event{event = "done", data = "bye"}) {
+        		return ono.streamed()
+        	}
+        	if !ono.end(c) {
+        		return ono.streamed()
+        	}
+        	return ono.streamed()
+        }
+  - h2: "Events after the handler returns"
+  - p: >-
+      A live stream stays open after the handler returns. Start it with
+      `ono.sse_begin` or `ono.stream_begin`, call `ono.live_open`, and
+      return `ono.streamed()`. A thread of your own then sends events with
+      `ono.live_event`. It stops when the client has left.
+  - code:
+      lang: odin
+      title: "A counter from your own thread"
+      code: |
+        import "core:fmt"
+        import "core:thread"
+        import "core:time"
+        import "onaz:net/sse"
+        import "onaz:ono"
+
+        count :: proc(live: ono.Live(App_State)) {
+        	for n := 1; ; n += 1 {
+        		buf: [24]u8
+        		text := fmt.bprintf(buf[:], "%d", n)
+        		if ono.live_event(live, sse.Event{data = string(text)}) == .Closed {
+        			return
+        		}
+        		time.sleep(time.Second)
+        	}
+        }
+
+        counter :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.sse_begin(c) {
+        		return ono.err(500, "stream")
+        	}
+        	if live, ok := ono.live_open(c); ok {
+        		thread.create_and_start_with_poly_data(live, count, self_cleanup = true)
+        	}
+        	return ono.streamed()
+        }
+  - p: >-
+      `ono.live_event` and `ono.live_write` return `.Sent`, `.Full` when
+      the client is too slow, or `.Closed`. `ono.live_end` ends the stream
+      after what is waiting. `live_open` returns false for a `HEAD`
+      request and while the server stops. Return `ono.streamed()` then
+      too. `on_finish` hooks run when the handler returns, not when the
+      stream ends.
+  - h2: "One feed for many clients"
+  - p: >-
+      A channel encodes an event once. All joined streams share the bytes,
+      on all loops. The sender does not wait for any client. Give every
+      event an `id` and set `history`, and a client that reconnects sends
+      `Last-Event-ID` to get the missed events first.
+  - code:
+      lang: odin
+      title: "A price channel with history"
+      code: |
+        import "onaz:net/sse"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	prices: ^ono.Channel,
+        }
+
+        feed :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.sse_begin(c) {
+        		return ono.err(500, "stream")
+        	}
+        	if live, open := ono.live_open(c); open {
+        		ono.channel_join(c.app.prices, live, ono.req_header(c, "Last-Event-ID"))
+        	}
+        	return ono.streamed()
+        }
+
+        use_feed :: proc(app: ^ono.App(App_State)) {
+        	prices, ok := ono.channel_make(app, ono.Channel_Options{history = 100})
+        	if !ok {
+        		return
+        	}
+        	app.state.prices = prices
+        	ono.get(app, "/prices", feed)
+        }
+  - code:
+      lang: odin
+      title: "Send to the channel from any thread"
+      code: |
+        import "onaz:net/sse"
+        import "onaz:ono"
+
+        send_price :: proc(prices: ^ono.Channel) {
+        	ono.channel_send(prices, sse.Event{data = "BTC 64123", id = "1041", has_id = true})
+        	ono.channel_send(prices, sse.Event{data = "BTC 64200", id = "1042", has_id = true})
+        }
+  - p: >-
+      Change `live_open` and send the first event from the handler when a
+      proxy must not buffer the answer: `live_open` adds
+      `X-Accel-Buffering: no`, which nginx follows. An event stream with
+      nothing to send for 15 seconds gets a comment line. Set
+      `heartbeat_seconds` in `ono.Live_Options` to change that time, and
+      `-1` to turn it off. Plain streams get no heartbeat.
+  - table:
+      headers:
+        - "Limit"
+        - "Default"
+        - "At the limit"
+      rows:
+        - - "`Live_Options.max_waiting_bytes`"
+          - "64 KB"
+          - "`.Refuse` drops new bytes. `.Close` drops the client."
+        - - "`Channel_Options.history`"
+          - "0 events"
+          - "The oldest event leaves the history."
+        - - "`Channel_Options.max_bytes`"
+          - "256 KB"
+          - "The oldest event leaves the history."
+        - - "bytes other threads hand to one loop"
+          - "4 MB"
+          - "The send gets `.Full`. `channel_send` skips that loop."
+  - do_dont:
+      - title: "Return streamed after live_open"
+        lang: odin
+        dont: |
+          // The handler returns an answer. The stream ends here.
+          if live, ok := ono.live_open(c); ok {
+          	thread.create_and_start_with_poly_data(live, count, self_cleanup = true)
+          }
+          return nil
+        do: |
+          // The stream stays open. The thread sends later events.
+          if live, ok := ono.live_open(c); ok {
+          	thread.create_and_start_with_poly_data(live, count, self_cleanup = true)
+          }
+          return ono.streamed()
+        note: >-
+          A nil answer flushes as 204 and closes the stream. Later events
+          go only to a stream the handler left open with `streamed()`.

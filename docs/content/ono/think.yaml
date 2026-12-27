@@ -1,0 +1,99 @@
+key: ono-think
+title: "Think in loops"
+brief: "Write handlers that never block, and know how long request strings live."
+see: [ono-start, ono-why-fast, ono-state, ono-decisions]
+blocks:
+  - code:
+      lang: odin
+      title: "One handler answers at once. One waits, and the loop goes on."
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	name: string,
+        }
+
+        slow :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	late, ok := ono.defer_reply(c, 5)
+        	if !ok {
+        		return ono.err(503, "busy")
+        	}
+        	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(App_State), data: rawptr) -> ono.Res {
+        		return ono.text(200, c.app.name)
+        	}) {
+        		return ono.err(500, "timer failed")
+        	}
+        	return ono.later()
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{name = "onaz"})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/slow", slow)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: text
+      title: "One loop for each thread"
+      code: |
+        thread 1 ── loop ── socket ── requests ── handler (must not block)
+        thread 2 ── loop ── socket ── requests ── handler (must not block)
+        thread 3 ── loop ── socket ── requests ── handler (must not block)
+        slow work ── late answer or blocking thread ──> posted back to its loop
+  - h2: "A handler must not block"
+  - p: >-
+      A plain handler runs on its loop thread. While it waits, that loop serves
+      no other request. Sleep, a database call and a network read all block the
+      loop. Work that waits goes to `ono.defer_reply` for a late answer, or to a
+      blocking handler on a pool thread. See the state guide for blocking work.
+  - h2: "The request arena decides how long things live"
+  - p: >-
+      Each loop owns one arena. A request uses it, the answer is sent, then the
+      arena resets. Builders such as `ono.text` do not copy. The string must
+      live until the answer is sent.
+  - table:
+      headers: ["Thing", "Valid until", "To keep it"]
+      rows:
+        - ["`param`, `query`, `req_header`, `cookie`, `body`", "The request ends.", "Copy it with your own allocator."]
+        - ["Text made with `c.arena`, for example `ono.json` output", "The answer is sent.", "Copy it with your own allocator."]
+        - ["A copy in app state", "You free it.", "Free it in `app_destroy` order, before the app." ]
+        - ["Middleware settings slices", "The app copies them at registration.", "Nothing. Stack values are safe."]
+  - h2: "`Res` and `or_return`"
+  - p: >-
+      A handler returns `ono.Res`. Nil means success. A fallible reader such as
+      `ono.param_i64` returns a value and a `Res`. `or_return` sends the error
+      answer at once when the read fails, and gives you the value when it works:
+  - code:
+      lang: odin
+      title: "A reader that fails becomes the answer"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        get_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+        	ono.guard(id > 0, 400, "id must be positive") or_return
+        	return ono.text(200, "item")
+        }
+  - p: >-
+      No exceptions cross a handler. Every failure is a `Res` you return, or one
+      `or_return` returns for you. The error guide shows `ono.err`, `ono.guard`
+      and a custom error handler.
+  - h2: "Settings are checked at start"
+  - p: >-
+      A bad route pattern, a bad middleware setting or a registration after
+      `ono.start` is kept as plain text. Read it with `ono.app_error`. `ono.start`
+      and `ono.listen` then return `.Invalid`, and no loop starts. A request
+      never pays for a settings check.
+  - h2: "Where state lives with several loops"
+  - p: >-
+      The app holds one `State` value for all loops. Every loop runs handlers
+      that read it, so mutable fields need a lock, an atomic, or one shard per
+      loop. Middleware keeps its own state per loop. Request values from
+      `ono.set_value` live in the request arena and die with the request.

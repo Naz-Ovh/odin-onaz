@@ -1,0 +1,111 @@
+key: ono-errors
+title: "Fail with an answer"
+brief: "Turn bad input and bad settings into the right answer, once."
+see: [ono-requests, ono-answers, ono-mistakes]
+blocks:
+  - code:
+      lang: odin
+      title: "A custom error handler and a custom 404"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        problem :: proc(c: ^ono.Ctx(App_State), e: ono.Http_Error) -> ono.Res {
+        	if !ono.header(c, "X-Error", "handled") {
+        		return ono.text(500, "header failed")
+        	}
+        	return ono.text(e.status, e.message)
+        }
+
+        missing :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(404, "no such page")
+        }
+
+        get_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+        	ono.guard(id > 0, 400, "id must be positive") or_return
+        	return ono.text(200, "item")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.on_error(&app, problem)
+        	ono.on_not_found(&app, missing)
+        	ono.get(&app, "/items/:id", get_item)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      A handler or reader fails by returning an `ono.Http_Error`. Without
+      `ono.on_error`, the answer is plain text: the status, then the message.
+      `ono.on_error`
+      sees every `Http_Error`, also the ones middleware returns. `ono.on_not_found`
+      replaces the default 404. A path that matches a route with another method
+      answers 405 with an `Allow` header.
+  - h2: "Fail in one line"
+  - code:
+      lang: odin
+      title: "`err`, `guard` and `or_return`"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        update_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	q := ono.query_i64(c, "q") or_return
+        	ono.guard(q > 0, 400, "q must be positive") or_return
+        	if q > 100 {
+        		return ono.err(422, "q is too large")
+        	}
+        	return ono.text(200, "ok")
+        }
+  - h2: "Checked input in one line"
+  - code:
+      lang: odin
+      title: "`valid_json` answers 400, 415 or 422 by itself"
+      code: |
+        import "onaz:ono"
+        import v "onaz:valo"
+
+        App_State :: struct {}
+
+        User_In :: struct {
+        	name: string `json:"name"`,
+        }
+
+        create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user: User_In
+        	fields := [1]v.Field{v.field("name", &user.name, .Required, v.min(2), v.max(64))}
+        	ono.valid_json(c, fields[:]) or_return
+        	return ono.json(c, 201, user.name)
+        }
+  - p: >-
+      `ono.valid_json`, `ono.valid_form`, `ono.valid_query` and
+      `ono.valid_params` fill bound targets and return nil when the input is
+      good. On bad input they return a ready `application/problem+json` answer:
+      400 for malformed input, 415 for a wrong content type, 422 for a broken
+      rule, and 413 when a form body goes over a limit.
+  - h2: "A bad setting fails the start, not a request"
+  - p: >-
+      A wrong middleware setting, a bad route pattern or a registration after
+      start is kept as plain text. `ono.app_error` returns the first problem, or
+      `""` when all is well. `ono.start` and `ono.listen` return `.Invalid` and
+      start no loop. Print the text when listen fails, as the program above does.
+  - do_dont:
+      - title: "Return the error, do not just make it"
+        lang: odin
+        dont: |
+          ono.err(400, "bad id") // Makes an error. The handler goes on.
+          return ono.text(200, "ok")
+        do: |
+          ono.guard(id > 0, 400, "bad id") or_return
+          return ono.text(200, "ok")
+        note: >-
+          `err` only builds the answer. Nothing sends it unless the handler
+          returns it, directly or through `or_return`.

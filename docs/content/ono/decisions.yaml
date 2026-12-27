@@ -1,0 +1,64 @@
+key: ono-decisions
+title: "Decisions"
+brief: "What was chosen, what was rejected, and why."
+see: [ono-think, ono-why-fast, ono-middleware]
+blocks:
+  - h2: "`Res` instead of exceptions"
+  - p: >-
+      Chosen: one return type, `ono.Res`. Nil means success. A reader that fails
+      returns its error as a `Res`, so `or_return` writes the answer and stops.
+      Rejected: error codes apart from the answer, and panics across a handler.
+      Why: the failure becomes the HTTP answer in one line, and middleware and
+      handlers share the same signature.
+  - h2: "Settings structs instead of closures"
+  - p: >-
+      Chosen: a built-in middleware is a settings struct, such as
+      `middleware.Cors{...}`. Registration checks it, copies it, and prepares
+      fixed headers once. Rejected: a closure that captures stack values and
+      checks them on every request. The direct calls `ono.cors_with`,
+      `ono.timing_with` and `ono.zstd_with` still exist for one request. They
+      check settings per request, so a struct in `ono.use` is faster.
+  - h2: "One arena per loop"
+  - p: >-
+      Chosen: each loop owns a reusable arena, reset after the answer is sent.
+      Rejected: one allocation per string, and one arena per request. Why: the
+      handler allocates from a bump pointer, and the reset frees a whole request
+      at once. The cost is yours to know: request strings and arena copies die
+      with the answer.
+  - h2: "Loops instead of a thread pool"
+  - p: >-
+      Chosen: one event loop per thread, and a connection stays on its loop.
+      Loops share the read-only router, so no lock sits between them. Rejected:
+      a shared pool that any thread may serve a request on. Why: no handoff, no
+      shared mutable request state, and `SO_REUSEPORT` splits new connections
+      in the kernel on Linux. A blocking pool exists, but it starts only with
+      the first blocking request.
+  - h2: "`late` and `blocking` for slow work"
+  - p: >-
+      Chosen: two forms. `ono.defer_reply` parks the answer and `ono.late_run`
+      finishes it on the loop. A blocking handler runs on a pool thread and
+      posts its answer back. Rejected: letting a plain handler wait. Why: a
+      waiting handler stops every other request on its loop, while a late or
+      blocking answer leaves the loop free.
+  - h2: "No HTTPS inside"
+  - p: >-
+      Chosen: plain HTTP in the server, TLS in front of it. A proxy in front,
+      such as nginx, terminates TLS and forwards HTTP/1.1. Rejected: a TLS
+      stack inside every loop. The same line rejects HTTP/2 inside. An `https`
+      proxy target fails `ono.start` with a clear `app_error`, because the loop
+      has no TLS client.
+  - h2: "JSON through `onaz:encoding/njson`"
+  - p: >-
+      Chosen: `ono.json` and `ono.bind_json` marshal and unmarshal through
+      `onaz:encoding/njson` into the request arena. Rejected: a second JSON
+      parser inside the framework. Why: one JSON engine serves the framework,
+      and `json_raw` still sends text you encoded elsewhere without a copy.
+  - h2: "Router tables, bounds checks on"
+  - p: >-
+      Chosen: a whole-path hash for routes without parameters, and a compressed
+      prefix tree for the rest. The design uses ideas from the Rust router
+      `matchit` and, through it, `httprouter`. No code was copied. Rejected: a
+      recursive walk, and one hash for every route. Why: the walk allocates
+      nothing, recurses never, and needs constant stack. Bounds checks stayed
+      on in the search: turning them off gained under 2%, inside the noise of
+      the benchmark, so the check stands.

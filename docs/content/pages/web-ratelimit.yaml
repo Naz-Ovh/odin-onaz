@@ -4,9 +4,9 @@ title: "Rate Limiting"
 brief: "Integer-nanosecond GCRA, lock-free Atomic_Gcra, lazy-refill Token_Bucket, bounded Keyed_Limiter and onaz:ono middleware wiring."
 see:
   - web
-  - web-ono
+  - ono-start
   - web-valo
-  - build-web
+  - ono-json-api
   - contract
 blocks:
   - h2: "Rate, Decision and the clock contract"

@@ -4,9 +4,9 @@ title: "Valo Validation & Parsing"
 brief: "Zero-reflection field pipes, single-pass JSON/KV/lookup parsing, custom messages, Layer 0 primitives and OS-thread batch validation in onaz:valo."
 see:
   - web
-  - web-ono
+  - ono-start
   - web-ratelimit
-  - build-web
+  - ono-json-api
   - enc-njson
 blocks:
   - h2: "Design: zero reflection, three layers"

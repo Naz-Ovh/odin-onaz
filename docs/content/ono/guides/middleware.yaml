@@ -1,0 +1,120 @@
+key: ono-middleware
+title: "Use built-in middleware"
+brief: "Add CORS, timing, compression and limits with one settings struct each."
+see: [ono-own-middleware, ono-modules, ono-state]
+blocks:
+  - code:
+      lang: odin
+      title: "Three ready-made values, settings from `App_Options`"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "hello")
+        }
+
+        main :: proc() {
+        	origins := [1]string{"https://app.example"}
+        	app := ono.app_init(App_State, App_State{}, ono.App_Options{
+        		cors = middleware.Cors{allow_origins = origins[:], allow_credentials = true, max_age = 600},
+        		zstd = middleware.Zstd{min_bytes = 128, level = 1},
+        	})
+        	defer ono.app_destroy(&app)
+        	ono.use(&app, middleware.cors, middleware.timing, middleware.zstd)
+        	ono.get(&app, "/hello", hello)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: text
+      title: "Chain order for one route"
+      code: |
+        global ──> group ──> route ──> handler ──> answer
+           ▲                                    │
+           └──────── code after `next` ◀────────┘
+  - p: >-
+      `middleware.cors` and `middleware.zstd` read their settings from
+      `App_Options`. `middleware.timing` sends both timing headers. To set one
+      place only, pass the struct: `middleware.Cors{allow_origins = origins[:]}`.
+      Most settings structs also take a `skip` procedure: when it returns true
+      for a request, the middleware does nothing.
+  - table:
+      headers: ["Middleware", "Job", "Settings"]
+      rows:
+        - ["`middleware.Cors` / `cors`", "CORS headers. A preflight gets 204.", "`Cors`"]
+        - ["`middleware.Timing` / `timing`", "`X-Response-Time-Us` and `Server-Timing`.", "`Timing`"]
+        - ["`middleware.Zstd` / `zstd`", "zstd for `Body` answers.", "`Zstd`"]
+        - ["`middleware.Compress`", "zstd or gzip by `Accept-Encoding`.", "`Compress`"]
+        - ["`middleware.Cache`", "Keeps full GET answers per loop. Sends `Age`, `X-Cache`.", "`Cache`"]
+        - ["`middleware.Etag`", "`ETag` and 304 for GET and HEAD 200 answers.", "`Etag`"]
+        - ["`middleware.Rate`", "Limits requests per key across all loops.", "`Rate`"]
+        - ["`middleware.Body_Limit`", "Refuses an oversized body before it is read. Innermost wins.", "`Body_Limit`"]
+        - ["`middleware.Timeout`", "Time limit for late and blocking handlers. Default 504.", "`Timeout`"]
+        - ["`middleware.Request_Id`", "One ID per request. Read it with `middleware.request_id`.", "`Request_Id`"]
+        - ["`middleware.Access_Log`", "Text or JSON log lines, one buffer per loop.", "`Access_Log`"]
+        - ["`middleware.Metrics`", "Counters per loop, Prometheus page at `/metrics`.", "`Metrics`"]
+        - ["`middleware.Secure_Headers`", "Modern security headers, CSP when set.", "`Secure_Headers`"]
+        - ["`middleware.Csrf`", "Refuses a foreign browser request with an unsafe method.", "`Csrf`"]
+        - ["`middleware.Ip_Filter`", "Allows or refuses client addresses and networks.", "`Ip_Filter`"]
+        - ["`middleware.Language`", "Picks a language. `middleware.language` reads it.", "`Language`"]
+        - ["`middleware.Basic`, `Bearer`, `Jwt`", "Login checks before the handler.", "`Basic`, `Bearer`, `Jwt`"]
+        - ["`middleware.Session`", "Session data in a cookie, in memory, or Redis.", "`Session`"]
+        - ["`middleware.Idempotency`", "Replays the first answer of a keyed request.", "`Idempotency`"]
+        - ["`middleware.Proxy`", "Passes requests to another HTTP server on the same loop.", "`Proxy`"]
+  - h2: "Combine middleware"
+  - code:
+      lang: odin
+      title: "`except`, `every`, `some`, and a route limit"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        auth :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.next(c)
+        }
+
+        basic_auth :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.next(c)
+        }
+
+        bearer_auth :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.next(c)
+        }
+
+        upload :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "ok")
+        }
+
+        is_health :: proc(r: ^ono.Request) -> bool {
+        	return r.path == "/health"
+        }
+
+        add_routes :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, ono.except(app, is_health, auth, middleware.Cors{}))
+        	ono.use(app, ono.some(app, basic_auth, bearer_auth))
+        	ono.post(app, "/upload", upload, middleware.Body_Limit{max_bytes = 1024 * 1024})
+        }
+  - p: >-
+      `ono.every` runs parts in order as one value. `ono.except` runs them
+      unless a skip procedure returns true. `ono.some` tries parts in order:
+      the first one that calls `ono.next` lets the request pass. Body limits do
+      not work inside `some`. Put the limit outside it.
+  - do_dont:
+      - title: "Put compression outside the cache"
+        lang: odin
+        dont: |
+          ono.use(&app, middleware.Cache{}, middleware.Compress{})
+        do: |
+          ono.use(&app, middleware.Compress{}, middleware.Cache{})
+        note: >-
+          With compression first, the cache stores the plain answer. One stored
+          answer then serves every encoding a retry asks for.

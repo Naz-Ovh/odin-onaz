@@ -1,0 +1,159 @@
+key: ono-cache
+title: "Cache, ETag, compression"
+brief: "You can keep answers in memory, let clients revalidate with ETag, and compress answers by what the client accepts."
+see:
+  - ono-settings
+  - ono-protect
+  - ono-files
+blocks:
+  - table:
+      headers:
+        - "Job"
+        - "Use"
+        - "When it helps"
+      rows:
+        - - "Same GET answer asked many times"
+          - "`middleware.Cache`"
+          - "The handler does not run again until the age passes."
+        - - "A client already has the answer"
+          - "`middleware.Etag`"
+          - "304 instead of the body. The handler still runs."
+        - - "A large text or JSON answer"
+          - "`middleware.Compress` or `middleware.Zstd`"
+          - "Fewer bytes on the wire for clients that accept it."
+  - code:
+      lang: odin
+      title: "Smallest program: cached list and ETag"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        list :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "items")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.use(&app, middleware.Compress{}, middleware.Cache{max_age_seconds = 30}, middleware.Etag{})
+        	ono.get(&app, "/items", list)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - h2: "Cache in this server"
+  - p: >-
+      `middleware.Cache` keeps full `GET` answers in each loop's own
+      memory. A hit rebuilds nothing and copies nothing. It sends `Age`
+      and `X-Cache: HIT` or `MISS`. The least recently used entries leave
+      first. Requests with `Authorization` or `Cookie` bypass the cache,
+      unless `share_private` is true. Answers with `Set-Cookie`,
+      `Cache-Control: no-store`, `private` or `no-cache`, `Vary: *`, or a
+      stream are never stored.
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`max_age_seconds`"
+          - "60"
+          - "Lifetime of an answer. A response `max-age` can shorten it."
+        - - "`max_bytes`"
+          - "4 MiB"
+          - "Per-loop limit of stored answers."
+        - - "`max_entry_bytes`"
+          - "1 MiB"
+          - "Largest answer to keep."
+        - - "`vary`"
+          - "none"
+          - "Request header names that are part of the key."
+        - - "`share_private`"
+          - "false"
+          - "Cache requests with `Authorization` or `Cookie` too."
+        - - "`statuses`"
+          - "{200}"
+          - "Answer codes that may be stored."
+  - code:
+      lang: odin
+      title: "Purge cached answers after an update"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_cache :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Cache{max_age_seconds = 30, vary = []string{"Accept-Language"}})
+        }
+  - p: >-
+      `ono.cache_purge(&app, "/users")` drops cached answers under a path
+      prefix. Call it from any thread, for example after an update. It
+      takes the app you registered the cache on.
+  - code:
+      lang: odin
+      title: "Purge from a handler"
+      code: |
+        import "onaz:ono"
+
+        after_update :: proc(app: ^ono.App(App_State)) {
+        	ono.cache_purge(app, "/items")
+        }
+  - h2: "ETag for revalidation"
+  - p: >-
+      `middleware.Etag` adds an `ETag` to `GET` and `HEAD` 200 answers and
+      answers `If-None-Match` with 304. Bodies over `max_bytes`, 1 MiB by
+      default, get no tag.
+  - code:
+      lang: odin
+      title: "ETag with a smaller limit"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_etag :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Etag{max_bytes = 64 * 1024})
+        }
+  - h2: "Compression"
+  - p: >-
+      `middleware.Compress` picks `zstd` or `gzip` from
+      `Accept-Encoding`, honoring quality values. It compresses text,
+      JSON, JavaScript, XML and SVG by default, never types that are
+      already compressed. Bodies under `min_bytes`, 256 by default, are not
+      compressed. A strong `ETag` becomes weak. Compressor state is reused
+      per loop. `middleware.Zstd` compresses `Body` answers as `zstd`
+      only.
+  - code:
+      lang: odin
+      title: "Compress at a lower size and level"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_compress :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Compress{min_bytes = 128, level = 1})
+        	ono.use(app, middleware.Zstd{min_bytes = 512, level = 3})
+        }
+  - p: >-
+      Put `compress` before, outside, `cache` and `idempotency` in the
+      chain. The stored answer then stays plain and canonical, so one
+      stored answer serves every encoding a client asks for. Both orders
+      are correct. The cache key always holds `Accept-Encoding`.
+  - do_dont:
+      - title: "Purge after a write, do not wait for the age"
+        lang: odin
+        dont: |
+          // Clients see the old list until max_age_seconds passes.
+          return ono.text(200, "updated")
+        do: |
+          // Drop the cached list now. The next GET builds a fresh answer.
+          after_update :: proc(app: ^ono.App(App_State)) -> ono.Res {
+          	ono.cache_purge(app, "/items")
+          	return ono.text(200, "updated")
+          }
+        note: >-
+          `cache_purge` removes the stored answers of every loop. The age
+          only bounds how long an answer may live without a purge.

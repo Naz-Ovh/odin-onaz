@@ -1,0 +1,149 @@
+key: ono-proxy
+title: "Reverse proxy"
+brief: "You can pass requests to another HTTP server on the same loop, with kept connections and streamed answers."
+see:
+  - ono-settings
+  - ono-production
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: pass /api to a local server"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.all(&app, "/api/*", middleware.Proxy{
+        		targets = []string{"http://127.0.0.1:3000"},
+        		strip_prefix = "/api",
+        	})
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `middleware.Proxy` can be a route middleware, or the last step of a
+      route call as above. Targets are `http://host:port`,
+      `http://[::1]:80` or `unix:/path`. Names are resolved at startup.
+  - h2: "What is not possible"
+  - table:
+      headers:
+        - "Target or request"
+        - "Answer"
+        - "Why"
+      rows:
+        - - "An `https` target"
+          - "`start` fails with `.Invalid`"
+          - "The loop has no TLS client yet. `ono.app_error` says why."
+        - - "A WebSocket request (`Upgrade: websocket`)"
+          - "501"
+          - "WebSocket proxying is not built yet."
+        - - "No target can be reached"
+          - "502 through the error handler"
+          - "Also when the answer breaks before its head went out."
+        - - "Connection limit and wait queue full"
+          - "503 with `Retry-After: 1`"
+          - "The target is saturated."
+        - - "Answer takes too long"
+          - "504"
+          - "See `answer_timeout_seconds`."
+  - h2: "Kept connections"
+  - p: >-
+      Every target connection belongs to the request loop. There is no
+      thread and no blocking call. Kept connections are reused. A stale
+      one is replaced once, without the client noticing, when no answer
+      byte has arrived and the method is safe to repeat: `GET`, `HEAD`,
+      `OPTIONS`, `PUT`, `DELETE`, or nothing was sent. A target that
+      cannot connect is left out for 5 seconds. Several targets take
+      turns by the fewest open requests.
+  - p: >-
+      A small complete answer, up to 8 KiB arriving with its head in one
+      piece, goes out as one normal `Body` with `Content-Length`. When
+      the head arrives before the rest, the client gets the head at once
+      and the answer is streamed. A client that writes slowly pauses the
+      target by pausing its socket. A client that leaves aborts the
+      request at the target.
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`targets`"
+          - "required"
+          - "HTTP or Unix targets."
+        - - "`strip_prefix`"
+          - "empty"
+          - "Path prefix removed at a segment boundary."
+        - - "`add_prefix`"
+          - "empty"
+          - "Path prefix put in front of the encoded path."
+        - - "`host`"
+          - "target host"
+          - "`\"keep\"` uses the client Host. Other text is that Host."
+        - - "`connect_timeout_ms`"
+          - "5000"
+          - "Time until the request is on a connection. Negative turns it off."
+        - - "`answer_timeout_seconds`"
+          - "30"
+          - "Longest silence while the target owes bytes. Negative turns it off."
+        - - "`max_idle`, `max_connections`"
+          - "16, 256"
+          - "Kept and open connections for each target and loop."
+  - h2: "Change the request or the answer"
+  - p: >-
+      `on_request` changes the method, path with query, and headers before
+      they are sent. `on_response` changes the status and headers before
+      they reach the client. Headers may be appended, removed or changed.
+      The slices and their texts live in the request arena until the
+      request ends.
+  - code:
+      lang: odin
+      title: "Add a header to the target request"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        add_via :: proc(r: ^ono.Request, up: ^middleware.Proxy_Request) {
+        	append(&up.headers, ono.Header_Pair{name = "X-Via", value = "ono"})
+        }
+
+        use_proxy :: proc(app: ^ono.App(App_State)) {
+        	ono.all(app, "/api/*", middleware.Proxy{
+        		targets = []string{"http://127.0.0.1:3000"},
+        		strip_prefix = "/api",
+        		on_request = add_via,
+        	})
+        }
+  - p: >-
+      The proxy sets `X-Forwarded-For`, `X-Forwarded-Proto` and
+      `X-Forwarded-Host` from the peer, the transport and the Host. Values
+      sent by the client are kept only when `ono.App_Options.trusted_proxies`
+      lists its peer. Hop-by-hop headers are removed in both directions,
+      and exactly one of length or chunks is sent, so a client cannot
+      remove the proxy's own headers. The path is sent as the client sent
+      it, still encoded.
+  - do_dont:
+      - title: "Do not proxy to an https target"
+        lang: odin
+        dont: |
+          // The loop has no TLS client. start answers .Invalid.
+          ono.all(&app, "/api/*", middleware.Proxy{
+          	targets = []string{"https://127.0.0.1:3000"},
+          })
+        do: |
+          // Terminate TLS in nginx or Caddy. Proxy plain HTTP to the loop.
+          ono.all(&app, "/api/*", middleware.Proxy{
+          	targets = []string{"http://127.0.0.1:3000"},
+          	strip_prefix = "/api",
+          })
+        note: >-
+          Put the TLS endpoint in front. The proxy then talks plain HTTP
+          to a target on the same machine or network.

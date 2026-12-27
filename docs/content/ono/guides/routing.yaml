@@ -1,0 +1,112 @@
+key: ono-routing
+title: "Routes and parameters"
+brief: "Match a path, read its parameters, and build paths back."
+see: [ono-requests, ono-modules, ono-errors]
+blocks:
+  - code:
+      lang: odin
+      title: "One parameter, read as a number"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        show_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+        	return ono.json(c, 200, struct {
+        		id: i64 `json:"id"`,
+        	}{id})
+        }
+
+        new_form :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "new item")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/items/new", new_form)
+        	ono.get(&app, "/items/:id{[0-9]+}", show_item)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `/items/new` wins over `/items/:id{...}` for the path `/items/new`. The
+      reader's order at one place is fixed: static text, then rules, then
+      `:param`, then a middle `*`, then a trailing `*`. Registration order does
+      not change it, except between two rules at one place.
+  - table:
+      headers: ["Segment", "Means"]
+      rows:
+        - ["`text`", "Static text. Matches only itself."]
+        - ["`:name`", "One non-empty segment. Read it with `ono.param`."]
+        - ["`:name?`", "Like `:name`, but the segment may be missing. Only optional parameters may follow one."]
+        - ["`:name{rule}`", "One segment the whole rule matches, for example `:id{[0-9]+}`."]
+        - ["`*` in the middle", "Exactly one non-empty segment. No value is stored."]
+        - ["`*` or `*name` last", "The rest of the path, also nothing. `/files/*` matches `/files` and `/files/`."]
+  - p: >-
+      A rule is a small regular expression for one segment: literals, `.`,
+      classes, `\d`, `\w`, groups with `|`, and `+ * ? {m} {m,n}`. A rule that
+      does not match is no error. The search goes on to the next choice. A route
+      holds at most `MAX_PARAMS` (8) values, host values included. A `HEAD`
+      request takes a `HEAD` route, else the `GET` route, else an `all` route.
+      A path with no route for the method answers 405 with an `Allow` header.
+  - h2: "More forms"
+  - code:
+      lang: odin
+      title: "Optional, wildcards, every method, many patterns"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "ok")
+        }
+
+        add_routes :: proc(app: ^ono.App(App_State)) {
+        	ono.get(app, "/posts/:type?", handler)
+        	ono.get(app, "/wild/*/card", handler)
+        	ono.get(app, "/files/*path", handler)
+        	ono.all(app, "/ping", handler)
+        	ono.on(app, {"PUT", "PURGE"}, {"/a", "/b"}, handler)
+        }
+  - p: >-
+      An exact method wins over an `all` route on the same path. A method no
+      route names, such as `PURGE`, is answered by `all`. Trailing slashes are
+      strict unless `App_Options.trailing_slash` is `.Ignore`.
+  - h2: "Name a route, build its path"
+  - code:
+      lang: odin
+      title: "Named routes and `url_for`"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        show_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	link, ok := ono.url_for(c, "user", "42")
+        	if !ok {
+        		return ono.err(500, "no such route name")
+        	}
+        	return ono.redirect(303, link)
+        }
+
+        add_routes :: proc(app: ^ono.App(App_State)) {
+        	ono.get(app, "/users/:id", show_user, name = "user")
+        }
+  - do_dont:
+      - title: "Read the parameter name the route has"
+        lang: odin
+        dont: |
+          // Route: /items/:id
+          id := ono.param_i64(c, "item") or_return // 400 on every request.
+        do: |
+          id := ono.param_i64(c, "id") or_return
+        note: >-
+          `param` looks up the name in the pattern. A name the pattern does not
+          have fails with 400, on every request.

@@ -1,0 +1,230 @@
+key: ono-mistakes
+title: "Mistakes"
+brief: "Wrong code next to right code, with the reason."
+see: [ono-start, ono-think, ono-errors, ono-state]
+blocks:
+  - do_dont:
+      - title: "Return from `main` after `start`"
+        lang: odin
+        dont: |
+          main :: proc() {
+          	rs, err := ono.start(&app, "127.0.0.1", 8080)
+          	if err != .None {
+          		return
+          	}
+          	// main returns here. The server stops at once.
+          }
+        do: |
+          package main
+
+          import "core:fmt"
+          import "onaz:ono"
+
+          App_State :: struct {}
+
+          hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	return ono.text(200, "hello")
+          }
+
+          main :: proc() {
+          	app := ono.app_init(App_State, App_State{})
+          	defer ono.app_destroy(&app)
+          	ono.get(&app, "/hello", hello)
+          	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+          		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+          	}
+          }
+        note: >-
+          `start` returns at once and `main` owns the wait. `listen` blocks
+          until a loop ends. Use `listen` in a foreground program.
+  - do_dont:
+      - title: "Give `text` a stack buffer"
+        lang: odin
+        dont: |
+          buf: [64]u8
+          s := fmt.bprintf(buf[:], "Hi %s", name)
+          return ono.text(200, s) // buf is gone when the handler returns.
+        do: |
+          s := fmt.aprintf("Hi %s", name, allocator = c.arena)
+          return ono.text(200, s)
+        note: >-
+          `text` does not copy. `c.arena` lives until the answer is sent.
+  - do_dont:
+      - title: "Keep a request string in state"
+        lang: odin
+        dont: |
+          name := ono.param(c, "name") or_return
+          c.app.last_name = name // Arena text. The arena resets per request.
+        do: |
+          import "core:strings"
+          import "core:sync"
+
+          remember :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	name := ono.param(c, "name") or_return
+          	copied, cerr := strings.clone(name)
+          	if cerr != nil {
+          		return ono.err(500, "out of memory")
+          	}
+          	sync.mutex_lock(&c.app.mu)
+          	delete(c.app.last_name)
+          	c.app.last_name = copied
+          	sync.mutex_unlock(&c.app.mu)
+          	return ono.text(200, name)
+          }
+        note: >-
+          Request strings point into the arena or the request. Copy with your
+          own allocator under the lock, free the old copy, and answer with the
+          request's own string.
+  - do_dont:
+      - title: "Block the loop in a plain handler"
+        lang: odin
+        dont: |
+          // Runs on the loop. Other requests on this loop wait.
+          ono.get(&app, "/slow", slow)
+        do: |
+          // Runs on a pool thread. The answer posts back to the loop.
+          ono.get_blocking(&app, "/slow", slow)
+        note: >-
+          A plain handler that waits stops its loop. Blocking handlers run on a
+          pool thread; late handlers answer through `ono.late_run`.
+  - do_dont:
+      - title: "Register after `start`"
+        lang: odin
+        dont: |
+          rs, err := ono.start(&app, "127.0.0.1", 8080)
+          // Too late. The route is refused and noted in app_error.
+          ono.get(&app, "/late", late_handler)
+        do: |
+          ono.get(&app, "/late", late_handler)
+          rs, err := ono.start(&app, "127.0.0.1", 8080)
+        note: >-
+          Registration after start is refused. `ono.app_error` says why, and a
+          later `start` returns `.Invalid`. Register everything first.
+  - do_dont:
+      - title: "Make an error and keep going"
+        lang: odin
+        dont: |
+          ono.err(400, "bad id") // Builds an answer. Nothing sends it.
+          return ono.text(200, "ok")
+        do: |
+          ono.guard(id > 0, 400, "bad id") or_return
+          return ono.text(200, "ok")
+        note: >-
+          `err` only builds the answer. Return it, or use `or_return` with a
+          reader or `guard` that returns it for you.
+  - do_dont:
+      - title: "Answer normally after stream writes"
+        lang: odin
+        dont: |
+          if !ono.stream_begin(c, 200, "text/plain") {
+          	return ono.err(500, "stream busy")
+          }
+          if _, werr := ono.write_str(c, "hello"); werr != .None {
+          	return ono.err(500, "write failed")
+          }
+          return ono.text(200, "done") // The head already went out.
+        do: |
+          if !ono.stream_begin(c, 200, "text/plain") {
+          	return ono.err(500, "stream busy")
+          }
+          if _, werr := ono.write_str(c, "hello"); werr != .None {
+          	return ono.err(500, "write failed")
+          }
+          if !ono.end(c) {
+          	return ono.err(500, "end failed")
+          }
+          return ono.streamed()
+        note: >-
+          After the first write the head is sent. A `Body` answer cannot
+          replace it. End the stream and return `ono.streamed()`.
+  - do_dont:
+      - title: "Share state across loops with no lock"
+        lang: odin
+        dont: |
+          // loops = 2 or more: two loops write hits at once.
+          c.app.hits += 1
+        do: |
+          sync.mutex_lock(&c.app.mu)
+          defer sync.mutex_unlock(&c.app.mu)
+          c.app.hits += 1
+        note: >-
+          One `State` value serves all loops. Guard mutable fields with a short
+          lock, an atomic, or one shard per loop.
+  - do_dont:
+      - title: "Answer with a string from shared state"
+        lang: odin
+        dont: |
+          show_name :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	sync.mutex_lock(&c.app.mu)
+          	defer sync.mutex_unlock(&c.app.mu)
+          	// text does not copy. The lock frees before the answer is sent.
+          	return ono.text(200, c.app.last_name)
+          }
+        do: |
+          import "core:strings"
+          import "core:sync"
+
+          show_name :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	sync.mutex_lock(&c.app.mu)
+          	copied, cerr := strings.clone(c.app.last_name, c.arena)
+          	sync.mutex_unlock(&c.app.mu)
+          	if cerr != nil {
+          		return ono.err(500, "out of memory")
+          	}
+          	return ono.text(200, copied)
+          }
+        note: >-
+          `text` does not copy, and the unlock runs before the answer is sent.
+          Another loop can replace and free the string meanwhile. Copy it into
+          `c.arena` under the lock. The arena lives until the answer is sent.
+  - do_dont:
+      - title: "Put `Timeout` after a blocking step"
+        lang: odin
+        dont: |
+          // app_error: Timeout after blocking() cannot limit the handler.
+          ono.use(&app, ono.blocking(slow_mw), middleware.Timeout{seconds = 5})
+        do: |
+          ono.use(&app, middleware.Timeout{seconds = 5}, ono.blocking(slow_mw))
+        note: >-
+          Built-in middleware that needs loop state cannot run after a
+          `blocking(...)` step. `Timeout` there is an `app_error` at start.
+  - do_dont:
+      - title: "Read a parameter the route does not have"
+        lang: odin
+        dont: |
+          // Route: /items/:id
+          id := ono.param_i64(c, "item") or_return // 400 on every request.
+        do: |
+          // Route: /items/:id
+          id := ono.param_i64(c, "id") or_return
+        note: >-
+          `param` matches the name in the pattern. A wrong name fails with 400
+          before your code runs any further.
+  - do_dont:
+      - title: "Ignore `app_error` when listen fails"
+        lang: odin
+        dont: |
+          if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+          	fmt.eprintln("cannot serve:", err)
+          }
+        do: |
+          if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+          	fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+          }
+        note: >-
+          `.Invalid` means a setting or registration problem. The loop error
+          does not say which one. `app_error` holds the first problem in words.
+  - do_dont:
+      - title: "Forget `next` in middleware"
+        lang: odin
+        dont: |
+          log_requests :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	return nil // The chain stops. The answer is 204.
+          }
+        do: |
+          log_requests :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	return ono.next(c)
+          }
+        note: >-
+          Middleware must call `ono.next(c)` or return an answer of its own.
+          A nil `Res` with no stream answers 204.

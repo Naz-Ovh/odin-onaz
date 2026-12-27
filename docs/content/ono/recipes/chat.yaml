@@ -1,0 +1,122 @@
+key: ono-chat
+title: "Chat recipe"
+brief: "A complete chat over a realtime topic with history and replay after a reconnect."
+see:
+  - ono-realtime
+  - ono-websocket
+  - ono-live-prices
+blocks:
+  - p: >-
+      This program shows a chat on a ruled realtime topic: typed events, a
+      topic with history, and replay of missed messages after a reconnect.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:strings"
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        State :: struct {
+        	app: ^ono.App(State),
+        }
+
+        Conn :: struct {
+        	topic: string,
+        }
+
+        Join_In :: struct {
+        	since: u64,
+        }
+
+        Say :: struct {
+        	text: string,
+        }
+
+        Said :: struct {
+        	text: string,
+        }
+
+        opened :: proc(ws: ^ono.Ws(State)) {
+        	conn := realtime.data(ws, Conn)
+        	room, ok := ono.ws_param(ws, "room")
+        	if conn == nil || !ok || len(room) == 0 {
+        		return
+        	}
+        	conn.topic = strings.concatenate({"chat/", room}, ono.ws_arena(ws))
+        }
+
+        on_join :: proc(ws: ^ono.Ws(State), m: Join_In) {
+        	conn := realtime.data(ws, Conn)
+        	if conn == nil || len(conn.topic) == 0 {
+        		return
+        	}
+        	result: realtime.Join_Result
+        	if m.since == 0 {
+        		result = realtime.join(ws, conn.topic)
+        	} else {
+        		result = realtime.join(ws, conn.topic, m.since)
+        	}
+        	if result == .Full || result == .Unavailable {
+        		ono.ws_close(ws, 1013, "try again later")
+        	}
+        }
+
+        on_say :: proc(ws: ^ono.Ws(State), m: Say) {
+        	conn := realtime.data(ws, Conn)
+        	if conn == nil || len(conn.topic) == 0 || len(m.text) == 0 || len(m.text) > 512 {
+        		return
+        	}
+        	if !realtime.publish(ws.app.app, conn.topic, "said", Said{text = m.text}) {
+        		_ = realtime.emit(ws, "busy", Said{text = m.text}) // A loop's queue is full: the sender may try again.
+        	}
+        }
+
+        main :: proc() {
+        	app := ono.app_init(State, State{})
+        	defer ono.app_destroy(&app)
+        	app.state.app = &app
+
+        	realtime.topic(&app, "chat/*", realtime.Topic{
+        		history = 50,
+        		slow = .Drop,
+        	})
+        	realtime.events(&app, "/live/:room", realtime.Events(State) {
+        		on = {realtime.on("join", on_join), realtime.on("say", on_say)},
+        		open = opened,
+        		limit = {messages_per_second = 20, bytes_per_second = 16 * 1024, action = .Drop},
+        	}, ono.Ws_Options{})
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: js
+      title: "Browser code"
+      code: |
+        let seq = 0;
+        const ws = new WebSocket("ws://" + location.host + "/live/lobby");
+        ws.onopen = () => ws.send(JSON.stringify({event: "join", data: {since: seq}}));
+        ws.onmessage = e => {
+          const m = JSON.parse(e.data);
+          if (m.event === "reset") { seq = m.seq; log.textContent += "[history gap]\n"; return; }
+          if (m.event === "missed") { seq = m.seq; log.textContent += "[missed some]\n"; return; }
+          if (m.seq !== undefined) seq = m.seq;
+          if (m.event === "said") log.textContent += m.data.text + "\n";
+        };
+        m_input.onkeydown = e => {
+          if (e.key === "Enter") {
+            ws.send(JSON.stringify({event: "say", data: {text: m_input.value}}));
+            m_input.value = "";
+          }
+        };
+  - bullets:
+      - "The room comes from the address. `opened` reads it with `ono.ws_param` once, builds the topic name `chat/<room>` in the connection arena, and keeps it. The browser cannot join another room, and no text is cloned per message."
+      - "The `join` event carries only `since`. The browser keeps the last `seq` it handled. After a reconnect it joins with that `since`, and the kept messages after it come first, in order, none twice. A first join sends `since: 0` and joins live only."
+      - "A `since` the history no longer holds is a gap. The client first gets a `reset` event with the newest `seq`, loads its state again, and continues from there. Every published message carries a `seq` that only grows."
+      - "The topic pattern `chat/*` keeps the last 50 messages per room. A slow member gets `.Drop`: its waiting messages are dropped and one `missed` event reports the count. `say` texts over 512 bytes are refused, and the route limit drops a flood."
+      - "`realtime.publish` encodes the envelope once for all subscribers on all loops. The handler does not send to each member itself."

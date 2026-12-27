@@ -1,0 +1,223 @@
+key: ono-production
+title: "Run in production"
+brief: "You can set the app limits that matter, run one loop per thread, sit behind a TLS proxy, and stop cleanly."
+see:
+  - ono-settings
+  - ono-slow-work
+  - ono-protect
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: foreground server, two loops"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "hello")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{}, ono.App_Options{
+        		capacity = 8192,
+        		max_body_bytes = 16 * 1024 * 1024,
+        	})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/hello", hello)
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.listen` blocks until a loop ends, then stops the others. Port 0
+      binds an ephemeral port. `ono.start` returns a `Running_Server` for
+      hosts that own their shutdown path. Returning from `main` right
+      after `start` stops the server at once, so keep the process alive.
+  - h2: "Options that matter"
+  - table:
+      headers:
+        - "Option"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`capacity`"
+          - "4096"
+          - "Connections per loop. At the limit the listener pauses."
+        - - "`max_body_bytes`"
+          - "16 MiB"
+          - "Largest request body. 413 over it."
+        - - "`max_head_bytes`"
+          - "16 KiB"
+          - "Largest request head."
+        - - "`max_pending_bytes`"
+          - "64 KiB"
+          - "Body bytes held for one connection."
+        - - "`max_backpressure`"
+          - "32 KiB"
+          - "Unsent bytes held per connection."
+        - - "`idle_timeout_seconds`"
+          - "30"
+          - "Idle connection time. Negative turns it off."
+        - - "`header_timeout_seconds`"
+          - "10"
+          - "Time for a request head. Negative turns it off."
+        - - "`body_timeout_seconds`"
+          - "60"
+          - "Time without body bytes. Negative turns it off."
+        - - "`late_timeout_seconds`"
+          - "30"
+          - "Time a late answer may wait."
+        - - "`max_late`"
+          - "10000"
+          - "Waiting late answers per loop."
+        - - "`blocking_threads`"
+          - "pool default"
+          - "Most blocking handler threads."
+        - - "`blocking_waiting`"
+          - "pool default"
+          - "Most blocking requests waiting for a thread."
+        - - "`max_file_uploads`"
+          - "1024"
+          - "Most `post_files` uploads running at once."
+  - p: >-
+      Zero selects the default. A wrong value is noted for
+      `ono.app_error`, and `start` returns `.Invalid`.
+  - h2: "Number of loops"
+  - code:
+      lang: text
+      title: "One loop per thread"
+      code: |
+        process
+          loop 1 (thread 1, own arena) --
+          loop 2 (thread 2, own arena) --clients--> listener
+          loop 3 (thread 3, own arena) --
+        Each loop serves only its own connections. Shared state needs a lock.
+  - p: >-
+      On Linux, several loops share one TCP listener with `SO_REUSEPORT`.
+      On other targets, loops clamp to one. Each loop owns its arena and
+      its middleware state. State shared between loops needs an atomic or
+      a short-held mutex. Never hold a lock across blocking I/O.
+  - h2: "HTTPS with a proxy in front"
+  - p: >-
+      Ono serves plain HTTP. Put nginx or Caddy in front for HTTPS. It
+      terminates TLS and proxies to ono over HTTP or a Unix socket. Set
+      `trusted_proxies` to the proxy peers, so `ono.client_address` reads
+      `X-Forwarded-For` from the right and stops at the first address that
+      is not trusted. The default trusts no proxy, so a forged header is
+      ignored. A bad entry is an `app_error` at start.
+  - code:
+      lang: odin
+      title: "Trust the local proxy peers"
+      code: |
+        import "onaz:ono"
+
+        use_proxies :: proc() -> ono.App(App_State) {
+        	return ono.app_init(App_State, App_State{}, ono.App_Options{
+        		trusted_proxies = []string{"127.0.0.1"},
+        		proxy_header = "X-Forwarded-For",
+        	})
+        }
+  - h2: "Unix socket"
+  - p: >-
+      `ono.listen_unix(&app, path, loops, mode)` serves on a Unix socket,
+      for example behind a reverse proxy. The default mode is `0o660`. Put
+      the proxy user in the group of the socket, or widen the mode. A
+      leftover socket file is replaced. A socket somebody serves gives
+      `.System`. Any other file gives `.Invalid`. Both are left alone.
+      `ono.stop` removes only the file this server made. On Linux the
+      loops share one socket. Windows returns `.Unsupported`.
+  - code:
+      lang: odin
+      title: "Serve on a Unix socket"
+      code: |
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+
+        serve_unix :: proc(app: ^ono.App(App_State)) {
+        	if err := ono.listen_unix(app, "/run/app.sock", loops = 2, mode = os.perm(0o600)); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(app))
+        	}
+        }
+  - h2: "Clean stop"
+  - p: >-
+      `ono.shutdown(&rs, seconds)` takes no new client. A running request
+      finishes. Its answer says `Connection: close` when the head was not
+      sent yet. After the limit, leftover connections are closed. Then it
+      joins the threads, as `ono.stop` does. `stop` cuts every connection
+      at once. A program that ends on Ctrl+C or SIGTERM waits on a
+      semaphore, so nothing polls.
+  - code:
+      lang: odin
+      title: "Stop on a signal"
+      code: |
+        import "core:c/libc"
+        import "core:sync"
+        import "onaz:ono"
+
+        stop_signal: sync.Sema
+
+        on_signal :: proc "c" (sig: libc.int) {
+        	sync.sema_post(&stop_signal)
+        }
+
+        serve_signalled :: proc(app: ^ono.App(App_State)) -> bool {
+        	rs, err := ono.start(app, "127.0.0.1", 8080, loops = 2)
+        	if err != .None {
+        		return false
+        	}
+        	libc.signal(libc.SIGINT, on_signal)
+        	libc.signal(libc.SIGTERM, on_signal)
+        	sync.sema_wait(&stop_signal)
+        	return ono.shutdown(&rs, 10)
+        }
+  - h2: "Access log and metrics"
+  - p: >-
+      `middleware.Access_Log` writes text or JSON lines. Each loop has its
+      own fixed buffer. Full buffers are written in one call. What waits
+      is written at the loop sweep and when the server stops.
+      `middleware.Metrics` counts per loop and serves Prometheus text at
+      `/metrics`. Scraping sums all loops. Labels use the route pattern,
+      so a path parameter never grows the number of series.
+  - code:
+      lang: odin
+      title: "Log failures and serve metrics"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_observe :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Access_Log{only_failed = true})
+        	ono.use(app, middleware.Metrics{name_prefix = "app_"})
+        }
+  - do_dont:
+      - title: "Keep start alive until shutdown"
+        lang: odin
+        dont: |
+          // main returns at once. The defer stops the server with it.
+          wrong_serve :: proc(app: ^ono.App(App_State)) {
+          	rs, err := ono.start(app, "127.0.0.1", 8080)
+          	if err != .None {
+          		return
+          	}
+          	defer ono.stop(&rs)
+          }
+        do: |
+          // Wait for the signal. Then finish running requests.
+          right_serve :: proc(app: ^ono.App(App_State)) {
+          	rs, err := ono.start(app, "127.0.0.1", 8080, loops = 2)
+          	if err != .None {
+          		return
+          	}
+          	sync.sema_wait(&stop_signal)
+          	if !ono.shutdown(&rs, 10) {
+          		return
+          	}
+          }
+        note: >-
+          `start` only launches the loops. The process must stay alive
+          while they serve, or the defers stop the server at once.

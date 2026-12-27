@@ -1,0 +1,148 @@
+key: ono-own-middleware
+title: "Write your own middleware"
+brief: "Run code before and after the handler, with the same signature as a handler."
+see: [ono-middleware, ono-think, ono-state]
+blocks:
+  - code:
+      lang: odin
+      title: "Measure the chain, answer with the time in a header"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:time"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        timing_hook :: proc(r: ^ono.Request, res: ^ono.Res, data: rawptr) {
+        	start := cast(^time.Tick)data
+        	us := i64(time.duration_microseconds(time.tick_since(start^)))
+        	value := fmt.aprintf("%d", us, allocator = r.arena)
+        	if !ono.header(r, "X-Response-Time-Us", value) {
+        		res^ = ono.err(500, "timing header failed")
+        	}
+        }
+
+        measure :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	start := new(time.Tick, c.arena)
+        	if start == nil {
+        		return ono.err(500, "out of memory")
+        	}
+        	start^ = time.tick_now()
+        	if !ono.on_answer(c, timing_hook, start) {
+        		return ono.err(500, "hook failed")
+        	}
+        	return ono.next(c)
+        }
+
+        hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "hello")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.use(&app, measure)
+        	ono.get(&app, "/hello", hello)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      Your middleware is a plain procedure with the handler signature. Call
+      `ono.next(c)` to run the rest of the chain and the handler. Code before
+      `next` runs on the way in. Return a `Res` before `next` to stop the
+      chain: the handler does not run. Run the program and ask with
+      `curl -i http://127.0.0.1:8080/hello`: the answer carries
+      `X-Response-Time-Us` with the microseconds the chain took.
+  - h2: "See the final answer with hooks"
+  - code:
+      lang: odin
+      title: "Mark failures in the answer, count them after it"
+      code: |
+        import "core:fmt"
+        import "core:sync"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	failed: i32,
+        }
+
+        mark_failed :: proc(r: ^ono.Request, res: ^ono.Res, data: rawptr) {
+        	body, is_body := res^.(ono.Body)
+        	if is_body && body.status >= 400 {
+        		if !ono.header(r, "X-Failed", "yes") {
+        			res^ = ono.err(500, "header failed")
+        		}
+        	}
+        }
+
+        report_done :: proc(r: ^ono.Request, status: u16, body_bytes: int, data: rawptr) {
+        	failed := cast(^i32)data
+        	if status >= 400 {
+        		// Relaxed: a count only. No other value depends on its order.
+        		sync.atomic_add_explicit(failed, 1, .Relaxed)
+        	}
+        	total := sync.atomic_load_explicit(failed, .Relaxed)
+        	fmt.eprintfln("status %d, %d bytes, failed so far: %d", status, body_bytes, total)
+        }
+
+        count_failures :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.on_answer(c, mark_failed) {
+        		return ono.err(500, "hook failed")
+        	}
+        	if !ono.on_finish(c, report_done, &c.app.failed) {
+        		return ono.err(500, "hook failed")
+        	}
+        	return ono.next(c)
+        }
+  - p: >-
+      Code after `next` sees the chain answer only. It does not see an answer
+      that the error handler makes from an `Http_Error`. `ono.on_answer` runs
+      with the final answer, also one from the error handler, just before it
+      goes to the engine. `ono.on_finish` runs after the answer went out, with
+      its status and byte count. Hooks run in reverse order of registration.
+      Hook data must live in `c.arena`, except a pointer into app state, which
+      lives as long as the app.
+  - h2: "Pass a value to the handler"
+  - code:
+      lang: odin
+      title: "`set_value` and `value`, one value per type"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        Auth_User :: struct {
+        	name: string,
+        }
+
+        require_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.set_value(c, Auth_User{name = "ada"}) {
+        		return ono.err(500, "no value room")
+        	}
+        	return ono.next(c)
+        }
+
+        profile :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user, found := ono.value(c, Auth_User)
+        	if !found {
+        		return ono.err(401, "login first")
+        	}
+        	return ono.text(200, user.name)
+        }
+  - do_dont:
+      - title: "Call `next`, or the handler never runs"
+        lang: odin
+        dont: |
+          pass_through :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	return nil // The chain stops here. The answer is 204.
+          }
+        do: |
+          pass_through :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	return ono.next(c)
+          }
+        note: >-
+          A nil `Res` with no stream answers 204. Middleware must return
+          `ono.next(c)`, or return an answer of its own on purpose.

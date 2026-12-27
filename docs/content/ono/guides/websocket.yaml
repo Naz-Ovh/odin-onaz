@@ -1,0 +1,223 @@
+key: ono-websocket
+title: "WebSocket routes"
+brief: "You can open a WebSocket route, send and receive messages, broadcast to rooms, and set the limits."
+see:
+  - ono-realtime
+  - ono-streaming
+  - ono-chat
+  - ono-login
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: a room chat"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.ws_room(&app, "/chat/:room", ono.Ws_Room(App_State){
+        		history = 50,
+        		no_echo = true,
+        	}, ono.Ws_Options{compress = true})
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.ws_room` subscribes each connection to its room topic. The URL
+      path is the topic by default. A new member gets recent history first.
+      Each text message goes to every member on every loop. `no_echo`
+      leaves the sender out. In the browser, the built-in `WebSocket`
+      object is enough.
+  - code:
+      lang: js
+      title: "Browser code for the room"
+      code: |
+        const ws = new WebSocket("ws://" + location.host + "/chat/lobby")
+        ws.onmessage = e => log.textContent += e.data + "\n"
+        m.onkeydown = e => {
+          if (e.key === "Enter") { ws.send(m.value); m.value = "" }
+        }
+  - h2: "Your own handlers"
+  - p: >-
+      `ono.ws` runs the route middleware chain first. Only a request the
+      chain lets through is upgraded. A missing upgrade or wrong version
+      gets 426. A refused origin gets 403. Over `max_connections` gets
+      503. `open` runs once after the handshake. `message` gets each
+      complete message. The data is valid only during that call. `close`
+      runs once for each `open`.
+  - code:
+      lang: odin
+      title: "Echo with per-connection data"
+      code: |
+        import "onaz:ono"
+
+        Echo_Conn :: struct {
+        	room: string,
+        }
+
+        echo_open :: proc(ws: ^ono.Ws(App_State)) {
+        	ws.data = new(Echo_Conn, ono.ws_arena(ws))
+        }
+
+        echo_message :: proc(ws: ^ono.Ws(App_State), kind: ono.Ws_Kind, data: []u8) {
+        	conn := cast(^Echo_Conn)ws.data
+        	switch kind {
+        	case .Text:
+        		if room, ok := ono.ws_param(ws, "room"); ok && conn != nil {
+        			conn.room = room
+        		}
+        		_ = ono.ws_send(ws, string(data))
+        	case .Binary:
+        		_ = ono.ws_send_binary(ws, data)
+        	}
+        }
+
+        echo_close :: proc(ws: ^ono.Ws(App_State), code: u16, reason: string) {
+        }
+
+        use_echo :: proc(app: ^ono.App(App_State)) {
+        	ono.ws(app, "/room/:room", ono.Ws_Handlers(App_State){
+        		open = echo_open,
+        		message = echo_message,
+        		close = echo_close,
+        	}, ono.Ws_Options{
+        		origins = []string{"https://app.example"},
+        		max_message = 64 * 1024,
+        		compress = true,
+        	})
+        }
+  - p: >-
+      `ws.data` lives in the connection arena. `ono.ws_arena(ws)` returns
+      that arena allocator. It lives until the connection closes.
+      `ono.ws_send` and `ono.ws_send_binary` return `Sent`, `Full` when
+      backpressure drops the send, `Closed`, or `Invalid` for data that
+      cannot go out, such as bad UTF-8 text. `ono.ws_send_json` marshals
+      with `onaz:encoding/njson`.
+  - h2: "Rooms with rules"
+  - p: >-
+      `ono.Ws_Room` fields: `topic` picks the room name, `join` returning
+      false closes with 1008, `message` maps a text to what is sent and
+      kept, `leave` runs when a member goes. `history` keeps the last
+      messages per room. One room holds at most 64 KiB of history.
+  - code:
+      lang: odin
+      title: "A room that accepts only logged-in members"
+      code: |
+        import "onaz:ono"
+
+        room_join :: proc(ws: ^ono.Ws(App_State)) -> bool {
+        	return ono.ws_basic_user(ws) != ""
+        }
+
+        use_room :: proc(app: ^ono.App(App_State)) {
+        	ono.ws_room(app, "/chat/:room", ono.Ws_Room(App_State){
+        		join = room_join,
+        		history = 50,
+        		no_echo = true,
+        	}, ono.Ws_Options{compress = true})
+        }
+  - p: >-
+      Put a login middleware before the route. It runs before the upgrade.
+      Values, session data, JWT claims and Basic identity it left are
+      copied into connection memory. Read them with `ono.ws_value`,
+      `ono.ws_session_get`, `ono.ws_claims` and `ono.ws_basic_user`.
+  - h2: "Limits and compression"
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`origins`"
+          - "same origin only"
+          - "`\"*\"` allows all. No `Origin` header passes."
+        - - "`protocols`"
+          - "none"
+          - "The first protocol the client offers is answered."
+        - - "`max_message`"
+          - "16 MiB"
+          - "Larger message closes with 1009."
+        - - "`max_waiting`"
+          - "64 KiB"
+          - "Send buffer per connection. Over it a send is `Full`."
+        - - "`idle_seconds`"
+          - "off"
+          - "Close a connection idle for this many seconds."
+        - - "`compress`"
+          - "false"
+          - "Negotiate permessage-deflate."
+        - - "`max_connections`"
+          - "no cap"
+          - "Per route and loop. Over it answers 503."
+  - p: >-
+      Invalid UTF-8 closes with 1007. A wrong mask closes with 1002.
+      `ono.shutdown` sends a close frame with 1001 to every client.
+      `ono.stop` closes what is left. A peer that sends no close frame
+      gets 1006.
+  - h2: "The app in a handler"
+  - p: >-
+      A handler sometimes needs the app, for example to publish to a topic.
+      `ws.app` is the app state. Keep a pointer to the app in the state,
+      set it once in `main`, and use `ws.app.app` in handlers. This is the
+      one way this documentation uses it.
+  - code:
+      lang: odin
+      title: "Publish from a handler through the state"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {
+        	app: ^ono.App(App_State),
+        }
+
+        publish_room :: proc(ws: ^ono.Ws(App_State), text: string) {
+        	_ = ono.ws_publish(ws.app.app, ws.path, text)
+        }
+
+        set_app :: proc(app: ^ono.App(App_State)) {
+        	app.state.app = app
+        }
+  - h2: "Send from another thread"
+  - p: >-
+      `ono.ws_handle(ws)` returns a small value for other threads.
+      `ono.ws_post`, `ono.ws_post_binary` and `ono.ws_post_close` queue
+      work on the connection loop. A handle of a closed connection is
+      safe and returns false. `ono.ws_publish` broadcasts to a topic on
+      all loops and frames the message once.
+  - code:
+      lang: odin
+      title: "Post to one connection from a thread"
+      code: |
+        import "onaz:ono"
+
+        thread_send :: proc(handle: ono.Ws_Handle(App_State)) {
+        	if !ono.ws_post(handle, "a message") {
+        		// The connection is gone, or the loop queue is over its limit.
+        	}
+        	if !ono.ws_post_close(handle, 1000, "bye") {
+        		// Already closed or stopped.
+        	}
+        }
+  - do_dont:
+      - title: "Copy message data before you keep it"
+        lang: odin
+        dont: |
+          // data is valid only during this call.
+          wrong_keep :: proc(conn: ^Echo_Conn, data: []u8) {
+          	conn.last = string(data)
+          }
+        do: |
+          // Copy into the connection arena. It lives until close.
+          right_keep :: proc(ws: ^ono.Ws(App_State), conn: ^Echo_Conn, data: []u8) {
+          	conn.last = strings.clone(string(data), ono.ws_arena(ws))
+          }
+        note: >-
+          The message buffer is reused for the next message. A borrowed
+          string changes or goes away when the handler returns.

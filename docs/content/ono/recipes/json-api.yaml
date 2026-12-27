@@ -1,0 +1,139 @@
+key: ono-json-api
+title: "JSON API recipe"
+brief: "A complete JSON API with routes, valo validation and JSON errors."
+see:
+  - ono-openapi
+  - ono-protect
+  - ono-settings
+blocks:
+  - p: >-
+      This program shows a JSON API: routes with a typed parameter,
+      validation with `onaz:valo` in one line per handler, and one error
+      shape for every failure.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:mem"
+        import "core:strings"
+        import "core:sync"
+        import v "onaz:valo"
+        import "onaz:ono"
+
+        User :: struct {
+        	id:    i64    `json:"id"`,
+        	name:  string `json:"name"`,
+        	email: string `json:"email"`,
+        }
+
+        Error_Out :: struct {
+        	status:  u16    `json:"status"`,
+        	message: string `json:"message"`,
+        }
+
+        App_State :: struct {
+        	alloc: mem.Allocator,
+        	mu:    sync.Mutex,
+        	users: [16]User,
+        	count: int,
+        }
+
+        on_error :: proc(c: ^ono.Ctx(App_State), e: ono.Http_Error) -> ono.Res {
+        	status := e.status
+        	if status == 0 {
+        		status = 500
+        	}
+        	message := e.message
+        	if len(message) == 0 {
+        		message = "error"
+        	}
+        	return ono.json(c, status, Error_Out{status = status, message = message})
+        }
+
+        create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user: User
+        	fields := [2]v.Field{
+        		v.field_str("name", &user.name, .Required, .Trim, v.min(2), v.max(64)),
+        		v.field_str("email", &user.email, .Required, .Trim, .Lower, .Email),
+        	}
+        	ono.valid_json(c, fields[:]) or_return
+
+        	name := strings.clone(user.name, c.app.alloc)
+        	email := strings.clone(user.email, c.app.alloc)
+
+        	sync.mutex_lock(&c.app.mu)
+        	defer sync.mutex_unlock(&c.app.mu)
+        	if c.app.count >= len(c.app.users) {
+        		delete(name, c.app.alloc)
+        		delete(email, c.app.alloc)
+        		return ono.err(507, "store full")
+        	}
+        	c.app.count += 1
+        	user.id = i64(c.app.count)
+        	user.name = name
+        	user.email = email
+        	c.app.users[c.app.count - 1] = user
+        	return ono.json(c, 201, user)
+        }
+
+        get_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id: u64
+        	fields := [1]v.Field{v.field_uint("id", &id, .Required, v.min_u64(1))}
+        	ono.valid_params(c, fields[:]) or_return
+
+        	sync.mutex_lock(&c.app.mu)
+        	defer sync.mutex_unlock(&c.app.mu)
+        	for user in c.app.users[:c.app.count] {
+        		if user.id == i64(id) {
+        			return ono.json(c, 200, user)
+        		}
+        	}
+        	return ono.err(404, "user not found")
+        }
+
+        list_users :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	sync.mutex_lock(&c.app.mu)
+        	defer sync.mutex_unlock(&c.app.mu)
+        	return ono.json(c, 200, c.app.users[:c.app.count])
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{alloc = context.allocator})
+        	defer ono.app_destroy(&app)
+        	defer {
+        		for user in app.state.users[:app.state.count] {
+        			delete(user.name, app.state.alloc)
+        			delete(user.email, app.state.alloc)
+        		}
+        	}
+
+        	ono.on_error(&app, on_error)
+        	ono.get(&app, "/users", list_users)
+        	ono.post(&app, "/users", create_user)
+        	ono.get(&app, "/users/:id{[0-9]+}", get_user)
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: sh
+      title: "Try it"
+      code: |
+        curl -i -X POST http://127.0.0.1:8080/users \
+          -H 'Content-Type: application/json' \
+          -d '{"name":" Ada ","email":"Ada@Example.com"}'
+        curl -i http://127.0.0.1:8080/users/1
+        curl -i -X POST http://127.0.0.1:8080/users \
+          -H 'Content-Type: application/json' \
+          -d '{"name":"x","email":"bad"}'
+  - bullets:
+      - "`ono.valid_json` answers 400 for bad JSON, 415 for a wrong content type and 422 for a broken rule, as `application/problem+json`. Good input binds the targets and the handler goes on."
+      - "Strings in bound targets point into the request body or the request arena. They live until the request ends. Copy them with the app allocator before you store them, as `create_user` does."
+      - "The route rule `:id{[0-9]+}` keeps non-numbers out of the handler. `ono.valid_params` then checks the converted value."
+      - "The mutex is held only around the array. It is never held across I/O. Two loops share the state, so the lock is required."
+      - "`ono.on_error` makes one JSON shape for every `Http_Error` the handlers return with `ono.err`."
+legacy_path: /docs/build-with-docs/web

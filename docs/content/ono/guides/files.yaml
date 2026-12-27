@@ -1,0 +1,213 @@
+key: ono-files
+title: "Files: serve and save"
+brief: "You can serve a folder or one file, save uploads to disk, and take uploads in pieces."
+see:
+  - ono-settings
+  - ono-protect
+  - ono-file-upload
+  - ono-cache
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: serve a folder"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	if !ono.static_dir(&app, "/assets", "./public") {
+        		fmt.eprintln("cannot serve folder:", ono.app_error(&app))
+        		return
+        	}
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.static_dir` mounts a `GET` route for a folder. A path with `..`
+      or an encoded escape gets 403. A missing file gets 404. The longest
+      matching mount wins. A request for a folder gets 404.
+  - h2: "One file, ranges and ETag"
+  - p: >-
+      `ono.send_file` sends one regular file. It answers `Range` requests
+      with 206, an out-of-range part with 416, and `If-None-Match` with 304.
+      A missing file gets 404. A directory or a path with a NUL byte gets
+      403. Build the path under your own folder before the call. The path
+      you pass is opened as it is.
+  - code:
+      lang: odin
+      title: "Send one file with cache settings"
+      code: |
+        import "onaz:net/http/server"
+        import "onaz:ono"
+
+        download :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	opts := server.Send_File_Options{
+        		cache_control = "public, max-age=3600",
+        		enable_range = true,
+        		enable_etag = true,
+        	}
+        	return ono.send_file(c, "data/export/report.txt", opts)
+        }
+  - p: >-
+      `server.DEFAULT_SEND_FILE_OPTIONS` turns ranges and ETag on and sends
+      at most 1 MiB per piece. Set `content_type` to fix the type.
+      `content_disposition` sets a download name. A `HEAD` request gets the
+      headers and no body.
+  - table:
+      headers:
+        - "Option"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`content_type`"
+          - "from the file name"
+          - "Fixed `Content-Type` for every file"
+        - - "`max_chunk_bytes`"
+          - "1 MiB"
+          - "Most bytes sent in one piece"
+        - - "`enable_range`"
+          - "on in the default options"
+          - "Answer `Range` and `If-Range`"
+        - - "`enable_etag`"
+          - "on in the default options"
+          - "Send `ETag`, answer `If-None-Match` with 304"
+        - - "`cache_control`"
+          - "unset"
+          - "`Cache-Control` header of the answer"
+        - - "`content_disposition`"
+          - "unset"
+          - "`Content-Disposition` header of the answer"
+  - h2: "Save uploads with post_files"
+  - p: >-
+      `ono.post_files` reads a `multipart/form-data` body and writes each
+      file to disk on the app thread pool. The loop never waits for the
+      disk. A file appears under its final name only when it is complete.
+      An existing final name gets 409 and is never overwritten. When the
+      upload is refused or cut, its files are removed again.
+  - code:
+      lang: odin
+      title: "Save photos to a folder"
+      code: |
+        import "onaz:ono"
+
+        save_photo :: proc(c: ^ono.Ctx(App_State), files: []ono.Saved_File) -> ono.Res {
+        	title, has_title := ono.form_value(c, "title")
+        	if !has_title || len(files) == 0 {
+        		return ono.err(400, "title and one file are required")
+        	}
+        	return ono.json(c, 201, struct {
+        		title: string,
+        		path:  string,
+        		bytes: u64,
+        	}{title, files[0].path, files[0].bytes})
+        }
+
+        use_upload :: proc(app: ^ono.App(App_State)) {
+        	ono.post_files(app, "/photos", save_photo, ono.Save_Options{
+        		folder = "data/photos",
+        		max_file_bytes = 20 * 1024 * 1024,
+        		types = []string{"image/png", "image/jpeg", "image/webp"},
+        	})
+        }
+  - p: >-
+      The folder must exist when the route is registered. Use
+      `Saved_File.path` for the saved file. `Saved_File.given_name` is the
+      name the client sent. It is untrusted text. Never use it as a path.
+      Text fields of the same form are read with `ono.form_value`.
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`folder`"
+          - "required"
+          - "Folder for the files. Must exist at registration."
+        - - "`max_file_bytes`"
+          - "100 MiB"
+          - "Most bytes in one file. Over it: 413."
+        - - "`max_total_bytes`"
+          - "100 MiB"
+          - "Most bytes in all files of one request. Over it: 413."
+        - - "`max_files`"
+          - "100"
+          - "Most files per request. Over it: 413."
+        - - "`types`"
+          - "all allowed"
+          - "Allowed content types. A wrong type gets 415."
+        - - "`name`"
+          - "random 32 hex digits"
+          - "Final file name from the request and the given name."
+  - h2: "Uploads in pieces"
+  - p: >-
+      `ono.post_upload` gives you the body in pieces instead of collecting
+      it. `begin` runs once with the request head. Return a response there
+      to refuse. `piece` gets each piece of decoded body bytes. The data is
+      valid only during that call. Copy what you keep. `end` runs when the
+      body is complete and supplies the answer. `cut` runs after `begin`
+      when the upload is refused, cut or over a limit.
+  - code:
+      lang: odin
+      title: "Count an upload in pieces"
+      code: |
+        import "onaz:ono"
+
+        Count_State :: struct {
+        	bytes: u64,
+        }
+
+        App_State :: struct {
+        	upload: Count_State,
+        }
+
+        upload_begin :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	c.app.upload.bytes = 0
+        	return nil
+        }
+
+        upload_piece :: proc(c: ^ono.Ctx(App_State), data: []u8) -> ono.Res {
+        	c.app.upload.bytes += u64(len(data))
+        	return nil
+        }
+
+        upload_end :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "received")
+        }
+
+        use_pieces :: proc(app: ^ono.App(App_State)) {
+        	ono.post_upload(app, "/upload", ono.Upload(App_State){
+        		begin = upload_begin,
+        		piece = upload_piece,
+        		end = upload_end,
+        	}, ono.Upload_Options{max_bytes = 50 * 1024 * 1024})
+        }
+  - p: >-
+      `max_bytes` counts decoded body bytes, chunked bodies included.
+      `max_seconds` limits the whole upload. `min_bytes_per_second` sets a
+      minimum mean rate. Zero turns each upload limit off. The app body
+      limit from `ono.App_Options.max_body_bytes` applies too, so raise it
+      for large uploads. When the pool of `post_files` is full, that upload
+      is refused with 503 before a byte of the body is read.
+  - do_dont:
+      - title: "Use the saved path, not the client name"
+        lang: odin
+        dont: |
+          // given_name is client text. It can hold ../ or a made-up path.
+          wrong_path :: proc(files: []ono.Saved_File, folder: string) -> string {
+          	return strings.concatenate({folder, "/", files[0].given_name}, context.allocator)
+          }
+        do: |
+          // path is the file the framework saved under the folder.
+          right_path :: proc(files: []ono.Saved_File) -> string {
+          	return files[0].path
+          }
+        note: >-
+          The client name is never used as a path by the framework. Keep it
+          that way in your handler.

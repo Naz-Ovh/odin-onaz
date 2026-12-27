@@ -1,0 +1,216 @@
+key: ono-slow-work
+title: "Slow work: late answers"
+brief: "You can keep a loop free while work waits: answer later, run on a pool thread, and stop work that is too late."
+see:
+  - ono-streaming
+  - ono-settings
+  - ono-production
+  - ono-job-queue
+blocks:
+  - p: >-
+      A handler runs on a loop thread. A plain handler that waits stops
+      every other request of its loop. Pick the form by what the work does.
+  - table:
+      headers:
+        - "Work"
+        - "Use"
+        - "Why"
+      rows:
+        - - "Fast, never waits"
+          - "plain handler"
+          - "Nothing is copied. Fastest path."
+        - - "Waits for a timer, a callback or another thread"
+          - "`ono.defer_reply` with `ono.late_run`"
+          - "The loop goes on. The answer comes later on the loop."
+        - - "Waits inside the call: database, file, network"
+          - "`ono.get_blocking` and the other blocking verbs"
+          - "The call runs on a pool thread. The answer is posted back."
+        - - "Uses the CPU for a long time"
+          - "plain handler on its own loop, or a blocking handler"
+          - "A late answer cannot stop CPU work. It only moves the answer."
+  - code:
+      lang: odin
+      title: "Smallest program: answer from a timer"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	name: string,
+        }
+
+        slow :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	late, ok := ono.defer_reply(c, 5)
+        	if !ok {
+        		return ono.err(503, "busy")
+        	}
+        	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(App_State), data: rawptr) -> ono.Res {
+        		return ono.text(200, c.app.name)
+        	}) {
+        		return ono.err(500, "timer failed")
+        	}
+        	return ono.later()
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{name = "onaz"})
+        	defer ono.app_destroy(&app)
+        	ono.get(&app, "/slow", slow)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.defer_reply(c, timeout_seconds)` moves the request into its own
+      memory from a pool of the loop. Call it first, then read from the
+      request. What was read before it must be read again. A timeout of 0
+      takes `ono.App_Options.late_timeout_seconds`, 30 by default. Over
+      `max_late` waiting answers per loop, `defer_reply` returns false.
+      Return `ono.later()` from the handler.
+  - h2: "Answer from another thread"
+  - p: >-
+      `ono.late_run` runs your proc once on the request loop with the moved
+      context. Its result is the answer. Call it from any thread. The proc
+      may call `ono.next(c)` to continue the chain after the defer.
+      `ono.late_gone` tells from any thread whether nobody waits any more.
+  - code:
+      lang: odin
+      title: "A job thread answers with late_run"
+      code: |
+        import "core:thread"
+        import "onaz:ono"
+
+        Slow_Job :: struct {
+        	late: ono.Late(App_State),
+        	id:   i64,
+        }
+
+        job_run :: proc(data: rawptr) {
+        	job := cast(^Slow_Job)data
+        	defer free(job)
+        	// Ask the database or another service here.
+        	if !ono.late_run(job.late, proc(c: ^ono.Ctx(App_State), d: rawptr) -> ono.Res {
+        		return ono.text(200, "done")
+        	}) {
+        		return
+        	}
+        }
+
+        slow_thread :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	late, ok := ono.defer_reply(c, 5)
+        	if !ok {
+        		return ono.err(503, "busy")
+        	}
+        	job := new(Slow_Job)
+        	if job == nil {
+        		return ono.err(500, "out of memory")
+        	}
+        	job.late = late
+        	if thread.create_and_start_with_data(job, job_run) == nil {
+        		free(job)
+        		return ono.err(500, "thread failed")
+        	}
+        	return ono.later()
+        }
+  - p: >-
+      What a thread uses must be a copy of its own. The request can end at
+      any time. A `Late` value is small and stays safe while the app lives.
+      After the server stops, `late_run` returns false. `ono.late_run_after`
+      takes milliseconds and runs on the loop thread only. This example is
+      for a thread or a bounded pool that you already have. It starts one
+      thread for this request. Without a pool of your own, `get_blocking`
+      below is the right choice: the pool there is bounded and shared.
+  - h2: "Work that blocks in the call"
+  - p: >-
+      `ono.get_blocking`, `ono.post_blocking`, `ono.put_blocking`,
+      `ono.patch_blocking`, `ono.delete_blocking` and `ono.on_blocking`
+      take the same arguments as the plain verbs. The handler runs on a
+      pool thread. `ono.blocking(handler)` wraps a handler as a middleware
+      value. Code after `ono.next(c)` in a blocking middleware also runs
+      on the pool thread.
+  - code:
+      lang: odin
+      title: "A blocking handler that checks cancellation"
+      code: |
+        import "onaz:ono"
+
+        report :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if ono.cancelled(c) {
+        		return ono.err(499, "cancelled")
+        	}
+        	id := ono.param(c, "id") or_return
+        	// A database query, file read or network call goes here.
+        	return ono.json(c, 200, struct {
+        		id: string,
+        	}{id})
+        }
+
+        use_report :: proc(app: ^ono.App(App_State)) {
+        	ono.get_blocking(app, "/report/:id", report)
+        }
+  - p: >-
+      `ono.App_Options.blocking_threads` sets the most pool threads.
+      `blocking_waiting` sets the most requests waiting for a thread. When
+      the waiting limit is full, the answer is 503 with `Retry-After: 1`
+      and the handler does not run. The pool starts with the first blocking
+      request. An app with no blocking handler has no pool thread.
+  - h2: "Timeout and cancel"
+  - p: >-
+      `middleware.Timeout` limits late and blocking handlers. The tightest
+      limit on a request wins. `seconds` 0 uses 30. `status` 0 uses 504.
+      An empty `message` uses `Gateway Timeout`. A handler that computes
+      on the loop itself cannot be interrupted. Put `Timeout` before any
+      blocking middleware in the chain.
+  - code:
+      lang: odin
+      title: "Five seconds for late and blocking work"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_timeout :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Timeout{seconds = 5, status = 503, message = "too slow"})
+        }
+  - p: >-
+      When the limit passes, the client gets the timeout answer at once.
+      The blocking handler keeps running. Poll `ono.cancelled(c)` in long
+      loops and stop. `ono.on_cancel(c, run, data)` registers a callback
+      that runs on the loop when the request is cancelled. It returns
+      false outside a blocking handler. Release memory the handler owns
+      with `defer` inside the handler, so it is freed when the handler
+      returns. Its later result is thrown away.
+  - do_dont:
+      - title: "Defer first, then read"
+        lang: odin
+        dont: |
+          // body points into the loop request. The move can free it.
+          wrong_order :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	body := ono.body(c)
+          	late, ok := ono.defer_reply(c, 5)
+          	if !ok {
+          		return ono.err(503, "busy")
+          	}
+          	if ono.late_gone(late) {
+          		return ono.err(503, "gone")
+          	}
+          	return ono.text(200, string(body))
+          }
+        do: |
+          // Read again after the defer. The moved request owns its copies.
+          right_order :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          	late, ok := ono.defer_reply(c, 5)
+          	if !ok {
+          		return ono.err(503, "busy")
+          	}
+          	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(App_State), data: rawptr) -> ono.Res {
+          		return ono.text(200, string(ono.body(c)))
+          	}) {
+          		return ono.err(500, "timer failed")
+          	}
+          	return ono.later()
+          }
+        note: >-
+          A waiting request moves its context, head, body and arena once.
+          Texts read before the move can point at freed memory after it.

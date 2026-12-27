@@ -1,0 +1,181 @@
+key: ono-openapi
+title: "OpenAPI document"
+brief: "You can describe routes with the same rules the handler checks, and serve the OpenAPI document at a path."
+see:
+  - ono-json-api
+  - ono-login
+  - ono-settings
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: describe and serve"
+      code: |
+        package main
+
+        import "core:fmt"
+        import v "onaz:valo"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        list_users :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "users")
+        }
+
+        create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(201, "created")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+
+        	ono.get(&app, "/users", list_users)
+        	ono.post(&app, "/users", create_user)
+
+        	user_out := []v.Field{v.u64_rule("id", .Required), v.str("name", .Required)}
+        	ono.describe(&app, "GET", "/users", ono.Route_Doc{
+        		summary = "List users",
+        		id = "listUsers",
+        		tags = {"users"},
+        		answers = {{status = 200, body = user_out, list = true}},
+        	})
+        	ono.describe(&app, "POST", "/users", ono.Route_Doc{
+        		summary = "Create a user",
+        		id = "createUser",
+        		tags = {"users"},
+        		answers = {{status = 201, body = user_out}},
+        	})
+        	ono.openapi(&app, "/openapi.json", ono.Openapi_Info{
+        		title = "Users",
+        		version = "1.0.0",
+        	})
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.describe` adds text to one route. `ono.openapi` serves an
+      OpenAPI 3.1 document at a path. The document is built once when the
+      app starts, kept in memory, and sent with an `ETag`. A request with
+      the current tag gets 304. Other requests pay nothing for it.
+  - h2: "One rule list, two jobs"
+  - p: >-
+      The handler checks input with rules that bind targets, such as
+      `v.field_str("name", &name, ...)`. The document needs rules only:
+      `v.str("name", ...)`. A rule with a target points into the stack of
+      a handler, so `describe` refuses it. Keep one list of rules without
+      targets for `describe`. Bind the targets in the handler for the real
+      check. The steps are the same in both.
+  - code:
+      lang: odin
+      title: "Document rules and handler rules"
+      code: |
+        import v "onaz:valo"
+        import "onaz:ono"
+
+        describe_create :: proc(app: ^ono.App(App_State)) {
+        	user_in := []v.Field{
+        		v.str("name", .Required, v.min(3), v.max(64)),
+        		v.str("email", .Required, .Email),
+        	}
+        	ono.describe(app, "POST", "/users", ono.Route_Doc{
+        		summary = "Create a user",
+        		id = "createUser",
+        		body = user_in,
+        		answers = {{status = 201}},
+        	})
+        }
+
+        check_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	name: string
+        	email: string
+        	fields := [2]v.Field{
+        		v.field_str("name", &name, .Required, v.min(3), v.max(64)),
+        		v.field_str("email", &email, .Required, .Email),
+        	}
+        	ono.valid_json(c, fields[:]) or_return
+        	return ono.json(c, 201, struct {
+        		name:  string,
+        		email: string,
+        	}{name, email})
+        }
+  - h2: "Paths, parameters and answers"
+  - p: >-
+      A pattern `/users/:id{[0-9]+}` becomes the path `/users/{id}` with
+      `pattern: "^(?:[0-9]+)$"` on `id`. Describe `params`, `query` and
+      `headers` with the same rule lists. A route with a `body` gets the
+      answers 400, 415 and 422 for bad input, with
+      `application/problem+json` schemas. Describe an answer with the same
+      status to replace one.
+  - code:
+      lang: odin
+      title: "Describe parameters, query and security"
+      code: |
+        import v "onaz:valo"
+        import "onaz:ono"
+
+        describe_user :: proc(app: ^ono.App(App_State)) {
+        	ono.describe(app, "GET", "/users/:id{[0-9]+}", ono.Route_Doc{
+        		summary = "Read a user",
+        		id = "getUser",
+        		tags = {"users"},
+        		params = {v.u64_rule("id", v.min_u64(1))},
+        		query = {v.int_rule("page", v.min(1))},
+        		answers = {{status = 200}, {status = 404}},
+        		security = {"bearer"},
+        	})
+        }
+
+        use_security :: proc(app: ^ono.App(App_State)) {
+        	security := []ono.Security_Doc{{name = "bearer", kind = .Bearer, bearer_format = "JWT"}}
+        	ono.openapi(app, "/openapi.json", ono.Openapi_Info{
+        		title = "Users",
+        		version = "1.0.0",
+        		security = security,
+        	})
+        }
+  - p: >-
+      `ono.openapi_json(&app, info)` returns the same text for a file or a
+      test. `openapi` on a group serves the document at the joined path.
+      `openapi` on a host view serves it on that host only.
+  - table:
+      headers:
+        - "Problem"
+        - "Found at"
+      rows:
+        - - "Route does not exist"
+          - "`app_compile`, so `start` returns `.Invalid`"
+        - - "Unknown security name"
+          - "start, or `openapi_json`"
+        - - "Route described twice, id used twice, bad method or pattern"
+          - "`describe`"
+        - - "Rule with a target, two answers of one status"
+          - "`describe`"
+        - - "`openapi` called twice, path with parameters"
+          - "`openapi`"
+  - p: >-
+      Host routes and custom methods such as `PURGE` cannot be described.
+      An `all` route that is not described is not listed. Describe the
+      methods you want, one at a time.
+  - do_dont:
+      - title: "Describe with rules, check with bound fields"
+        lang: odin
+        dont: |
+          // A rule with a target points into handler stack memory.
+          // describe refuses it and notes an app_error.
+          wrong_doc :: proc(app: ^ono.App(App_State)) {
+          	name: string
+          	rules := []v.Field{v.field_str("name", &name, .Required)}
+          	ono.describe(app, "POST", "/users", ono.Route_Doc{body = rules})
+          }
+        do: |
+          // Rules only for the document. Bound fields for the check.
+          right_doc :: proc(app: ^ono.App(App_State)) {
+          	rules := []v.Field{v.str("name", .Required)}
+          	ono.describe(app, "POST", "/users", ono.Route_Doc{body = rules})
+          }
+        note: >-
+          `describe` copies the schemas at once and keeps no rules. So the
+          rule list may live on the stack of the setup proc.

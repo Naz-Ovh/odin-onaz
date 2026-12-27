@@ -1,0 +1,112 @@
+key: ono-login-session
+title: "Login session recipe"
+brief: "A complete form login with a memory session and CSRF protection."
+see:
+  - ono-login
+  - ono-protect
+  - ono-settings
+blocks:
+  - p: >-
+      This program shows a browser login: a form, a session cookie, and
+      CSRF protection on the posts.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:crypto"
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:ono/middleware/session"
+
+        App_State :: struct {
+        	user:     string,
+        	password: string,
+        }
+
+        login_page :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.html(200, `<!doctype html>
+        <form method="post" action="/login">
+        <input name="user" autocomplete="username">
+        <input name="password" type="password" autocomplete="current-password">
+        <button type="submit">Log in</button>
+        </form>`)
+        }
+
+        do_login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user, has_user := ono.form_value(c, "user")
+        	password, has_pass := ono.form_value(c, "password")
+        	right_pass := crypto.compare_constant_time(
+        		transmute([]u8)password, transmute([]u8)c.app.password) == 1
+        	if !has_user || !has_pass || user != c.app.user || !right_pass {
+        		return ono.err(401, "bad login")
+        	}
+        	if !session.set(c, "user", user) {
+        		return ono.err(500, "session unavailable")
+        	}
+        	session.renew(c)
+        	return ono.redirect(303, "/")
+        }
+
+        home :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user, ok := session.get(c, "user")
+        	if !ok {
+        		return ono.redirect(303, "/login")
+        	}
+        	body := fmt.aprintf("hello %s", user, allocator = c.arena)
+        	return ono.text(200, body)
+        }
+
+        do_logout :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	session.destroy(c)
+        	return ono.redirect(303, "/login")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+
+        	secret := transmute([]u8)os.get_env("SESSION_SECRET", context.allocator)
+        	defer delete(secret)
+        	if len(secret) != 32 {
+        		fmt.eprintln("SESSION_SECRET must be 32 bytes")
+        		return
+        	}
+        	password := os.get_env("LOGIN_PASSWORD", context.allocator)
+        	defer delete(password)
+        	if len(password) == 0 {
+        		fmt.eprintln("LOGIN_PASSWORD is empty")
+        		return
+        	}
+        	app.state.user = "ada"
+        	app.state.password = password
+
+        	ono.use(&app, middleware.Session{secret = secret, store = .Memory})
+        	ono.use(&app, middleware.Csrf{})
+        	ono.get(&app, "/login", login_page)
+        	ono.post(&app, "/login", do_login, middleware.Rate{limit = 5, window_seconds = 60})
+        	ono.get(&app, "/", home)
+        	ono.post(&app, "/logout", do_logout)
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: sh
+      title: "Try it"
+      code: |
+        SESSION_SECRET=0123456789abcdef0123456789abcdef LOGIN_PASSWORD=secret ./recipe
+        curl -i -c jar.txt -X POST http://127.0.0.1:8080/login \
+          -H 'Origin: http://127.0.0.1:8080' \
+          -d 'user=ada&password=secret'
+        curl -i -b jar.txt http://127.0.0.1:8080/
+  - bullets:
+      - "`middleware.Session` with store `.Memory` keeps a random id in the cookie and the data in a bounded store shared by all loops. The key is 32 bytes from the environment. A missing or short key stops the program."
+      - "`session.set` returns false when the value does not fit. `session.renew` changes the session id after login and keeps the data, so an id from before the login does not stay valid. A changed session is saved before the answer goes out and sends `Set-Cookie`."
+      - "`middleware.Csrf` refuses a post whose `Origin` is a foreign site with 403. A request with no `Origin` passes, so curl works and a browser form from another site does not."
+      - "The password is compared with `crypto.compare_constant_time`, never with `!=`. The time it takes does not depend on where the two texts first differ."
+      - "`home` answers with `ono.text`, not HTML. The user name is plain text then, and needs no escaping. `middleware.Rate` on the post allows five tries per minute per client address. Put a real password check behind your own service; this recipe compares against one environment value so it runs on its own."

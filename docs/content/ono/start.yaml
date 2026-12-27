@@ -1,0 +1,68 @@
+key: ono-start
+title: "Start a server"
+brief: "Run one JSON route and see its answer."
+see: [ono-think, ono-routing, ono-requests]
+blocks:
+  - p: >-
+      You need Odin (`dev-2026-12` or newer) and this repository. Put the
+      program below in `my_app/main.odin` in the repository root.
+  - code:
+      lang: odin
+      title: "my_app/main.odin — one JSON route"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        Item :: struct {
+        	id:   i64    `json:"id"`,
+        	name: string `json:"name"`,
+        }
+
+        create_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	item := ono.bind_json(c, Item) or_return
+        	return ono.json(c, 201, item)
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.post(&app, "/items", create_item)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: sh
+      title: "Run it, then ask it"
+      code: |
+        odin run my_app -collection:onaz=lib
+        # In another terminal:
+        curl -i -X POST http://127.0.0.1:8080/items \
+          -H 'Content-Type: application/json' \
+          -d '{"id":7,"name":"book"}'
+  - code:
+      lang: text
+      title: "Answer"
+      code: |
+        HTTP/1.1 201 Created
+        Date: Sun, 27 Dec 2026 23:05:21 GMT
+        Content-Length: 22
+        Content-Type: application/json
+
+        {"id":7,"name":"book"}
+  - bullets:
+      - "`ono.app_init` makes an app that holds your `App_State` value. `ono.app_destroy` frees the app; defer it."
+      - "`ono.post` registers a handler for `POST /items`. Register every route before you listen."
+      - "`ono.bind_json` reads the body into an `Item`. `or_return` answers 400 by itself when the body is not one JSON object."
+      - "`ono.json` marshals the answer with `onaz:encoding/njson` into the request arena."
+      - "`ono.listen` blocks until a loop ends. It returns `.None` after a normal stop, or the loop error. Port `0` binds a free port."
+  - h2: "Read next"
+  - p: >-
+      `think` covers the loop model and how long request strings live.
+      `routing` covers patterns and parameters. `requests` covers every reader.
+      `errors` covers `app_error` when a setting is wrong at start.
+legacy_path: /docs/guides/web/ono

@@ -1,0 +1,71 @@
+key: ono-file-upload
+title: "File upload recipe"
+brief: "A complete program that saves uploaded files to a folder and answers with the saved path."
+see:
+  - ono-files
+  - ono-protect
+  - ono-settings
+blocks:
+  - p: >-
+      This program shows `post_files`: a form post saves each file to a
+      folder on the app thread pool, and the handler answers with the
+      saved path.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        save_photo :: proc(c: ^ono.Ctx(App_State), files: []ono.Saved_File) -> ono.Res {
+        	title, has_title := ono.form_value(c, "title")
+        	if !has_title {
+        		return ono.err(400, "title is required")
+        	}
+        	if len(files) == 0 {
+        		return ono.err(400, "one file is required")
+        	}
+        	return ono.json(c, 201, struct {
+        		title: string,
+        		path:  string,
+        		bytes: u64,
+        	}{title, files[0].path, files[0].bytes})
+        }
+
+        main :: proc() {
+        	if err := os.make_directory_all("data/photos"); err != nil && err != .Exist {
+        		fmt.eprintln("cannot make folder:", err)
+        		return
+        	}
+
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.post_files(&app, "/photos", save_photo, ono.Save_Options{
+        		folder = "data/photos",
+        		max_file_bytes = 20 * 1024 * 1024,
+        		types = []string{"image/png", "image/jpeg", "image/webp"},
+        	})
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: sh
+      title: "Try it"
+      code: |
+        curl -i -X POST http://127.0.0.1:8080/photos \
+          -F title=cat -F file=@cat.png
+        curl -i -X POST http://127.0.0.1:8080/photos \
+          -F title=cat -F file=@note.txt
+  - bullets:
+      - "The folder must exist when the route is registered, so `main` makes it first. A file appears under its final name only when it is complete. An existing final name gets 409 and is never overwritten."
+      - "Use `Saved_File.path` for the saved file. `Saved_File.given_name` is the name the client sent. It is untrusted text and must never be used as a path."
+      - "The loop never waits for the disk. Files are written on the app thread pool. When the pool is full, the upload is refused with 503 before a byte of the body is read."
+      - "Over `max_file_bytes` the answer is 413. A wrong content type gets 415, as the second curl shows. A broken multipart body gets 400. The type list names the formats one by one: `image/*` would also let SVG in, and SVG can carry scripts."
+      - "Text fields of the same form are read with `ono.form_value` in the handler. When the upload is refused or cut, its files are removed again."

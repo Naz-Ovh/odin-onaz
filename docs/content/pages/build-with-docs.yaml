@@ -5,7 +5,7 @@ see:
   - contract
   - quickstart
   - build-ui
-  - build-web
+  - ono-json-api
   - build-njson
   - build-db-cli
 blocks:
@@ -49,7 +49,7 @@ blocks:
       - key: build-ui
         title: "Desktop UI panel"
         description: "A complete onaz:ui panel with caller-owned storage, staged side effects and a toast on commit."
-      - key: build-web
+      - key: ono-json-api
         title: "Validated REST API"
         description: "An onaz:ono HTTP server with zero-alloc valo validation, 422 JSON errors, typed params, rate limiting and shutdown."
       - key: build-njson

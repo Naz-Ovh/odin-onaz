@@ -1,0 +1,119 @@
+key: ono-answers
+title: "Answer a request"
+brief: "Send text, JSON, a cookie, a file, or a stream."
+see: [ono-requests, ono-errors, ono-think]
+blocks:
+  - code:
+      lang: odin
+      title: "Set a cookie, then redirect"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        set_theme :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.set_cookie(c, ono.Cookie{name = "theme", value = "dark", path = "/", max_age = 3600, same_site = "Lax"}) {
+        		return ono.err(500, "cookie failed")
+        	}
+        	return ono.redirect(303, "/")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.post(&app, "/theme", set_theme)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - table:
+      headers: ["Builder", "Answer", "Copies the text"]
+      rows:
+        - ["`ono.json(c, status, value)`", "JSON through `onaz:encoding/njson`, `application/json`. 500 when the value cannot encode.", "No. It marshals into the request arena."]
+        - ["`ono.json_raw(status, raw)`", "Ready JSON text. Not checked.", "No. `raw` must live until the answer is sent."]
+        - ["`ono.text(status, s)`", "`text/plain; charset=utf-8`.", "No. `s` must live until the answer is sent."]
+        - ["`ono.html(status, s)`", "`text/html; charset=utf-8`. Same rule as `text`.", "No."]
+        - ["`ono.bytes(status, content_type, data)`", "Your bytes with your content type.", "No. `data` must live until the answer is sent."]
+        - ["`ono.empty(status)`", "Status only. No body, no content type.", "—"]
+        - ["`ono.redirect(status, location)`", "A `Location` header, no body.", "No. `location` must live until the answer is sent."]
+        - ["`ono.proto`, `ono.proto_raw`", "Protobuf3 with `application/x-protobuf`.", "`proto` marshals into the arena. `proto_raw` does not copy."]
+        - ["`ono.err(status, msg)`", "An error answer. See the errors guide.", "No. `msg` must live until the error handler has read it."]
+  - p: >-
+      A handler that returns nil and starts no stream answers 204 with no body.
+      `ono.header(c, name, value)` sets or replaces one response header and
+      returns false when the bytes are bad. A request holds 16 headers inline.
+      More go to the request arena, and no header is dropped. `ono.set_cookie`
+      builds the `Set-Cookie` line in the arena and keeps nothing itself.
+  - h2: "Stream an answer in pieces"
+  - code:
+      lang: odin
+      title: "Begin, write, end, then `streamed()`"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        stream_text :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.stream_begin(c, 200, "text/plain; charset=utf-8") {
+        		return ono.err(500, "stream busy")
+        	}
+        	if _, werr := ono.write_str(c, "hello "); werr != .None {
+        		return ono.err(500, "write failed")
+        	}
+        	if _, werr := ono.write_str(c, "stream"); werr != .None {
+        		return ono.err(500, "write failed")
+        	}
+        	if !ono.end(c) {
+        		return ono.err(500, "end failed")
+        	}
+        	return ono.streamed()
+        }
+  - p: >-
+      `ono.stream_begin` prepares the head. `ono.write` and `ono.write_str` send
+      one chunk each and report the bytes taken. `ono.end` closes the stream.
+      Return `ono.streamed()` last. A normal answer after the first write cannot
+      replace the head that already went out.
+  - h2: "Send a file"
+  - code:
+      lang: odin
+      title: "One file, and a folder under a prefix"
+      code: |
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {
+        	export_path: string,
+        }
+
+        add_routes :: proc(app: ^ono.App(App_State)) {
+        	if !ono.static_dir(app, "/assets", "./public") {
+        		fmt.eprintln("bad static folder:", ono.app_error(app))
+        		return
+        	}
+        	ono.get(app, "/download", download)
+        }
+
+        download :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.send_file(c, c.app.export_path)
+        }
+  - p: >-
+      `ono.send_file` streams one regular file without copying it. It honors
+      `Range`, `If-Range`, `If-None-Match` and `HEAD`, and answers 404 for a
+      missing file and 403 for a non-regular file. `ono.static_dir` mounts a
+      folder under a prefix and refuses paths that escape the folder with 403.
+  - do_dont:
+      - title: "Give `text` arena text, not stack text"
+        lang: odin
+        dont: |
+          buf: [64]u8
+          s := fmt.bprintf(buf[:], "Hi %s", name)
+          return ono.text(200, s)
+        do: |
+          s := fmt.aprintf("Hi %s", name, allocator = c.arena)
+          return ono.text(200, s)
+        note: >-
+          `text` does not copy. `buf` is gone when the handler returns.
+          `c.arena` lives until the answer is sent.

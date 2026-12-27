@@ -1,0 +1,293 @@
+key: ono-realtime
+title: "Typed realtime events"
+brief: "You can take typed events and questions over a WebSocket, join topics with history, and choose what a slow reader gets."
+see:
+  - ono-websocket
+  - ono-chat
+  - ono-live-prices
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: one event, one question"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        State :: struct {}
+
+        Conn :: struct {
+        	moves: int,
+        }
+
+        Move :: struct {
+        	x: i32,
+        	y: i32,
+        }
+
+        Moved :: struct {
+        	x: i32,
+        	y: i32,
+        }
+
+        Save :: struct {
+        	text: string,
+        }
+
+        Saved :: struct {
+        	text: string,
+        }
+
+        Join_In :: struct {
+        	since: u64,
+        }
+
+        on_move :: proc(ws: ^ono.Ws(State), m: Move) {
+        	conn := realtime.data(ws, Conn)
+        	if conn != nil {
+        		conn.moves += 1
+        		_ = realtime.emit(ws, "moved", Moved{x = m.x * 2, y = m.y * 2})
+        	}
+        }
+
+        on_join :: proc(ws: ^ono.Ws(State), m: Join_In) {
+        	result: realtime.Join_Result
+        	if m.since == 0 {
+        		result = realtime.join(ws, "prices/AAPL")
+        	} else {
+        		result = realtime.join(ws, "prices/AAPL", m.since)
+        	}
+        	if result == .Full || result == .Unavailable {
+        		ono.ws_close(ws, 1013, "try again later")
+        	}
+        }
+
+        on_save :: proc(ws: ^ono.Ws(State), m: Save) -> (Saved, realtime.Error) {
+        	return Saved{text = m.text}, {}
+        }
+
+        main :: proc() {
+        	app := ono.app_init(State, State{})
+        	defer ono.app_destroy(&app)
+        	realtime.events(&app, "/live/:id", realtime.Events(State) {
+        		on = {realtime.on("join", on_join), realtime.on("move", on_move), realtime.ask("save", on_save)},
+        		limit = {messages_per_second = 50, bytes_per_second = 64 * 1024, action = .Close},
+        	}, ono.Ws_Options{})
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      Every client message is one JSON object: an `event` name and a `data`
+      value. A question also carries an `id`. The handler for a question
+      returns a value, and that value is the answer. An event handler
+      returns nothing. `data` is decoded once into the handler type.
+      `realtime.emit` returns a result other than `Sent` when the
+      connection is gone, so the handler returns then.
+  - table:
+      headers:
+        - "Client sends"
+        - "Meaning"
+        - "Server sends"
+      rows:
+        - - "`{\"event\":\"move\",\"data\":{...}}`"
+          - "Event for an `on` handler"
+          - "Nothing, unless the handler sends"
+        - - "`{\"id\":7,\"event\":\"save\",\"data\":{...}}`"
+          - "Question for an `ask` handler"
+          - "`{\"id\":7,\"data\":{...}}`"
+        - - "Bad input, no valid id"
+          - "Unknown event, bad JSON, wrong types"
+          - "An `error` event with a fixed code"
+        - - "Bad input, valid id"
+          - "The same failures for a question"
+          - "An error answer with the same id"
+  - p: >-
+      A bad message never closes the connection and never crashes the
+      handler. Only a rate limit with action `.Close` closes it, with code
+      1008. A question to an `on` handler gets a `not_a_question` error.
+      An event to an `ask` handler gets a `missing_id` error. Binary
+      messages get a `bad_json` error event.
+  - h2: "Per-connection data and checks"
+  - p: >-
+      `realtime.data(ws, Conn)` returns the own data of the connection.
+      Zero at first use, the same pointer later, freed with the
+      connection. One type per connection. A call with another type
+      returns nil. `on_checked` and `ask_checked` take a check proc that
+      runs after decoding and before the handler. A non-zero
+      `realtime.Error` refuses the value.
+  - code:
+      lang: odin
+      title: "A checked event and a deferred answer"
+      code: |
+        import "core:strings"
+        import "core:thread"
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        check_move :: proc(m: ^Move) -> realtime.Error {
+        	if m.x < 0 || m.y < 0 {
+        		return realtime.Error{code = "bad_move", message = "moves go up and right"}
+        	}
+        	return {}
+        }
+
+        Save_Job :: struct {
+        	answer: realtime.Answer,
+        	text:   string,
+        }
+
+        save_run :: proc(data: rawptr) {
+        	job := cast(^Save_Job)data
+        	defer {
+        		delete(job.text)
+        		free(job)
+        	}
+        	// Slow work goes here. This clone stands in for its result.
+        	_ = realtime.answer(job.answer, Saved{text = job.text})
+        }
+
+        on_save_slow :: proc(ws: ^ono.Ws(State), m: Save) -> (Saved, realtime.Error) {
+        	answer, ok := realtime.answer_later(ws)
+        	if !ok {
+        		return Saved{}, realtime.Error{code = "busy", message = "too many questions"}
+        	}
+        	job := new(Save_Job)
+        	if job == nil {
+        		return Saved{}, realtime.Error{code = "internal", message = "out of memory"}
+        	}
+        	job.answer = answer
+        	job.text = strings.clone(m.text, context.allocator)
+        	if thread.create_and_start_with_data(job, save_run) == nil {
+        		delete(job.text)
+        		free(job)
+        		return Saved{}, realtime.Error{code = "internal", message = "thread failed"}
+        	}
+        	return Saved{}, {}
+        }
+  - p: >-
+      Inside an `ask` handler, `realtime.answer_later(ws)` takes the
+      answer out of the return value. The returned `Answer` may be used
+      from any thread while the app lives. It succeeds once. One
+      connection holds at most `max_open_questions` deferred answers, 64
+      by default.
+  - h2: "Topics with history"
+  - p: >-
+      `realtime.topic` gives one topic pattern its own rules. A pattern is
+      an exact name or a prefix ending in `/*`. On a ruled topic every
+      message carries a `seq` number that only grows. `realtime.join`
+      replays kept messages after the client's last `seq`, then live
+      messages follow. When the next needed message is gone, the join
+      reports `Joined_Gap` and the client first gets a `reset` event.
+  - code:
+      lang: odin
+      title: "Price ticks with replay and newest-wins"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        Price :: struct {
+        	at:    i64,
+        	cents: i64,
+        }
+
+        on_join_prices :: proc(ws: ^ono.Ws(State), m: Join_In) {
+        	result: realtime.Join_Result
+        	if m.since == 0 {
+        		result = realtime.join(ws, "prices/AAPL")
+        	} else {
+        		result = realtime.join(ws, "prices/AAPL", m.since)
+        	}
+        	if result == .Full || result == .Unavailable {
+        		ono.ws_close(ws, 1013, "try again later")
+        	}
+        }
+
+        tick :: proc(ws: ^ono.Ws(State), p: Price) {
+        }
+
+        use_prices :: proc(app: ^ono.App(State)) {
+        	realtime.topic(app, "prices/*", realtime.Topic{
+        		history = 100,
+        		slow = .Newest,
+        	})
+        	realtime.events(app, "/live/:id", realtime.Events(State) {
+        		on = {realtime.on("join", on_join_prices), realtime.on("tick", tick)},
+        	})
+        }
+  - table:
+      headers:
+        - "Topic setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`history`"
+          - "0"
+          - "Messages kept per topic for a replay."
+        - - "`history_bytes`"
+          - "64 KiB"
+          - "Byte limit of the kept messages of one topic."
+        - - "`history_seconds`"
+          - "no age limit"
+          - "Age limit of kept messages in seconds."
+        - - "`slow`"
+          - "`.Close`"
+          - "What a member whose output waits gets."
+        - - "`max_topics`"
+          - "10000"
+          - "Topics kept alive at once for this pattern."
+        - - "`max_members`"
+          - "no limit"
+          - "Members of one topic."
+  - h2: "Slow readers"
+  - table:
+      headers:
+        - "Rule"
+        - "What the slow member gets"
+      rows:
+        - - "`.Close`"
+          - "The connection closes with code 1013."
+        - - "`.Drop`"
+          - "Nothing waits. One `missed` event reports the count."
+        - - "`.Newest`"
+          - "Only the newest message of each key waits."
+  - p: >-
+      Publish with a key for `.Newest`:
+      `realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL")`. The
+      envelope is encoded once for all subscribers on all loops. Without a
+      topic pattern, `publish` needs no key and messages carry no `seq`.
+  - code:
+      lang: js
+      title: "Browser code with reconnect"
+      code: |
+        let seq = 0;
+        function onMessage(text) {
+          const m = JSON.parse(text);
+          if (m.event === "reset") { seq = m.seq; loadStateAgain(); return; }
+          if (m.event === "missed") { seq = m.seq; loadStateAgain(); return; }
+          if (m.seq !== undefined) seq = m.seq;
+          handle(m);
+        }
+        const ws = new WebSocket("ws://" + location.host + "/live/1");
+        ws.onopen = () => ws.send(JSON.stringify({event: "join", data: {since: seq}}));
+        ws.onmessage = e => onMessage(e.data);
+  - do_dont:
+      - title: "Join with the last seq after a reconnect"
+        lang: odin
+        dont: |
+          // A plain join drops the ticks missed while away.
+          join_live_only :: proc(ws: ^ono.Ws(State)) {
+          	_ = realtime.join(ws, "prices/AAPL")
+          }
+        do: |
+          // since replays the kept messages after the client's last seq.
+          join_with_since :: proc(ws: ^ono.Ws(State)) {
+          	if realtime.join(ws, "prices/AAPL", 1041) == .Joined_Gap {
+          		// The client got a reset event and loads its state again.
+          	}
+          }
+        note: >-
+          A `since` that the history no longer holds is a gap. The client
+          gets `reset` and loads its state again from its own source.

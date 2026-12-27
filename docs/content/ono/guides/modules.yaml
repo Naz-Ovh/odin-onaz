@@ -1,0 +1,123 @@
+key: ono-modules
+title: "Split routes into modules"
+brief: "Keep one area's routes and middleware in one procedure, or mount a whole app."
+see: [ono-routing, ono-middleware, ono-state]
+blocks:
+  - code:
+      lang: odin
+      title: "A module with its own middleware"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        App_State :: struct {}
+
+        mark_users :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !ono.header(c, "X-Module", "users") {
+        		return ono.err(500, "header failed")
+        	}
+        	return ono.next(c)
+        }
+
+        show_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param(c, "id") or_return
+        	return ono.text(200, id)
+        }
+
+        user_routes :: proc(r: ^ono.App(App_State)) {
+        	ono.use(r, mark_users)
+        	ono.get(r, "/:id", show_user)
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.route(&app, "/api/user", user_routes)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.route` opens a group under a prefix and calls your setup procedure
+      with its view. `ono.use` inside the setup adds middleware to that group
+      only. It never touches root routes or sibling groups. A setup procedure
+      may take one extra data parameter, and may return a value that
+      `ono.route` forwards to you.
+  - h2: "Groups without a module"
+  - code:
+      lang: odin
+      title: "`group` view and `group_use`"
+      code: |
+        import "onaz:ono"
+
+        add_routes :: proc(app: ^ono.App(App_State)) {
+        	api := ono.group(app, "/api", mark_users)
+        	ono.get(&api, "/early", show_user)
+        	ono.group_use(&api, mark_users)
+        	ono.get(&api, "/late", show_user)
+        }
+  - p: >-
+      A group view carries the prefix. Routes join it with the same `ono.get`
+      calls. `ono.group_use` — or `ono.use` on the view — applies only to
+      routes registered after the call. Nested groups join prefixes and inherit
+      parent middleware.
+  - h2: "Mount an app with its own state"
+  - code:
+      lang: odin
+      title: "A blog app under `/blog`"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+
+        Outer_State :: struct {
+        	title: string,
+        }
+
+        Blog_State :: struct {
+        	name: string,
+        }
+
+        blog_post :: proc(c: ^ono.Ctx(Blog_State)) -> ono.Res {
+        	id := ono.param(c, "id") or_return
+        	return ono.text(200, fmt.aprintf("%s %s %s", c.app.name, id, c.path, allocator = c.arena))
+        }
+
+        main :: proc() {
+        	blog := ono.app_init(Blog_State, Blog_State{name = "blog"})
+        	defer ono.app_destroy(&blog)
+        	ono.get(&blog, "/posts/:id", blog_post)
+
+        	app := ono.app_init(Outer_State, Outer_State{title = "site"})
+        	defer ono.app_destroy(&app)
+        	if !ono.mount(&app, "/blog", &blog) {
+        		fmt.eprintln("cannot mount:", ono.app_error(&app))
+        		return
+        	}
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `ono.mount` joins an app with its own state type under a prefix.
+      Middleware runs outer app, mount, inner app, route. Inside the inner app,
+      `c.path` has no prefix. `ono.full_path` returns the path as sent, and
+      `ono.route_pattern` returns the full pattern. Prefix parameters such as
+      `/shops/:shop` are readable with `ono.param` inside.
+  - do_dont:
+      - title: "Destroy the outer app before the inner one"
+        lang: odin
+        dont: |
+          // Defers run in reverse order: this destroys blog first.
+          defer ono.app_destroy(&app)
+          defer ono.app_destroy(&blog)
+        do: |
+          // This destroys app first, then blog.
+          defer ono.app_destroy(&blog)
+          defer ono.app_destroy(&app)
+        note: >-
+          The outer app owns the flattening of the inner routes. Destroy it
+          first, and keep the inner app alive while the outer app exists.

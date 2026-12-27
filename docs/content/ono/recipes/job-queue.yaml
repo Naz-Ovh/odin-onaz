@@ -1,0 +1,178 @@
+key: ono-job-queue
+title: "Job queue recipe"
+brief: "A complete program that takes slow jobs into a fixed ring, works them on one thread, and answers by id."
+see:
+  - ono-slow-work
+  - ono-streaming
+  - ono-production
+blocks:
+  - p: >-
+      This program shows a bounded job queue: a post puts a job into a
+      fixed ring of 64 places and answers 202 at once. One worker thread
+      works the jobs in order. Ask for `/jobs/<id>` to see the state.
+  - code:
+      lang: odin
+      title: "Complete program"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:sync"
+        import "core:thread"
+        import "core:time"
+        import "onaz:ono"
+
+        QUEUE_PLACES :: 64
+
+        Job_State :: enum u8 {
+        	Waiting,
+        	Running,
+        	Done,
+        }
+
+        Job_Slot :: struct {
+        	id:     i64,
+        	delay:  int,
+        	state:  Job_State,
+        	result: string,
+        }
+
+        App_State :: struct {
+        	mu:      sync.Mutex,
+        	sema:    sync.Sema,
+        	stopped: bool,
+        	slots:   [QUEUE_PLACES]Job_Slot,
+        	head:    int,
+        	next_id: i64,
+        }
+
+        Job_In :: struct {
+        	delay: int `json:"delay"`,
+        }
+
+        Job_Out :: struct {
+        	id:     i64    `json:"id"`,
+        	status: string `json:"status"`,
+        	result: string `json:"result,omitempty"`,
+        }
+
+        create_job :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	req := ono.bind_json(c, Job_In) or_return
+        	ono.guard(req.delay >= 0 && req.delay <= 60, 400, "delay must be 0 to 60") or_return
+
+        	sync.mutex_lock(&c.app.mu)
+        	slot := &c.app.slots[c.app.head]
+        	if slot.id != 0 && slot.state != .Done {
+        		sync.mutex_unlock(&c.app.mu)
+        		_ = ono.header(c, "Retry-After", "1") // The answer is right without it too.
+        		return ono.err(503, "queue full")
+        	}
+        	c.app.next_id += 1
+        	id := c.app.next_id
+        	slot^ = Job_Slot{id = id, delay = req.delay, state = .Waiting}
+        	c.app.head = (c.app.head + 1) % QUEUE_PLACES
+        	sync.mutex_unlock(&c.app.mu)
+        	sync.sema_post(&c.app.sema)
+
+        	loc := fmt.aprintf("/jobs/%d", id, allocator = c.arena)
+        	if !ono.header(c, "Location", loc) {
+        		return ono.err(500, "cannot set header")
+        	}
+        	return ono.json(c, 202, Job_Out{id = id, status = "waiting"})
+        }
+
+        get_job :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+
+        	sync.mutex_lock(&c.app.mu)
+        	defer sync.mutex_unlock(&c.app.mu)
+        	for slot in c.app.slots {
+        		if slot.id != id {
+        			continue
+        		}
+        		switch slot.state {
+        		case .Waiting:
+        			return ono.json(c, 200, Job_Out{id = id, status = "waiting"})
+        		case .Running:
+        			return ono.json(c, 200, Job_Out{id = id, status = "running"})
+        		case .Done:
+        			return ono.json(c, 200, Job_Out{id = id, status = "done", result = slot.result})
+        		}
+        	}
+        	return ono.err(404, "job not found")
+        }
+
+        worker_run :: proc(st: ^App_State) {
+        	for {
+        		sync.sema_wait(&st.sema)
+        		sync.mutex_lock(&st.mu)
+        		if st.stopped {
+        			sync.mutex_unlock(&st.mu)
+        			return
+        		}
+        		slot: ^Job_Slot
+        		for i in 0 ..< QUEUE_PLACES {
+        			cand := &st.slots[i]
+        			if cand.id == 0 || cand.state != .Waiting {
+        				continue
+        			}
+        			if slot == nil || cand.id < slot.id {
+        				slot = cand
+        			}
+        		}
+        		if slot == nil {
+        			sync.mutex_unlock(&st.mu)
+        			continue
+        		}
+        		slot.state = .Running
+        		delay := slot.delay
+        		sync.mutex_unlock(&st.mu)
+
+        		// Slow work goes here. This sleep stands in for it.
+        		time.sleep(time.Duration(delay) * time.Second)
+
+        		sync.mutex_lock(&st.mu)
+        		slot.result = "done"
+        		slot.state = .Done
+        		sync.mutex_unlock(&st.mu)
+        	}
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+
+        	worker := thread.create_and_start_with_poly_data(&app.state, worker_run)
+        	if worker == nil {
+        		fmt.eprintln("cannot start worker")
+        		return
+        	}
+        	defer {
+        		sync.mutex_lock(&app.state.mu)
+        		app.state.stopped = true
+        		sync.mutex_unlock(&app.state.mu)
+        		sync.sema_post(&app.state.sema)
+        		thread.join(worker)
+        		thread.destroy(worker)
+        	}
+
+        	ono.post(&app, "/jobs", create_job)
+        	ono.get(&app, "/jobs/:id", get_job)
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - code:
+      lang: sh
+      title: "Try it"
+      code: |
+        curl -i -X POST http://127.0.0.1:8080/jobs \
+          -H 'Content-Type: application/json' -d '{"delay":2}'
+        curl -s http://127.0.0.1:8080/jobs/1
+  - bullets:
+      - "The ring has 64 places. A post takes the place at `head` under the mutex. When that place still waits or runs, the answer is 503 with `Retry-After: 1`. A place with state done is reused for the next job."
+      - "One worker thread waits on the semaphore. A post posts it. The worker marks the oldest waiting job running, does the work without the lock, then marks it done with the result."
+      - "A done job stays readable at its id until its place is reused. An id that no place holds gets 404. `GET /jobs/<id>` answers `waiting`, `running`, or `done` with the result."
+      - "No thread is started per request. The queue is bounded by places, not by threads, so a flood answers 503 instead of growing memory."
+      - "The worker ends before `app_destroy`: `main` sets the stop flag, posts the semaphore, and joins the thread in a defer. The defer runs before the app defer, because defers run in reverse order."

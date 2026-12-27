@@ -1,0 +1,264 @@
+key: ono-login
+title: "Logins and sessions"
+brief: "You can protect routes with Basic, Bearer or JWT login, or with a session cookie, and refuse cross-site posts."
+see:
+  - ono-settings
+  - ono-middleware
+  - ono-protect
+  - ono-login-session
+blocks:
+  - table:
+      headers:
+        - "Job"
+        - "Use"
+        - "The client sends"
+      rows:
+        - - "One admin page, a browser asks each time"
+          - "`middleware.Basic`"
+          - "`Authorization: Basic ...`"
+        - - "A script or app with one shared token"
+          - "`middleware.Bearer`"
+          - "`Authorization: Bearer ...` or `X-Api-Key`"
+        - - "Tokens made by another service, with expiry"
+          - "`middleware.Jwt`"
+          - "`Authorization: Bearer <jwt>`"
+        - - "A browser form that stays logged in"
+          - "`middleware.Session`"
+          - "A session cookie your code sets"
+        - - "A form post from your own site"
+          - "`middleware.Csrf`"
+          - "Same-site origin, checked by the server"
+  - code:
+      lang: odin
+      title: "Smallest program: Basic login"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        admin :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	name := middleware.basic_user(c)
+        	body := fmt.aprintf("hello %s", name, allocator = c.arena)
+        	return ono.text(200, body)
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	password := os.get_env("ADMIN_PASSWORD", context.allocator)
+        	defer delete(password)
+        	if len(password) == 0 {
+        		fmt.eprintln("ADMIN_PASSWORD is empty")
+        		return
+        	}
+        	users := []middleware.Basic_User{{name = "alice", password = password}}
+        	ono.use(&app, middleware.Basic{users = users, realm = "Members"})
+        	ono.get(&app, "/admin", admin)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `middleware.basic_user(c)` returns the accepted name, or an empty
+      string when there is none. Basic sends the password on every
+      request, so serve it over HTTPS. One of `users` or `check` is
+      required.
+  - h2: "Bearer token"
+  - p: >-
+      `middleware.Bearer` reads the token from `from`. The zero value reads
+      `Authorization: Bearer`. Missing or wrong tokens get 401. A malformed
+      token gets 400. Set `from.header` with no scheme to read an API key
+      header such as `X-Api-Key`.
+  - code:
+      lang: odin
+      title: "Bearer login from an environment token"
+      code: |
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        data_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "data")
+        }
+
+        use_bearer :: proc(app: ^ono.App(App_State)) {
+        	token := os.get_env("API_TOKEN", context.allocator)
+        	defer delete(token)
+        	// An empty token is an app_error: the server does not start.
+        	// One of tokens or check is required. from picks the place.
+        	ono.use(app, middleware.Bearer{
+        		tokens = []string{token},
+        		from = {header = "X-Api-Key"},
+        	})
+        	ono.get(app, "/data", data_handler)
+        }
+  - h2: "JWT with one key"
+  - p: >-
+      `middleware.Jwt` verifies the token and puts the header and claims on
+      the context. The algorithm comes from your key, never from the token.
+      A key that does not match the algorithm is an `app_error` at start.
+      Read the subject from `c.jwt_claims.sub` in the handler.
+  - code:
+      lang: odin
+      title: "JWT login with one HMAC key"
+      code: |
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:crypto/jwt"
+
+        // False: the secret is missing or short. The caller must not start the server then.
+        use_jwt :: proc(app: ^ono.App(App_State)) -> bool {
+        	secret := transmute([]u8)os.get_env("JWT_SECRET", context.allocator)
+        	defer delete(secret)
+        	if len(secret) < 32 {
+        		fmt.eprintln("JWT_SECRET needs at least 32 bytes")
+        		return false
+        	}
+        	key := jwt.hmac_key_prepare(secret)
+        	ono.use(app, middleware.Jwt{key = key, algorithm = .HS256})
+        	ono.get(app, "/me", me_handler)
+        	return true
+        }
+
+        me_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, c.jwt_claims.sub)
+        }
+  - h2: "JWT with a key set"
+  - p: >-
+      `middleware.Jwt_Keys` holds a JWKS document. The token `kid` picks
+      the key. You can replace the set while requests run. Keep the
+      `Jwt_Keys` value alive until the app stops, then call
+      `middleware.jwt_keys_destroy`.
+  - code:
+      lang: odin
+      title: "JWT login with a replaceable key set"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:crypto/jwt"
+
+        App_State :: struct {}
+
+        me_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, c.jwt_claims.sub)
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+
+        	keys: middleware.Jwt_Keys
+        	defer middleware.jwt_keys_destroy(&keys)
+        	jwks := transmute([]u8)string(`{"keys":[]}`)
+        	if middleware.jwt_keys_set(&keys, jwks) != jwt.Error.None {
+        		return
+        	}
+        	ono.use(&app, middleware.Jwt{keys = &keys})
+        	ono.get(&app, "/me", me_handler)
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      Keep the `Jwt_Keys` value alive until the app stops. A `defer` in a
+      setup proc runs when that proc returns, before `listen` serves.
+      Rotate a set by calling `middleware.jwt_keys_set` again with the new
+      document.
+  - h2: "Sessions"
+  - p: >-
+      `middleware.Session` loads the session before the chain goes on. The
+      zero store keeps encrypted data in the cookie, at most 4 KB, with no
+      server memory. `.Memory` keeps a random id in the cookie and the data
+      in a bounded store shared by all loops. `.Redis` shares the data
+      between servers. One key of 32 bytes is required, in `secret` or in
+      `secrets` for rotation.
+  - code:
+      lang: odin
+      title: "Memory session and its calls"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:ono/middleware/session"
+
+        use_session :: proc(app: ^ono.App(App_State), secret: []u8) {
+        	ono.use(app, middleware.Session{secret = secret, store = .Memory})
+        }
+
+        login_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	if !session.set(c, "user", "alice") {
+        		return ono.err(500, "session unavailable")
+        	}
+        	session.renew(c)
+        	return ono.redirect(303, "/")
+        }
+
+        me_from_session :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	user, ok := session.get(c, "user")
+        	if !ok {
+        		return ono.err(401, "login first")
+        	}
+        	return ono.text(200, user)
+        }
+
+        logout_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	session.destroy(c)
+        	return ono.redirect(303, "/login")
+        }
+  - p: >-
+      A session is saved only when it changed or needs a longer life. Only
+      then does the answer carry `Set-Cookie`. `session.renew(c)` after
+      login changes the id and keeps the data, so a session id from before
+      the login does not stay valid. Cookie sessions are stateless: a
+      copied cookie stays valid until it expires.
+  - h2: "CSRF"
+  - p: >-
+      `middleware.Csrf` refuses a browser request with an unsafe method
+      when it comes from a foreign site. The answer is 403. `GET`, `HEAD`
+      and `OPTIONS` pass. A request with no `Origin` and no
+      `Sec-Fetch-Site` also passes. `Origin: null` is refused. Add your own
+      origins in `trusted_origins`.
+  - code:
+      lang: odin
+      title: "CSRF with one trusted origin"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_csrf :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.Csrf{
+        		trusted_origins = []string{"https://app.example"},
+        	})
+        }
+  - do_dont:
+      - title: "Set the session before you start a stream"
+        lang: odin
+        dont: |
+          // The cookie is saved when the answer pauses. A stream cannot pause it.
+          if !ono.stream_begin(c, 200, "text/plain") {
+          	return ono.err(500, "stream")
+          }
+          if !session.set(c, "user", "alice") {
+          	return ono.streamed()
+          }
+        do: |
+          // The session is saved first. The stream then sends the cookie.
+          if !session.set(c, "user", "alice") {
+          	return ono.err(500, "session unavailable")
+          }
+          if !ono.stream_begin(c, 200, "text/plain") {
+          	return ono.err(500, "stream")
+          }
+        note: >-
+          A changed session is written back before the answer goes out.
+          Once a stream has sent its first byte, that write cannot happen.

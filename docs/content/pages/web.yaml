@@ -3,10 +3,10 @@ slug: web
 title: "Web & Validation"
 brief: "HTTP serving, request validation and rate limiting with onaz:ono, onaz:valo and onaz:ratelimit."
 see:
-  - web-ono
+  - ono-start
   - web-valo
   - web-ratelimit
-  - build-web
+  - ono-json-api
   - contract
   - benchmarks
 blocks:
@@ -31,7 +31,7 @@ blocks:
         - "Guide"
         - "What it covers"
       rows:
-        - - "Ono Web Framework (`web-ono`)"
+        - - "Ono (`ono-start`)"
           - "App(State)/Ctx(State)/Res, trie routing with params and wildcards, route groups, built-in middleware, extractors, static files, streaming and SSE."
         - - "Valo Validation & Parsing (`web-valo`)"
           - "Zero-reflection field bindings, enum-in-union pipes, custom messages, single-pass JSON/KV/lookup parsing, options flags, Layer 0 primitives and the OS-thread Pool."
@@ -97,7 +97,6 @@ blocks:
       kind: tip
       title: "Build the complete API"
       body: >-
-        The build-web recipe walks through a runnable REST API with Valo
-        validation, 422 responses in collect-all and .Fail_Fast modes, typed
-        route params, rate limiting across worker loops and graceful shutdown.
+        The JSON API recipe is one complete program: routes, a body checked
+        with `onaz:valo`, and JSON errors.
   - package_group: web_validation

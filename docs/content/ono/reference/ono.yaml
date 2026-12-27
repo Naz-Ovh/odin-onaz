@@ -1,0 +1,36 @@
+package: onaz:ono
+groups:
+  - title: App
+    names: [Empty, App, App_Options, Trailing_Slash, Redirect_Slash, Running_Server, app_init, app_destroy, start, stop, listen, shutdown, server_error, start_unix, listen_unix, host]
+  - title: Routes
+    names: [get, post, put, patch, del, head, options, all, on, get_blocking, post_blocking, put_blocking, patch_blocking, delete_blocking, del_blocking, on_blocking, group, group_use, Group, use, route, mount, url_for, redirect_rule, rewrite_rule, Host_Record, Fallback_Group, Static_Mount]
+  - title: Request
+    names: [Ctx, Request, Header_Pair, Skip, param, param_i64, param_u64, query, query_req, query_i64, query_or, query_all, Query_Pairs, query_pairs, query_next, query_segment, split_query_pair, MAX_QUERY_PAIRS, MAX_FORM_PAIRS, MAX_FORM_PARTS, MAX_FIELD_NAME, url_decode, req_header, cookie, body, bind_json, bind_proto, path, method, arena, full_path, route_pattern, Route_Pattern, client_address, Trusted_Range, Request_Env, DEFAULT_PROXY_HEADER, trusted_parse, ip_parse, ip_fold, ip_bytes, ip_parse_unfolded, range_has, is_trusted, form_value, form_all, form_file, Form_File]
+  - title: Answer
+    names: [Res, Body, Streamed, Later, json, json_raw, proto, proto_raw, PROTO_CONTENT_TYPE, text, html, bytes, empty, redirect, streamed, render, header, header_static, header_static_list, has_resp_header, resp_headers, resp_headers_reserve, resp_header_append, add_vary, set_cookie, Cookie, static_header, Static_Header, next]
+  - title: Errors
+    names: [Http_Error, err, guard, on_error, on_not_found, app_error, app_error_note, valid_json, valid_form, valid_query, valid_params, Valid_Options, Invalid_Handler, DEFAULT_MAX_ERRORS, Pattern_Error, pattern_error_text]
+  - title: Middleware
+    names: [Middleware, Compose, every, except, some, cors_with, timing_with, zstd_with, jwt_auth_middleware, ratelimit_middleware, Rate_Limit_Config, cache_purge, Log_Format, Log_Field, Log_Fields]
+  - title: Files
+    names: [send_file, static_dir, post_upload, put_upload, Upload, Upload_Options, upload_pause, upload_resume, post_files, Save_Options, Saved_File, FILES_DEFAULT_FILE_BYTES, FILES_DEFAULT_TOTAL_BYTES, FILES_DEFAULT_MAX_FILES]
+  - title: Streaming
+    names: [stream_begin, write, write_str, end, sse_begin, sse_send, sse_comment, multipart_form, DEFAULT_LIVE_HEARTBEAT_SECONDS, DEFAULT_LIVE_MAX_WAITING, Live_Id, Live, Live_Result, Live_When_Full, Live_Options, live_open, live_write, live_event, live_end, LIVE_LOOP_QUEUE_BYTES, LIVE_LOOP_QUEUE_ITEMS, DEFAULT_CHANNEL_MAX_BYTES, Channel_Options, Channel, channel_make, channel_join, channel_send, channel_destroy, LIVE_MAX_CHANNELS, LIVE_DESTROYED_KEEP]
+  - title: Late and blocking work
+    names: [Late, later, defer_reply, late_run, late_run_after, late_gone, late_ctx, DEFAULT_LATE_TIMEOUT_SECONDS, DEFAULT_MAX_LATE, blocking, Blocking_Middleware, cancelled, on_cancel, body_limit_run]
+  - title: Hooks and values
+    names: [set_value, value, on_answer, on_finish, Answer_Hook, Answer_Hold, Answer_Run, Finish_Hook, answer_hold, answer_release, answer_replace]
+  - title: WebSocket
+    names: [ws, ws_with_opts, ws_plain, ws_room, ws_send, ws_send_binary, ws_send_json, ws_read_json, ws_parse_begin, ws_close, ws_join, ws_leave, ws_handle, ws_post, ws_post_binary, ws_post_close, ws_publish, ws_publish_binary, ws_publish_from, ws_publish_binary_from, ws_publish_json, ws_publish_refusals, ws_room_count, Ws_Room, ws_param, ws_param_i64, ws_param_u64, ws_value, ws_claims, ws_jwt_header, ws_jwt_payload, ws_jwt_verified, ws_session_get, ws_basic_user, ws_arena, ws_language, ws_conn, ws_frame_make, ws_frame_free, ws_send_frame, ws_publish_frame, ws_batch_begin, ws_batch_end, ws_route_data, ws_aux, ws_set_aux, Ws, Ws_Handlers, Ws_Options, Ws_Kind, Ws_Result, Ws_Handle, Ws_Frame, WS_QUEUE_MAX_BYTES, WS_ROOM_DEFAULT_KEEP_SECONDS, WS_ROOM_DEFAULT_MAX_ROOMS, WS_ROOM_HISTORY_MAX_BYTES, WS_ROOM_HISTORY_TOTAL_MAX_BYTES, Ws_Topic_Slow, Ws_Topic_Rule, Ws_Topic_Join_Result, Ws_Topic_Publish_Result, Ws_Topic_Encode, ws_topic_publish, ws_topic_join, ws_topic_leave, ws_topic_register, WS_TOPIC_MAX_NAME_BYTES, WS_TOPIC_MAX_PATTERN_BYTES, WS_TOPIC_DEFAULT_HISTORY_BYTES, WS_TOPIC_DEFAULT_MAX_TOPICS, WS_TOPIC_DEFAULT_KEEP_SECONDS, WS_TOPIC_PENDING_MAX_KEYS, WS_TOPIC_WAITING_DEFAULT_BYTES, WS_TOPIC_SEQ_MAX, ws_user_identify, ws_user_current, ws_user_count, ws_user_publish, WS_USER_ID_MAX_BYTES]
+  - title: Testing
+    names: [Test_Error, Test_Options, Test_Answer, Test_Client, test_error_text, test_client, test_end, test_header, test_json, test_send, test_more, Route_Info, routes, routes_print]
+  - title: OpenAPI
+    names: [Answer_Doc, Route_Doc, Security_Kind, Security_Doc, Openapi_Info, openapi, openapi_json, describe]
+advanced: [app_compile, router_init, router_destroy, router_add, router_add_method, router_add_all, router_compile, router_match, router_match_into, router_compiled_bytes, router_method_from_string, Router, Router_Def, Loop_Part, Loop_Part_Entry, Loop_Run, loop_part_add, loop_state, Prepare_Env, Prepared, prepared_new, app_prep_allocator, clone_text, clone_texts, hook_link, hook_add_answer, hooks_answer, hooks_finish, Token_From, Token_State, token_from_check, token_from_clone, token_read, parse_bearer_token, Mount_Record, Reloc, relocate_string, header_token_char, PROXY_CONN_MAX]
+internal: [route_void, route_arg, route_ret, route_arg_ret, access_log_run, basic_run, bearer_run, cache_run, compress_run, cors_run, csrf_run, etag_run, idempotency_run, ip_filter_run, jwt_run, language_run, metrics_run, rate_run, request_id_run, secure_headers_run, session_run, timeout_run, timing_run, zstd_run, hex_nibble, query_raw, Pending_Req, pending_match, ip_is_mapped, header_list_contains, append_digits, flush_outcome, loop_state_make, Router_Method, Router_Status, Router_Result, Param, MAX_PARAMS, Route_Record, Group_Record, Loop_Worker]
+symbols:
+  text:
+    trap:
+      wrong: "buf: [64]u8; s := fmt.bprintf(buf[:], \"Hi %s\", name); return ono.text(200, s)"
+      right: "s := fmt.aprintf(\"Hi %s\", name, allocator = c.arena); return ono.text(200, s)"
+      why: "text does not copy. c.arena lives until the answer is sent."

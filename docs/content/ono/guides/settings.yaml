@@ -1,0 +1,190 @@
+key: ono-settings
+title: "Built-in middleware settings"
+brief: "You can pick a built-in middleware, set the fields most people change, and put the chain in a safe order."
+see:
+  - ono-middleware
+  - ono-login
+  - ono-protect
+  - ono-cache
+blocks:
+  - p: >-
+      Every built-in middleware is a settings struct in `onaz:ono/middleware`.
+      Pass the struct to `ono.use`, `ono.group` or a route call. The zero
+      value is safe. Settings are checked and copied once at registration.
+      A wrong setting becomes an `app_error`, and `ono.listen` returns
+      `.Invalid`.
+  - code:
+      lang: odin
+      title: "Smallest program: ready-made values"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        App_State :: struct {}
+
+        hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "hello")
+        }
+
+        main :: proc() {
+        	app := ono.app_init(App_State, App_State{})
+        	defer ono.app_destroy(&app)
+        	ono.use(&app, middleware.cors, middleware.timing, middleware.zstd)
+        	ono.get(&app, "/hello", hello)
+        	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `middleware.cors`, `middleware.timing` and `middleware.zstd` are
+      ready-made values. `cors` and `zstd` read their settings from
+      `ono.App_Options`. A struct passed to `ono.use` is for one place only.
+  - table:
+      headers:
+        - "Struct"
+        - "What it does"
+        - "Settings most people change"
+      rows:
+        - - "`Access_Log`"
+          - "Text or JSON log lines. One buffer per loop."
+          - "`format`, `only_failed`, `only_slow_ms`"
+        - - "`Basic`"
+          - "HTTP Basic login. 401 when wrong."
+          - "`users` or `check`, `realm`"
+        - - "`Bearer`"
+          - "Token from a header, cookie or query."
+          - "`tokens` or `check`, `from`"
+        - - "`Body_Limit`"
+          - "Refuses a body over the limit before it is read."
+          - "`max_bytes`"
+        - - "`Cache`"
+          - "Keeps full `GET` answers per loop. Sends `Age`, `X-Cache`."
+          - "`max_age_seconds`, `max_bytes`"
+        - - "`Compress`"
+          - "Picks `zstd` or `gzip` from `Accept-Encoding`."
+          - "`min_bytes`, `level`"
+        - - "`Cors`"
+          - "CORS headers. A preflight gets 204."
+          - "`allow_origins`, `allow_credentials`"
+        - - "`Csrf`"
+          - "Refuses a foreign-site browser request with 403."
+          - "`trusted_origins`"
+        - - "`Etag`"
+          - "`ETag` and 304 for `GET` and `HEAD` 200 answers."
+          - "`weak`, `max_bytes`"
+        - - "`Idempotency`"
+          - "Replays the first answer for a repeated key."
+          - "`required`, `header`, `lifetime_seconds`"
+        - - "`Ip_Filter`"
+          - "Allows or refuses client addresses and networks."
+          - "`allow`, `deny`"
+        - - "`Jwt`"
+          - "Verifies a JWT. One key or a `Jwt_Keys` set."
+          - "`key`, `algorithm`, `keys`"
+        - - "`Language`"
+          - "Picks a language. Sets `Content-Language`."
+          - "`supported`, `from`, `remember`"
+        - - "`Metrics`"
+          - "Counters per loop. Prometheus page at `/metrics`."
+          - "`path`, `name_prefix`"
+        - - "`Proxy`"
+          - "Passes requests to another HTTP server."
+          - "`targets`, `strip_prefix`"
+        - - "`Rate`"
+          - "Limits requests per key across all loops."
+          - "`limit`, `window_seconds`"
+        - - "`Request_Id`"
+          - "One ID per request. `middleware.request_id(c)` reads it."
+          - "`header`, `trust_incoming`"
+        - - "`Secure_Headers`"
+          - "Modern security headers, CSP when set."
+          - "`content_security_policy`, `x_frame_options`"
+        - - "`Session`"
+          - "Encrypted cookie, memory or Redis session."
+          - "`store`, `secret`, `lifetime_seconds`"
+        - - "`Timeout`"
+          - "Limits late and blocking handlers. 504 by default."
+          - "`seconds`, `status`"
+        - - "`Timing`"
+          - "`X-Response-Time-Us` and `Server-Timing`."
+          - "`no_server_timing`, `no_response_time`"
+        - - "`Zstd`"
+          - "Compresses `Body` answers as `zstd`."
+          - "`min_bytes`, `level`"
+  - h2: "Settings in one place"
+  - p: >-
+      A settings struct in `ono.use` scopes to that app, group or route.
+      Settings in `ono.App_Options` feed the ready-made `middleware.cors` and
+      `middleware.zstd` values.
+  - code:
+      lang: odin
+      title: "Per-place settings and App_Options settings"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        list_items :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+        	return ono.text(200, "items")
+        }
+
+        use_middleware :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app, middleware.timing, middleware.Access_Log{only_failed = true})
+        	ono.use(app, middleware.Rate{limit = 100, window_seconds = 60})
+        	ono.use(app, middleware.Timeout{seconds = 5})
+
+        	api := ono.group(app, "/api", middleware.Cors{
+        		allow_origins = []string{"https://app.example"},
+        		allow_credentials = true,
+        	})
+        	ono.get(&api, "/list", list_items)
+        }
+  - h2: "Order of the chain"
+  - p: >-
+      The first middleware in `ono.use` runs first. Code after `ono.next(c)`
+      runs on the way back. Three orders matter. `compress` stands outside
+      `cache` and `idempotency`, so one stored answer stays plain and can be
+      compressed for the encoding each client asks for. A login that reads a
+      header other than `Authorization` or `Cookie` stands before `cache`,
+      or a cache hit answers without the login check. `Timeout` stands
+      before any blocking middleware.
+  - code:
+      lang: text
+      title: "One request through the chain"
+      code: |
+        request
+          -> Cors -> Csrf -> login -> Rate -> Body_Limit
+          -> Compress -> Cache -> Idempotency -> handler
+          <- headers after next(c) run on the way back
+  - code:
+      lang: odin
+      title: "A chain in that order"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+
+        use_chain :: proc(app: ^ono.App(App_State)) {
+        	ono.use(app,
+        		middleware.Timeout{seconds = 10},
+        		middleware.Cors{},
+        		middleware.Csrf{},
+        		middleware.Rate{limit = 100, window_seconds = 60},
+        		middleware.Compress{},
+        		middleware.Cache{max_age_seconds = 30},
+        		middleware.Idempotency{required = true},
+        	)
+        }
+  - do_dont:
+      - title: "Put a header login before the cache"
+        lang: odin
+        dont: |
+          // A hit answers at once. The login behind the cache never runs.
+          ono.use(&app, middleware.Cache{}, bearer_key_login)
+        do: |
+          // The login runs first. The cache keeps answers for logged-in calls.
+          ono.use(&app, bearer_key_login, middleware.Cache{})
+        note: >-
+          `Cache` bypasses only `Authorization` and `Cookie`. A login that
+          reads `X-Api-Key` or the client address must stand before it.
