@@ -14,4 +14,4 @@
 - [ui rebuild, merged](ui-next-paused.md) (2026-12-27): what is parked, owner decisions, open questions and how to measure.
 - [scope-rule.md](scope-rule.md): what may change in a task, and why examples stay free of our own tooling
 - `llms.txt` and `llms-full.txt` (owner, 2026-12-27): only for the docs website, built by `just docs-gen`, and never in Git.
-- [Web server plan](web-server-plan.md) (2026-12-26): building `onaz:ono` out on branch `web-next`; rounds, scope and worker rules.
+- [Web server plan](web-server-plan.md) (2026-12-26): building `onaz:ono` out, on `main` since 2026-12-27; rounds, scope and worker rules.

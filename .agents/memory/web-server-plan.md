@@ -2,7 +2,8 @@
 
 Goal, in the owner's words (2026-12-19): a fully functional, super fast web framework, a library like Hono. Findings and acceptance criteria: [ono-audit.md](../Reports/ono-audit.md).
 
-- Work happens on branch `web-next` in its own worktree. `main` stays untouched until the owner agrees to a merge.
+- Owner, 2026-12-27: work goes to `main` directly, there is no other branch. Each part is committed on `main` after its review and checks; unfinished parts stay in their workers' worktrees. `web-next` was merged as `ceb8ea1`. Never push.
+- Owner, 2026-12-27: `lib/encoding/njson` is tuned and stays as it is. Web server work does not edit it.
 - Workers (owner, 2026-12-27): Sonnet 5.5 with effort by need, and DeepSeek v4.1 flash 1214 through opencode. The lead picks the model for each task, reviews every change and makes the commits.
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
 - "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
@@ -47,7 +48,7 @@ Known trap for T12: the HTTP server and the WebSocket hub both store their own p
 
 ## State on 2026-12-26
 
-Done on `web-next`: T1, T2, T3, T4, T5, T14, the stalled upload limit from T8, and cheap zstd for small answers from T21.
+Done: T1, T2, T3, T4, T5, T14, the stalled upload limit from T8, and cheap zstd for small answers from T21.
 
 Not committed: hash lookup for levels with 128 or more routes (T21). The first routes of such a level cost about 7 ns more, so number 1 looks for a better way.
 
