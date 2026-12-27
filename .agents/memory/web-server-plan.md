@@ -4,6 +4,7 @@ Goal, in the owner's words (2026-12-19): a fully functional, super fast web fram
 
 - Owner, 2026-12-27: work goes to `main` directly, there is no other branch. Each part is committed on `main` after its review and checks; unfinished parts stay in their workers' worktrees. `web-next` was merged as `ceb8ea1`. Never push.
 - Owner, 2026-12-27: `lib/encoding/njson` is tuned and stays as it is. Web server work does not edit it.
+- Owner, 2026-12-27, folders of `lib/ono`: the path says what a thing is, and no `helpers` folder. Packages: `ono/router`, `ono/request`, `ono/middleware` and `ono/middleware/<name>` for each large middleware; OpenAPI counts as one. Settings are written `middleware.Cors{...}` through the root file `ono/middleware/middleware.odin`, procedures as `session.get(c, ...)`. Only the new names exist. The handler side stays as it is: `c.path`, `ono.param(c, ...)`, `c.request`.
 - Workers (owner, 2026-12-27): Sonnet 5.5 with effort by need, and DeepSeek v4.1 flash 1214 through opencode. The lead picks the model for each task, reviews every change and makes the commits.
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
 - "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
