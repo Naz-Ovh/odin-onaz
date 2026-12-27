@@ -153,7 +153,11 @@ sse_begin :: proc(c: ^Ctx($S)) -> bool {
 	}
 	_ = header(c, "Content-Type", "text/event-stream; charset=utf-8")
 	_ = header(c, "Cache-Control", "no-cache")
-	return stream_begin(c, 200, "")
+	if !stream_begin(c, 200, "") {
+		return false
+	}
+	c._stream_state.event_stream = true
+	return true
 }
 
 // sse_send encodes ev with onaz:net/sse and writes it to the open stream.

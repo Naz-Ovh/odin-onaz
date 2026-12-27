@@ -119,7 +119,7 @@ worker_pending_acquire :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
 // worker_pending_release is the one way a slot is given up. The free list is last in, first out,
 // so its release stamps never increase from the head.
 @(private)
-worker_pending_release :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
+worker_pending_release :: #force_inline proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
 	if w == nil || p == nil {
 		return
 	}

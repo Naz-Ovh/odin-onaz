@@ -56,7 +56,7 @@ Wheel :: struct {
 // timer_start runs t.run once after after_ms milliseconds, never earlier. A running timer moves.
 // A running timer keeps loop_run alive. Owner thread only.
 @(require_results)
-timer_start :: proc(l: ^Loop, t: ^Timer, after_ms: i64) -> Error {
+timer_start :: #force_inline proc(l: ^Loop, t: ^Timer, after_ms: i64) -> Error {
 	if l == nil || owner != l || t == nil || t.run == nil || after_ms < 0 || after_ms > MAX_TIMER_MS {
 		return .Invalid
 	}
@@ -82,7 +82,7 @@ timer_arm :: proc(w: ^Wheel, t: ^Timer, due, now: u64) {
 }
 
 // timer_stop cancels a running timer. It does nothing for a timer that is not running.
-timer_stop :: proc(l: ^Loop, t: ^Timer) {
+timer_stop :: #force_inline proc(l: ^Loop, t: ^Timer) {
 	if l != nil && owner == l && t != nil && t.active {
 		wheel_unlink(&l.timers, t)
 	}

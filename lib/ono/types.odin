@@ -156,8 +156,9 @@ Request :: struct {
 // Stream_State is what on_finish reports for an answer that was streamed.
 @(private)
 Stream_State :: struct {
-	status: u16,
-	bytes:  int,
+	status:       u16,
+	event_stream: bool, // Set by sse_begin, for live_open.
+	bytes:        int,
 }
 
 // Chain_Entry is one step of a compiled chain: a plain procedure, or a run procedure with its prepared data.
@@ -352,6 +353,9 @@ App :: struct($State: typeid) {
 	_root:                      ^App(State),
 	_late_loops:                [dynamic]^Late_Loop, // Stable control blocks, kept until app_destroy.
 	_late_mu:                   sync.Mutex, // Guards the late loop list of this app.
+	_live_loops:                [dynamic]^Live_Loop, // Live streams, one block per loop, kept until app_destroy.
+	_channels:                  ^Channel_Registry, // Every channel record, kept until app_destroy.
+	_live_mu:                   sync.Mutex, // Guards _live_loops.
 	prefix:                     string,
 	_group_id:                  int,
 	_host:                      int, // On a view: 1 + the index of its host, or 0.

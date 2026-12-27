@@ -23,6 +23,7 @@ Loop_Worker :: struct($State: typeid) {
 	arena_alloc:  runtime.Allocator,
 	arena_ready:  bool,
 	late_loop:    ^Late_Loop,
+	live_loop:    ^Live_Loop,
 	server:       server.Server,
 	pending_all:  [dynamic]^Pending_Req,
 	pending_free: ^Pending_Req,
@@ -284,6 +285,15 @@ worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 		w.late_loop = ll
 	}
 	w.loop_run.late_loop = w.late_loop
+	if w.live_loop == nil {
+		ll, ok := live_loop_create(&w.app._live_loops, &w.app._live_mu, w.allocator)
+		if !ok {
+			worker_resources_release(w)
+			return .Allocation
+		}
+		w.live_loop = ll
+	}
+	w.loop_run.live_loop = w.live_loop
 	box, bok := late_arena_create(w.allocator)
 	if !bok {
 		worker_resources_release(w)
@@ -302,6 +312,7 @@ worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 @(private)
 worker_loop_start :: proc(w: ^Loop_Worker($S)) {
 	late_loop_start(w.late_loop, w, &w.server.lp, &w.app.options)
+	live_loop_start(w.live_loop, &w.server.lp)
 }
 
 // worker_handler builds the server callbacks that drive a worker loop.
@@ -375,6 +386,9 @@ worker_resources_release :: proc(w: ^Loop_Worker($S)) {
 		} else {
 			late_pool_stop_requests(w.late_loop, nil)
 		}
+	}
+	if w.live_loop != nil {
+		live_loop_close(w.live_loop)
 	}
 	if w.server.initialized {
 		server.server_destroy(&w.server)

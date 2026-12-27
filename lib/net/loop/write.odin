@@ -112,6 +112,16 @@ queued_bytes :: proc(l: ^Loop, s: Socket) -> int {
 	return n
 }
 
+// queued_unsent is queued_bytes without the cork buffer: the bytes that the kernel already
+// refused and that on_writable follows once they have left.
+queued_unsent :: proc(l: ^Loop, s: Socket) -> int {
+	p := lookup(l, s)
+	if p == nil {
+		return 0
+	}
+	return p.end - p.start
+}
+
 // write returns bytes accepted, including buffered bytes. On Backpressure
 // retry only data[written:] after on_writable. No borrowed slice is retained.
 @(require_results)

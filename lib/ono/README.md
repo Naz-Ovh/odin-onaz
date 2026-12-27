@@ -924,6 +924,126 @@ language and connection headers): about 3.7 KB each (measured as process RSS del
 3.6 KB of tracked heap). Idle slots and the arena blocks they hold return on the loop
 sweep, as with `Pending_Req`.
 
+## Live streams
+
+A live stream is an answer that stays open after the handler has returned: Server-Sent
+Events or plain chunks, for one client or for many, written from any thread. A quiet
+stream costs about 1.35 KB of memory, all in all (measured on Linux with 10,000 streams).
+
+Start the stream with `sse_begin` or `stream_begin`, call `live_open`, and return
+`streamed()`. `live_open` returns `ok = false` for `HEAD`, for a server that is stopping
+and in the test client; return `streamed()` then too.
+
+### A counter for one client
+
+A thread of your own sends one number a second. It stops when the client has left:
+
+```odin
+count :: proc(live: ono.Live(App_State)) {
+	for n := 1; ; n += 1 {
+		buf: [24]u8
+		if ono.live_event(live, sse.Event{data = fmt.bprintf(buf[:], "%d", n)}) == .Closed {
+			return
+		}
+		time.sleep(time.Second)
+	}
+}
+
+counter :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if !ono.sse_begin(c) {
+		return ono.err(500, "stream")
+	}
+	if live, ok := ono.live_open(c); ok {
+		thread.create_and_start_with_poly_data(live, count, self_cleanup = true)
+	}
+	return ono.streamed()
+}
+```
+
+- `live_write(live, bytes)` sends bytes as they are. `live_event(live, event)` sends one
+  event. Both give `.Sent`, `.Full` (the client is too slow) or `.Closed`.
+- From another thread, `.Sent` means that the loop of the stream has taken the bytes.
+- `live_end(live)` ends the stream after what is waiting. A client that does not take the
+  rest is dropped after 30 seconds.
+- A `Live` value is small. It stays safe after the client has left and after the server
+  has stopped.
+- An event with a line break in `event` or `id`, or a CR in `data`, is not sent
+  (`live_event` gives `.Full`). A line break in `data` makes one `data:` line per line.
+- The `on_finish` hooks run when the handler returns, not when the stream ends.
+
+### A chat or a price feed for many
+
+A channel encodes an event once. All streams share the bytes, on all loops. The sender
+does not wait for any client.
+
+```odin
+prices, ok := ono.channel_make(&app, ono.Channel_Options{history = 100})
+
+feed :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if !ono.sse_begin(c) {
+		return ono.err(500, "stream")
+	}
+	if live, open := ono.live_open(c); open {
+		ono.channel_join(c.app.prices, live, ono.req_header(c, "Last-Event-ID"))
+	}
+	return ono.streamed()
+}
+
+// From any thread:
+ono.channel_send(prices, sse.Event{data = "BTC 64123", id = "1041", has_id = true})
+```
+
+- A stream leaves its channels when it ends. A stream may be in several channels.
+- Each event costs one system call for each client, at most. Events that wait together
+  for a loop leave in one call for each client. A stream in two channels may need more.
+- Events of one sender arrive in order.
+- `channel_destroy` drops the history and the members, and leaves their streams open. Drop
+  the pointer then. A late call from another thread does nothing: the small record is not
+  used again until 1,024 more channels have been destroyed. `app_destroy` frees what is
+  left.
+
+### `Last-Event-ID`
+
+A browser that lost the connection opens it again and sends the `id` of the last event it
+got. Give every event an `id` and set `history`. Pass the header to `channel_join`: the
+missed events come first, in order, none twice. An id that the history no longer holds
+gives the whole history. An empty id gives none of it.
+
+### Slow clients and limits
+
+| Limit | Default | What happens at the limit |
+| --- | --- | --- |
+| `Live_Options.max_waiting_bytes` | 64 KB | `when_full`: `.Refuse` (default) drops the new bytes, `.Close` drops the client |
+| `Channel_Options.history` | 0 events | the oldest event leaves the history |
+| `Channel_Options.max_bytes` | 256 KB | the same, by bytes |
+| `LIVE_LOOP_QUEUE_BYTES`: what other threads hand to one loop | 4 MB | the send gets `.Full`; `channel_send` skips that loop |
+| `LIVE_LOOP_QUEUE_ITEMS`: entries that wait for one loop | 1,048,576 | `channel_join` returns `false` |
+| `LIVE_MAX_CHANNELS`: channels of an app at one time | 1,048,576 | `channel_make` fails |
+
+- One event must fit in `max_waiting_bytes`.
+- With `.Refuse`, a slow member of a channel misses events. With `.Close` it connects
+  again and gets them from the history.
+- A client that joins with a `Last-Event-ID` may also keep the replayed events waiting,
+  up to `max_bytes`. These bytes are shared with the history, not copied.
+- `max_seconds` ends a stream after that time.
+- A client that closes its side of the connection ends the stream.
+
+### Heartbeats, shutdown and proxies
+
+An event stream that had nothing to send for 15 seconds gets a comment line, which the
+browser ignores. `heartbeat_seconds` changes the time, and `-1` turns it off. Plain
+streams get none. `on_close` runs once for every stream that opened, on its loop.
+
+`shutdown` ends every stream at once, with the last chunk, and closes the connection, so
+streams do not hold it up. HTTP/1.0 clients get no chunks; for them the end of the
+connection ends the stream.
+
+A proxy in front must not collect the answer. `X-Accel-Buffering: no` is sent for event
+streams, which nginx follows. It is added by `live_open`, so call `live_open` before you
+send the first event. With another proxy, turn response buffering off for the path, and
+set its read timeout longer than the heartbeat time. Use HTTP/1.1 to the backend
+(`proxy_http_version 1.1` in nginx).
+
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
@@ -981,7 +1101,8 @@ rate_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 - `sse_begin(c)`, `sse_send(c, ev)` and `sse_comment(c, text)` start a
   `text/event-stream; charset=utf-8` response with `Cache-Control: no-cache`
   and encode frames with `onaz:net/sse`; finish with `end(c)` and return
-  `streamed()`.
+  `streamed()`. To keep the answer open after the handler returns, see
+  [Live streams](#live-streams).
 
 ```odin
 stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
@@ -1625,6 +1746,9 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `testing.odin`, `testing_wire.odin` | `test_client`, `test_send`, `test_more`, `test_end`; request building, answer parsing and cookies. |
 | `routes.odin` | `Route_Info`, `routes` and `routes_print`. |
 | `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
+| `live.odin`, `live_loop.odin`, `live_slot.odin`, `live_push.odin`, `live_msg.odin`, `live_beat.odin` | Live streams: the calls, the work of each loop, open and end, slow clients, shared encoded pieces and heartbeats. |
+| `channel.odin`, `channel_member.odin`, `channel_registry.odin` | Channels: history, send and join; membership on each loop; the records and their limit. |
+| `live_test.odin`, `channel_test.odin`, `channel_load_test.odin` | Live streams over real sockets, channel history, and a load test with four loops. |
 | `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |

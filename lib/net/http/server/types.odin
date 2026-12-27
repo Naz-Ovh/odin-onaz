@@ -139,6 +139,7 @@ Server :: struct {
 	date_buf:    [32]u8,
 	date_len:    int,
 	allocator:   mem.Allocator,
+	live:        map[loop.Socket]Live_State, // Live answers by socket; nil while there is none.
 	initialized: bool,
 	listening:   bool,
 	local_listener: bool, // Listens on a Unix socket, which has no port.

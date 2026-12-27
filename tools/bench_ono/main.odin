@@ -281,12 +281,13 @@ bench :: proc(o: Options) -> bool {
 	} else {
 		cases_ok, case_rows = run_cases(exe, o, p)
 	}
+	channel_ok, channel_rows := run_channel(exe, o, p)
 	router_ok, router_rows := run_router(exe, o, p)
-	if case_rows + router_rows == 0 {
+	if case_rows + channel_rows + router_rows == 0 {
 		fmt.eprintln("no case matches:", o.filter)
 		return false
 	}
-	if !cases_ok || !router_ok {
+	if !cases_ok || !channel_ok || !router_ok {
 		fmt.println("\nRESULT: FAILED")
 		return false
 	}

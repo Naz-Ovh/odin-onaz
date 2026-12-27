@@ -390,6 +390,11 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 
 // serve runs the named case as a server process; it returns only when setup fails.
 serve :: proc(name: string) -> bool {
+	for c in CHANNEL_CASES {
+		if name == c.name {
+			return serve_channel()
+		}
+	}
 	c, found := find_case(name)
 	if !found {
 		fmt.eprintln("unknown case:", name)

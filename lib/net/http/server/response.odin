@@ -543,8 +543,9 @@ complete_wire :: proc (c: ^Conn_State) -> bool {
 	return true
 }
 
+// Forced inline: it has two callers, and the call on the response path must not become a real one.
 @(private)
-finish_response :: proc (c: ^Conn_State) -> bool {
+finish_response :: #force_inline proc (c: ^Conn_State) -> bool {
 	x := c.extra
 	if x == nil {
 		return false

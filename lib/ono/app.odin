@@ -45,6 +45,8 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a._loop_parts = make([dynamic]Loop_Part_Entry, 0, 0, allocator)
 	a._loop_tree = make([dynamic]Loop_Part_Entry, 0, 0, allocator)
 	a._late_loops = make([dynamic]^Late_Loop, 0, 0, allocator)
+	a._live_loops = make([dynamic]^Live_Loop, 0, 0, allocator)
+	a._channels = channel_registry_make(allocator)
 	a._url_redirect_targets = make([dynamic]string, 0, 0, allocator)
 	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
 	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
@@ -97,6 +99,7 @@ app_destroy :: proc(a: ^App($State)) {
 	delete(a.named)
 	delete(a._loop_parts)
 	delete(a._loop_tree)
+	live_app_destroy(a)
 	for ll in a._late_loops {
 		late_loop_destroy(ll)
 	}

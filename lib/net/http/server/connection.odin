@@ -331,6 +331,9 @@ conn_close :: proc (l: ^loop.Loop, s: loop.Socket) {
 	          x.handler.on_aborted != nil {
 		x.handler.on_aborted(srv, &x.req)
 	}
+	if !c.upgraded {
+		live_closed(c)
+	}
 	release_extra(c)
 	remove_conn(srv, c)
 }
@@ -453,7 +456,8 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 	if x := c.extra; x != nil {
 		if x.resp.active && !x.resp.ended {
 			// A body that can no longer complete: close now, and conn_close tells the handler.
-			if !x.body_complete {
+			// A live answer closes too, so that a client that left does not stay.
+			if _, live := live_state(c); !x.body_complete || live {
 				loop.close(l, s)
 			}
 			return
@@ -675,7 +679,9 @@ conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
 	}
 	if x.resp.active {
 		x.in_feed = true
-		if x.handler.on_writable != nil {
+		if state, live := live_state(c); live {
+			state.hooks.writable(state.data)
+		} else if x.handler.on_writable != nil {
 			x.handler.on_writable(srv, &x.req)
 		}
 		x.in_feed = false

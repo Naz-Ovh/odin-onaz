@@ -196,6 +196,7 @@ server_destroy :: proc (s: ^Server) {
 	}
 	delete(s.extras)
 	delete(s.conns)
+	delete(s.live)
 	loop.loop_destroy(&s.lp)
 	s^ = {}
 }

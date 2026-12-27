@@ -14,7 +14,7 @@ SHUTDOWN_MAX_SECONDS :: 365 * 24 * 60 * 60
 // no request in progress, and finish the running requests. After at most seconds, what is left is
 // closed and its requests hear on_aborted. It joins the threads and releases everything as stop
 // does, and returns true when every loop ended before the limit.
-// Upgraded connections stay open until the limit. Call it from the thread that owns rs.
+// Live streams end at once. Upgraded connections stay open until the limit. Call it from the thread that owns rs.
 // A second call, or a call after the loops ended by themselves, does nothing more.
 shutdown :: proc(rs: ^Running_Server($State), seconds := 10) -> bool {
 	if rs == nil || !rs.started {
@@ -32,6 +32,7 @@ shutdown :: proc(rs: ^Running_Server($State), seconds := 10) -> bool {
 		if sync.atomic_load(&w.running) == 0 {
 			continue
 		}
+		live_loop_shutdown(w.live_loop) // Ends the live streams, so that they do not hold the drain up.
 		// Invalid means the loop ended while this ran, which is as good as drained.
 		if err := call_loop(&w.server, &w.running, server.server_drain, start, limit); err != .None && err != .Invalid {
 			clean = false
