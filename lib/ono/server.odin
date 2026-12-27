@@ -181,6 +181,7 @@ ctx_begin :: #force_inline proc(
 	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
 	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, nil
 	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, "", false, {}
+	ctx._form = nil
 	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
 	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false

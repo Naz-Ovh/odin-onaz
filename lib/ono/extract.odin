@@ -199,6 +199,135 @@ query_or :: proc(c: ^Ctx($S), name: string, fallback: i64) -> i64 {
 	return value
 }
 
+// query_segment returns the next non-empty pair of a query string and advances pos past its '&'.
+@(private)
+query_segment :: proc(q: string, pos: ^int) -> (seg: string, ok: bool) {
+	for pos^ <= len(q) {
+		start := pos^
+		j := start
+		for j < len(q) && q[j] != '&' {
+			j += 1
+		}
+		pos^ = j + 1
+		if j > start {
+			return q[start:j], true
+		}
+		if j >= len(q) {
+			break
+		}
+	}
+	return "", false
+}
+
+// split_query_pair splits a pair at its first '='; a pair without one has an empty value.
+@(private)
+split_query_pair :: proc(seg: string) -> (raw_name, raw_value: string) {
+	for i in 0 ..< len(seg) {
+		if seg[i] == '=' {
+			return seg[:i], seg[i + 1:]
+		}
+	}
+	return seg, ""
+}
+
+// query_all returns every decoded value of a repeated query name, in order.
+// Bad percent escapes keep the raw text, as query does. Strings point into the arena or query.
+query_all :: proc(c: ^Ctx($S), name: string) -> []string {
+	if c == nil || len(name) > MAX_FIELD_NAME {
+		return nil
+	}
+	q := c.query
+	out: [dynamic]string
+	out.allocator = c.arena
+	pos := 0
+	count := 0
+	for {
+		if count >= MAX_QUERY_PAIRS {
+			break
+		}
+		seg, found := query_segment(q, &pos)
+		if !found {
+			break
+		}
+		count += 1
+		raw_name, raw_value := split_query_pair(seg)
+		if len(raw_name) > MAX_FIELD_NAME {
+			continue
+		}
+		matched := raw_name == name
+		if !matched {
+			encoded := false
+			for ch in transmute([]u8)raw_name {
+				if ch == '%' || ch == '+' {
+					encoded = true
+					break
+				}
+			}
+			if encoded {
+				if decoded, ok := url_decode(c, raw_name, true); ok && decoded == name {
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		value := raw_value
+		if decoded, ok := url_decode(c, raw_value, true); ok {
+			value = decoded
+		}
+		if _, aerr := append(&out, value); aerr != nil {
+			return nil
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out[:]
+}
+
+// Query_Pairs walks the pairs of a query string. Make one with query_pairs.
+Query_Pairs :: struct {
+	request: ^Request,
+	pos:     int,
+	count:   int,
+}
+
+// query_pairs returns a walk over every name and value of the query, decoded and in order:
+//
+//	pairs := ono.query_pairs(c)
+//	for name, value in ono.query_next(&pairs) { ... }
+query_pairs :: proc(r: ^Request) -> Query_Pairs {
+	return Query_Pairs{request = r}
+}
+
+// query_next returns the next pair. A bad percent escape keeps the raw text, as query does. The walk
+// ends after MAX_QUERY_PAIRS pairs and at a name longer than MAX_FIELD_NAME.
+query_next :: proc(it: ^Query_Pairs) -> (name: string, value: string, ok: bool) {
+	r := it.request
+	if r == nil || it.count >= MAX_QUERY_PAIRS {
+		return "", "", false
+	}
+	seg, found := query_segment(r.query, &it.pos)
+	if !found {
+		return "", "", false
+	}
+	it.count += 1
+	raw_name, raw_value := split_query_pair(seg)
+	if len(raw_name) > MAX_FIELD_NAME {
+		it.count = MAX_QUERY_PAIRS
+		return "", "", false
+	}
+	name, value = raw_name, raw_value
+	if decoded, dok := url_decode(r, raw_name, true); dok {
+		name = decoded
+	}
+	if decoded, dok := url_decode(r, raw_value, true); dok {
+		value = decoded
+	}
+	return name, value, true
+}
+
 // req_header returns a request header value case-insensitively.
 req_header :: proc(c: ^Request, name: string) -> string {
 	if c == nil {

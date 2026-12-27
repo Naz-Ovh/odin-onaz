@@ -816,6 +816,176 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 }
 ```
 
+## Query, forms and validation
+
+Reading input is one line in a handler. The `valid_*` helpers parse the input
+straight into bound `valo` fields, with memory from the request arena only.
+They return `nil` when the input is good, so `or_return` stops the handler on a
+bad one. Otherwise the result is a ready answer with `Content-Type:
+application/problem+json`:
+
+- `400` when the JSON text is not valid JSON.
+- `415` when the content type is not the expected type.
+- `422` when the input breaks a rule.
+- `413` when a form body goes over a limit.
+
+```odin
+package main
+
+import "core:fmt"
+import "onaz:ono"
+import v "onaz:valo"
+
+App_State :: struct {
+	dir: string,
+}
+
+User_In :: struct {
+	name:    string,
+	email:   string,
+	address: struct {
+		city: string,
+		zip:  string,
+	},
+}
+
+// One line checks and fills User_In. On a bad body it answers 400, 415 or 422.
+create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	u: User_In
+	addr := [2]v.Field{
+		v.field("city", &u.address.city, .Required, v.min(2)),
+		v.field("zip", &u.address.zip, .Required, v.min(5)),
+	}
+	fields := [3]v.Field{
+		v.field("name", &u.name, .Required, v.min(2), v.max(64)),
+		v.field("email", &u.email, .Required, .Email),
+		v.object("address", addr[:]),
+	}
+	ono.valid_json(c, fields[:]) or_return
+	return ono.json(c, 201, u.name)
+}
+
+// Optional query getters: query(c, name), query_req(c, name), query_i64(c, name),
+// query_all(c, name) -> []string, and query_pairs(c) to walk over all of them.
+list_users :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	tags := ono.query_all(c, "tag")
+	page := ono.query_i64(c, "page") or_return
+	// pairs := ono.query_pairs(c)
+	// for name, value in ono.query_next(&pairs) { ... }
+	return ono.json(c, 200, struct{ tags: []string, page: i64 }{tags, page})
+}
+
+Upload_In :: struct {
+	title: string,
+}
+
+// Forms parse at most once per request, also when read field by field.
+upload :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	form_in: Upload_In
+	fields := [1]v.Field{v.field("title", &form_in.title, .Required, v.min(3))}
+	ono.valid_form(c, fields[:]) or_return
+
+	file, ok := ono.form_file(c, "picture")
+	ono.guard(ok, 422, "picture is required") or_return
+	// file.name is the client file name, file.content_type and file.data are the part's.
+	return ono.json(c, 200, struct{ title: string, name: string }{
+		form_in.title, file.name,
+	})
+}
+
+// Show query, form and path values converted to every valo type.
+search :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	limit: i32
+	fields := [1]v.Field{v.field("limit", &limit, .Required, v.range(1, 100))}
+	ono.valid_query(c, fields[:]) or_return
+	return ono.json(c, 200, limit)
+}
+
+// Path parameters are validated the same way, for example on /users/:id.
+show_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	id: u64
+	fields := [1]v.Field{v.field("id", &id, .Required, v.min_u64(1))}
+	ono.valid_params(c, fields[:]) or_return
+	return ono.json(c, 200, id)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	ono.post(&app, "/users", create_user)
+	ono.get(&app, "/users", list_users)
+	ono.post(&app, "/upload", upload)
+	ono.get(&app, "/search", search)
+	ono.get(&app, "/users/:id{[0-9]+}", show_user)
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
+}
+```
+
+### Errors
+
+An error answer has this exact shape:
+
+```json
+{"title":"Unprocessable Entity","status":422,"errors":[{"path":"address.zip","code":"too_short","message":"is too short","min":5}]}
+```
+
+`min` and `max` hold the numbers of a limit (`Too_Short`, `Too_Long`, `Min`,
+`Max`, `Range`, `Exact_Len` and the array length codes). Client text in an error
+(such as an unknown field name) is JSON-escaped. `Valid_Options` holds
+`options: valo.Options`, `on_invalid` and `max_errors` (32 by default). The
+callback is `proc(c: ^ono.Request, issues: []valo.Issue) -> ono.Res`; a `^Ctx`
+converts to `^Request`, so it works with every app state. A non-nil answer from
+it replaces the default one. The options may live on the stack of the handler;
+the answer never points into them.
+
+### Codes
+
+`code` is one of these fixed words, made from `valo.Code`:
+`none`, `required`, `null_not_allowed`, `wrong_type`, `out_of_range`,
+`too_short`, `too_long`, `exact_len`, `min`, `max`, `range`, `gt`, `lt`,
+`multiple_of`, `not_finite`, `not_in_choices`, `prefix`, `suffix`, `contains`,
+`invalid_email`, `invalid_url`, `invalid_uuid`, `invalid_ipv4`, `invalid_ipv6`,
+`invalid_date`, `invalid_datetime`, `invalid_slug`, `invalid_semver`,
+`invalid_hex`, `invalid_digits`, `invalid_alpha`, `invalid_alnum`,
+`must_be_true`, `must_be_false`, `too_few_items`, `too_many_items`,
+`duplicate_item`, `fixed_len_mismatch`, `unknown_field`, `syntax`,
+`scratch_too_small`, `out_of_memory`, `custom`.
+
+Transport errors also use this list: `wrong_type` for 415, `syntax` for
+malformed bodies and path escapes, `too_many_items` and `too_long` for over-limit
+pairs, parts and names, and `out_of_memory` for 500.
+
+### Forms and query readers
+
+- `query(c, name)` and `query_req(c, name)` return the first value, as before.
+  `query_all(c, name)` returns every decoded value in order, and
+  `pairs := ono.query_pairs(c)` starts a walk over decoded names and values:
+  `for name, value in ono.query_next(&pairs) { ... }`. A bad percent escape
+  keeps the raw text, the same as `query`.
+- `form_value(c, name)`, `form_all(c, name)` and `form_file(c, name)` read
+  urlencoded and multipart forms. A form is parsed at most once per request,
+  also when read field by field. A wrong content type gives `415` to
+  `valid_form`; a malformed body gives `400`; a limit gives `413`.
+- `Form_File` holds `name` (the client file name), `content_type` and `data`.
+- Values from `query_all`, `query_pairs` and the form readers point into the
+  query or request body, or into the request arena after decoding or
+  transforming. Strings in `valid_*` targets point into the body or the request
+  arena as well. All of them live until the request ends.
+
+### Limits
+
+| Constant | Value | Applies to |
+| --- | ---: | --- |
+| `MAX_QUERY_PAIRS` | 256 | Query pairs read by `query_all`, `query_pairs`, `valid_query`. |
+| `MAX_FORM_PAIRS` | 1024 | Text fields in an urlencoded or multipart form. |
+| `MAX_FORM_PARTS` | 1024 | Parts in a multipart form. |
+| `MAX_FIELD_NAME` | 256 | Length of a query, form or path parameter name. |
+
+A body over a limit is refused with `413` or `400`; a hostile body cannot make
+the readers run longer than the limit allows.
+
 ## Pages from templates
 
 `ono.render(c, view, data, status := 200)` renders a compiled
@@ -1151,7 +1321,9 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
 | `mount.odin`, `mount_compile.odin`, `mount_run.odin` | Mounted apps: setup checks, flattened routes and fallbacks, and the typed request bridge. |
-| `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
+| `extract.odin` | Fallible extractors, optional getters, `query_all` and `query_pairs`, URL decoding, JSON and protobuf binding. |
+| `forms.odin` | Lazy urlencoded and multipart form readers: `form_value`, `form_all`, `form_file`. |
+| `valid.odin`, `valid_error.odin` | `valid_json`, `valid_form`, `valid_query`, `valid_params`; error codes and `problem+json` answers. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
 | `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
@@ -1184,6 +1356,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 | `mount_test.odin` | Mounted apps: two state types, order, paths, prefix values, error and fallback handlers, request values and hooks, setup errors, nested mounts. |
 | `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
+| `forms_test.odin`, `valid_test.odin` | Query, form and validation readers, limits, error JSON, all valo target types, seeded fuzz and per-request reset. |
 | `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
 
 ## Verification

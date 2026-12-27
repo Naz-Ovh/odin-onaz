@@ -22,6 +22,7 @@ Server_Kind :: enum {
 	Param_Mounted,
 	Json_Encode,
 	Json_Decode,
+	Json_Valid,
 	Cors,
 	Csrf,
 	Ip_Filter,
@@ -76,6 +77,7 @@ CASES := [?]Case{
 	{"json-encode-1loop", .Json_Encode, 1, ""},
 	{"json-encode-4loops", .Json_Encode, 4, ""},
 	{"post-json-decode", .Json_Decode, 1, ""},
+	{"post-json-valid", .Json_Valid, 1, "post-json-decode"},
 	{"param-ready-cors", .Cors, 1, ""},
 	{"mw-csrf", .Csrf, 1, "param-ready"},
 	{"mw-ip-filter", .Ip_Filter, 1, "param-ready"},
@@ -161,7 +163,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		expected_render = render_expected_body(allocator)
 	}
 	switch kind {
-	case .Text, .Raw_Text, .Json_Decode:
+	case .Text, .Raw_Text, .Json_Decode, .Json_Valid:
 		d.content_type = TEXT_CONTENT_TYPE
 	case .Render_3kb:
 		d.content_type = HTML_CONTENT_TYPE
@@ -219,7 +221,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 				id, id, allocator = allocator,
 			)
 			d.bodies[i] = ready_body(i, allocator)
-		case .Json_Decode:
+		case .Json_Decode, .Json_Valid:
 			body := fmt.aprintf("{{\"name\":\"user%d\",\"age\":36}}", id, allocator = allocator)
 			d.requests[i] = fmt.aprintf(
 				"POST /users HTTP/1.1\r\nHost: bench\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",

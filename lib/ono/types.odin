@@ -140,6 +140,7 @@ Request :: struct {
 	_stream_state: Stream_State,
 	_loops:        ^Loop_Run, // The per-loop state of middleware; nil outside a server.
 	_request_id:   string,
+	_form:         ^Form_State, // The parsed form in the request arena; nil until used.
 }
 
 // Stream_State is what on_finish reports for an answer that was streamed.

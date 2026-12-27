@@ -10,6 +10,7 @@ import "core:strconv"
 import "onaz:ono"
 import server "onaz:net/http/server"
 import tmpl "onaz:text/html_template"
+import valo "onaz:valo"
 
 Render_Item :: struct {
 	name: string,
@@ -114,6 +115,22 @@ ono_render_page :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 
 ono_bind_user :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 	v := ono.bind_json(c, User_Bind) or_return
+	return ono.text(200, v.name)
+}
+
+User_Valid_Bind :: struct {
+	name: string,
+	age:  i32,
+}
+
+// ono_valid_json_user checks the body with onaz:valo through valid_json.
+ono_valid_json_user :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	v: User_Valid_Bind
+	fields := [2]valo.Field{
+		valo.field("name", &v.name, .Required, valo.min(3), valo.max(64)),
+		valo.field("age", &v.age, .Required, valo.min(0), valo.max(120)),
+	}
+	ono.valid_json(c, fields[:]) or_return
 	return ono.text(200, v.name)
 }
 
@@ -247,6 +264,8 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/users/:id", ono_user_json)
 	case .Json_Decode:
 		ono.post(&app, "/users", ono_bind_user)
+	case .Json_Valid:
+		ono.post(&app, "/users", ono_valid_json_user)
 	case .Cors:
 		ono.use(&app, ono.cors)
 		ono.get(&app, "/users/:id", ono_user_ready)
