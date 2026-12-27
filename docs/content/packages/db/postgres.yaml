@@ -165,7 +165,7 @@ api:
     sig: "pool_destroy :: proc(p: ^Pool) -> []Pool_Eviction"
     brief: "Frees pool slots and returns eviction records for connections to close."
   - name: "async_conn_init"
-    sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Core_Config, tls_cfg: Maybe(tls.Client_Config), cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
+    sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Core_Config, tls_cfg: Maybe(tls.Client_Config), cbs: Async_Conn_Callbacks, allocator := context.allocator, quantum_safe := false) -> Error"
     brief: "Initializes an async PostgreSQL connection on a caller-owned loop."
     details: "Core_Config is Startup_Config (user, database, password, application_name, channel binding, nonce, extra). Optional quantum_safe (default false) enables the quantum-safe TLS offer. Callbacks: on_ready, on_event, on_error, on_close, user_data. No internal threads or locks."
     example: |

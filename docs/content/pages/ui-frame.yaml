@@ -45,7 +45,7 @@ blocks:
         - - "shortcuts, undo_snaps"
           - "Optional caller slices for shortcut chords and text undo snapshots; nil disables them."
         - - "measure_cache, para_cache"
-          - "Optional slices sized MEASURE_CACHE_MAX / PARA_CACHE_MAX for per-frame text width and paragraph layout caching; nil disables caching."
+          - "Optional slices sized MEASURE_CACHE_MAX (256 entries) / PARA_CACHE_MAX (4 entries) for per-frame text width and paragraph layout caching; nil disables caching."
         - - "double_click_ms, double_click_dist"
           - "Repeat-press thresholds in host ms and device px; <= 0 uses 400 ms and 4 px."
         - - "anims, reduced_motion"

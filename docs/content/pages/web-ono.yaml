@@ -23,8 +23,8 @@ blocks:
   - p: >-
       Initialise with `app_init($State, state, opts := App_Options{}, allocator :=
       context.allocator) -> App(State)` and pair it with `defer app_destroy(&app)`.
-      The generic inference means `ono.app_init(State, State{})` works without
-      spelling the typeid. Handlers and middleware share one signature:
+      The typeid argument is required; it is not inferred from the state
+      argument, so write `ono.app_init(State, State{})`. Handlers and middleware share one signature:
       `proc(c: ^ono.Ctx(State)) -> ono.Res`. `Res` is the tagged union
       `union { Body, Streamed, Http_Error }`; the nil value means success/no error,
       which makes helpers such as `param_i64` and `bind_json` compose with
@@ -33,8 +33,8 @@ blocks:
       - "Handler result: `Body{status, content_type, data, location}`, `Streamed{}` for an already-written stream, or `Http_Error{status, message}` for the error path."
       - "`on_error(&app, fn)` installs a custom error handler; without one, `Http_Error` is flushed as `text/plain` with the status and message, defaulting status 0 to 500 and an empty message to Error."
       - "`on_not_found(&app, fn)` overrides the default 404 response; unmatched methods return 405 with an `Allow` header built from the methods registered on that path."
-      - "`App_Options` tunes server limits (`capacity`, `max_backpressure`, `max_head_bytes`, `max_body_bytes`, `max_pending_bytes`, `idle_timeout_seconds`, `header_timeout_seconds`) and carries the default `middleware.Cors` and `middleware.Zstd`."
-      - "`Ctx` exposes request fields (`app`, `arena`, `method`, `path`, `query`, `body`, `req_headers`, `params`, `param_count`) plus response state (`resp_headers`, streaming state and JWT claims after `jwt_auth_middleware`)."
+      - "`App_Options` tunes server limits (`capacity`, `max_backpressure`, `max_head_bytes`, `max_body_bytes`, `max_pending_bytes`, `idle_timeout_seconds`, `header_timeout_seconds`, `body_timeout_seconds`, `late_timeout_seconds`, `max_late`, `blocking_threads`, `blocking_waiting`, `max_file_uploads`), carries the default `middleware.Cors` and `middleware.Zstd`, and sets `trailing_slash`, `redirect_slash`, `method_override`, `trusted_proxies` and `proxy_header`."
+      - "`Ctx` exposes the app state as `app` and the embedded request fields (`arena`, `method`, `path`, `query`, `body`, `req_headers`, `params`, `param_count`). Response headers are read with `ono.resp_headers(c)`; more than 16 headers move to the request arena. JWT verification fills `jwt_claims`, `jwt_header`, `jwt_payload` and `jwt_verified`."
   - code:
       lang: odin
       title: "Typed state and an or_return handler"
@@ -67,16 +67,22 @@ blocks:
   - h2: "Trie router, params, wildcards and groups"
   - p: >-
       The router is a flat segment trie compiled read-only when the server starts.
-      Static segments are sorted once; lookup tries static children first, then a
-      `:param` child, then a trailing `*wildcard` child, and never allocates.
+      Static segments are sorted once; lookup tries static children first, then
+      rule children such as `:id{[0-9]+}`, then a `:param` child, then a bare `*`,
+      then a trailing `*wildcard` child. It never allocates.
       `:name` captures one non-empty path segment; `*name` (or bare `*`) captures
       the remaining path and is allowed only as the last segment. At most
-      `MAX_PARAMS` (8) parameters are collected per match. A `HEAD` request falls
+      `MAX_PARAMS` (8) parameters are collected per match, counting host captures
+      and rule parameters. A `HEAD` request falls
       back to a matching `GET` route when no explicit `HEAD` route exists.
   - p: >-
       Register routes with `get`, `post`, `put`, `patch`, `del`, `head` and
-      `options`. Each takes a pattern, a handler and zero or more route-scoped
-      middleware procs. `group(&app, prefix, mws...)` returns an `App(State)` view
+      `options`. Each verb is a proc group: the route form takes a pattern, a
+      handler, zero or more route-scoped middleware values of type
+      `ono.Middleware(State)` and an optional route `name`; the proxy form takes
+      a pattern and a `middleware.Proxy` instead of a handler. Middleware values
+      are procedures or settings structs from `onaz:ono/middleware`, such as
+      `middleware.Cors{...}` and `middleware.timing`. `group(&app, prefix, mws...)` returns an `App(State)` view
       whose `_root` points at the owning app; nested groups join prefixes and
       inherit parent middleware. `group_use` (or `use` on the group view) appends
       middleware for routes compiled after the call. The `route` proc group wraps
@@ -87,7 +93,7 @@ blocks:
       - "Middleware compile order per route is global middleware, then group middleware, then route middleware, then the handler."
       - "`start(&app, host, port, loops := 0)` binds and starts worker loops, returning `(Running_Server(State), loop.Error)`; `stop(&rs)` signals every loop, joins threads and frees per-loop state."
       - "`listen(&app, host, port, loops := 0)` is the foreground wrapper around `start`/`stop`; port 0 requests an ephemeral port and `rs.port` reports the bound one."
-      - "`loops > 1` enables reuse-port on Linux; other targets clamp to one loop. Each loop has its own arena and pending-request pool."
+      - "`loops > 1` enables reuse-port on Linux for TCP `start`/`listen`; other targets clamp to one loop. Unix sockets use `start_unix`/`listen_unix` instead, with the socket path in `Running_Server.path`. Each loop has its own arena and pending-request pool."
   - code:
       lang: odin
       title: "Groups, route modules and nested prefixes"
@@ -162,10 +168,14 @@ blocks:
       locked, so guard it or shard per worker when running multiple loops.
   - h3: "batteries"
   - p: >-
-      Ono also ships `jwt_auth_middleware` (config `middleware.Jwt` with algorithm,
-      key, verify options, header name and scheme), `multipart_form` (parses
-      bound multipart bodies into a `multipart.Form`), and SSE helpers covered
-      below. These live in the same package and respect the request arena.
+      Authentication settings live in `onaz:ono/middleware`: pass
+      `middleware.Jwt{...}` to `use`, `group` or a route to verify a JWT once at
+      startup preparation. The direct call `ono.jwt_auth_middleware(c, cfg)` is
+      the older per-request form and prepares settings for that one request.
+      `ono.multipart_form(c, limits := multipart.Limits{})` parses a bound
+      multipart body into a `multipart.Form` in the request arena; streaming
+      uploads use `post_upload`/`put_upload`, and saved files use `post_files`.
+      SSE helpers are covered below. All of these respect the request arena.
   - code:
       lang: odin
       title: "Composing global, group and route middleware"
@@ -236,7 +246,8 @@ blocks:
       `proto_raw` expose the protobuf content type; `text`, `html`, `bytes`,
       `empty`, `redirect(status, location)`, `err(status, msg)` and `streamed()`
       cover the common cases. `header(c, name, value) -> bool` sets or replaces a
-      response header (up to `MAX_RESP_HEADERS` 16); `set_cookie(c, Cookie)`
+      response header. A request holds 16 headers inline; more go to the
+      request arena and no header is dropped. `set_cookie(c, Cookie)`
       formats a `Set-Cookie` header with path, domain, max-age, HttpOnly, Secure
       and SameSite fields.
   - p: >-
@@ -349,6 +360,8 @@ blocks:
                 import "core:sync"
                 import "core:time"
                 import "onaz:ono"
+                import "onaz:ono/middleware"
+                import "onaz:net/sse"
                 import "onaz:ratelimit"
                 import "onaz:valo"
 
@@ -434,17 +447,31 @@ blocks:
                   }
                   return ono.ratelimit_middleware(c, cfg)
                 }
+
+                events :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  if !ono.sse_begin(c) {
+                    return ono.err(500, "sse begin failed")
+                  }
+                  _ = ono.sse_comment(c, "keep-alive")
+                  _ = ono.sse_send(c, sse.Event{event = "greet", data = "hello", id = "1", has_id = true})
+                  _ = ono.sse_send(c, sse.Event{event = "done", data = "bye"})
+                  _ = ono.end(c)
+                  return ono.streamed()
+                }
       - title: "3. Start, serve static files and shut down"
         blocks:
           - p: >-
-              Initialize the keyed limiter once before `ono.start`. Use
+              Initialize the keyed limiter once before `ono.listen`. Use
               `ono.app_init` plus `defer ono.app_destroy`, mount static files with
-              `static_dir`, and use `start`/`stop` when the host owns shutdown.
+              `static_dir`, and serve in the foreground with `listen`. Use
+              `start`/`stop` only when the host keeps the process alive for its
+              own shutdown path; returning from `main` right after `start`
+              stops the server at once.
               Defers run in reverse order, so the limiter is destroyed before the
               app.
           - code:
               lang: odin
-              title: "main with start/stop"
+              title: "main with listen"
               code: |
                 main :: proc() {
                   boot_tick = time.tick_now()
@@ -463,13 +490,9 @@ blocks:
                   ono.get(&app, "/events", events)
                   _ = ono.static_dir(&app, "/assets", "./public")
 
-                  rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
-                  if err != .None {
-                    fmt.eprintfln("ono start failed: %v", err)
-                    return
+                  if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+                    fmt.eprintfln("ono listen failed: %v", err)
                   }
-                  defer ono.stop(&rs)
-                  fmt.printfln("listening on %d", rs.port)
                 }
   - accordions:
       - title: "Complete runnable mini server (click to expand)"
@@ -588,13 +611,9 @@ blocks:
                   ono.get(&app, "/events", events)
                   _ = ono.static_dir(&app, "/assets", "./public")
 
-                  rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
-                  if err != .None {
-                    fmt.eprintfln("ono start failed: %v", err)
-                    return
+                  if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+                    fmt.eprintfln("ono listen failed: %v", err)
                   }
-                  defer ono.stop(&rs)
-                  fmt.printfln("listening on %d", rs.port)
                 }
       - title: "Build and exercise the routes"
         blocks:
@@ -602,7 +621,9 @@ blocks:
               lang: sh
               title: "curl checks"
               code: |
+                # Terminal 1 (the server blocks in the foreground):
                 odin run . -collection:onaz=/path/to/odin-onaz/lib
+                # Terminal 2:
                 curl -i -X POST http://127.0.0.1:8080/api/users \
                   -H 'X-Client: demo' -H 'Content-Type: application/json' \
                   -d '{"name":" Ada ","email":"Ada@Example.com"}'
@@ -611,7 +632,7 @@ blocks:
       - title: "Operational notes and common traps"
         blocks:
           - bullets:
-              - "Run `app_compile` implicitly via `start`/`listen`; registering routes after startup is not supported because the chain and trie are frozen for read-only matching."
+              - "`start` and `listen` compile routes and middleware first. Registering routes after startup is refused and noted in `app_error(&app)`."
               - "`Ctx` values are stack-local to one request; never retain a pointer to `c` or borrow request strings past the handler unless copied with your own allocator."
               - "The arena is freed after the response is flushed, so streaming handlers must write or copy all data before returning."
               - "A middleware that forgets `return ono.next(c)` produces a 204 response; a middleware that returns a non-nil Res before `next` short-circuits downstream handlers."

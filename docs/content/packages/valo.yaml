@@ -128,7 +128,11 @@ api:
     sig: "parse_lookup_into :: proc(lookup: Lookup_Proc, user_data: rawptr, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
     brief: "Resolves each field name through a Lookup_Proc and validates with zero allocations."
     example: |
-      Lookup_Proc :: #type proc(user_data: rawptr, key: string) -> (value: string, ok: bool)
+      lookup :: proc(user_data: rawptr, key: string) -> (value: string, ok: bool) {
+        // user_data points at your source; return the value for key.
+        return "", false
+      }
+      r := v.parse_lookup_into(lookup, nil, fields[:], issues[:], scratch[:])
   - name: "validate_into"
     sig: "validate_into :: proc(fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
     brief: "Validates already-populated bound structs in memory with zero allocations."
@@ -187,11 +191,13 @@ api:
     brief: "Overrides the wrong-type message for the field when non-empty."
   - name: "min"
     sig: "min :: proc { min_i, min_f, min_type }"
-    brief: "Builds a minimum length/value step (or type limit) with an optional message."
+    brief: "Builds a minimum length/value step with an optional message. min_type is the internal builtin form min(T); it returns a T and is not a step."
     details: >-
       min_i(value: i64, text := "") and min_f(value: f64, text := "") build
-      length/value steps; min_u64 exists for unsigned values. max follows the
-      same shape. range_i/range_f build inclusive bounds; exact_len, gt, lt,
+      length/value steps; min_u64(value: u64, text := "") builds an unsigned
+      step. max, max_u64 and max_type follow the same shape; do not use
+      max_type as a step either. range_i/range_f and range_u64 build inclusive
+      bounds; exact_len, gt, lt,
       multiple_of, prefix, suffix, contains, one_of and default build other
       step structs. each_str/int/uint/float/bool build inline element pipes.
     example: |
@@ -275,6 +281,8 @@ api:
     sig: "batch_report_destroy :: proc(r: ^Batch_Report)"
     brief: "Frees allocator-owned batch issues and strings."
 example: |
+  package main
+
   import "core:fmt"
   import v "onaz:valo"
 

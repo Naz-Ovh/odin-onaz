@@ -508,7 +508,7 @@ api:
     sig: "table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: ^int, user: rawptr, get_cell: Table_Cell_Fn, opts := Table_Opts{}, loc := #caller_location) -> (res: Table_Result)"
     brief: "Draws a virtualized table with sortable and resizable columns."
     details: >-
-      columns, callbacks and user must stay valid until frame_end. The app owns sort order and column widths: apply Table_Result.sort_col, sort_desc and new_col_width. sort_col is a Maybe(int): nil (the zero value) or -1 is unsorted and 0 marks the first column. Table_Result.sort_col is -1 when unsorted. rich_cell draws structured cells.
+      columns, callbacks and user must stay valid until frame_end. The app owns sort order and column widths: apply Table_Result.sort_col, sort_desc and new_col_width. Table_Opts.sort_col is a Maybe(int): nil (the zero value) or a value below 0 means unsorted, and 0 marks the first column. Table_Result.sort_col is an int and is -1 when unsorted. rich_cell draws structured cells.
     example: |
       res := ui.table(&c, columns, len(rows), &chosen, &rows, get_cell, {sort_col = sort_col, sort_desc = sort_desc, grow = 1})
       if res.sort_changed { sort_col, sort_desc = res.sort_col, res.sort_desc }

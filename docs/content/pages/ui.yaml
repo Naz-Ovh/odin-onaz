@@ -22,7 +22,9 @@ blocks:
       call primitives during a build. They fill caller-owned nodes, one layout
       pass runs at commit, and painting writes into a caller-supplied
       onaz:gfx/canvas.Canvas through a caller-owned onaz:gfx/display_list.List.
-      The core has no OS code, no windows and no task pool.
+      The core has no OS code, no windows and no task pool. `onaz:ui` alone
+      cannot open a window; use the separate `onaz:ui/app` package for a
+      window loop that hosts a context.
   - h2: "The call shape"
   - p: >-
       Name the context c. Every page in this section relies on the rules below.

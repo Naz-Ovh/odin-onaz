@@ -1,6 +1,6 @@
 # Odin Engineering Rules — Detailed Reference
 
-Project targets: **correct data first** (no lost or corrupt bytes), **0% idle CPU**, **a fixed, measured RAM ceiling**, **Windows first**, **Linux (Wayland) next**, **macOS later**, and an **OS-agnostic core** with one native backend per OS.
+Project targets: **correct data first** (no lost or corrupt bytes), **0% idle CPU**, **a fixed, measured RAM ceiling**, Linux (Wayland) and Windows; macOS where the code supports it, and an **OS-agnostic core** with one native backend per OS.
 Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`).
 This file expands the "Odin Coding Rules - Mandatory for Agents" section of [`AGENTS.md`](../../AGENTS.md), in the same order and with the same titles. The short rules there are the contract; this file is the why and how for the Onaz Odin library collection (protocols, parsers, codecs, database engines and UI).
 

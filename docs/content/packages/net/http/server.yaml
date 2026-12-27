@@ -31,7 +31,7 @@ api:
       router: server.Router
       defer server.router_destroy(&router)
       _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
-      ep := server.Endpoint{address = net.IP4_Loopback, port = 8080}
+      ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
       _ = server.serve(ep, server.Server_Options{router = &router, reuse_port = true})
   - name: "server_init"
     sig: "server_init :: proc(s: ^Server, options: Server_Options, allocator := context.allocator) -> loop.Error"
@@ -109,6 +109,8 @@ api:
     sig: "server_destroy :: proc(s: ^Server)"
     brief: "Closes the listener and connections and frees server state."
 example: |
+  package main
+
   import "core:net"
   import server "onaz:net/http/server"
 
@@ -116,11 +118,13 @@ example: |
     _ = server.response_send(req.resp, 200, transmute([]u8)string("hello"), "text/plain")
   }
 
-  router: server.Router
-  defer server.router_destroy(&router)
-  _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
-  ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
-  _ = server.serve(ep, server.Server_Options{router = &router})
+  main :: proc() {
+    router: server.Router
+    defer server.router_destroy(&router)
+    _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+    ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
+    _ = server.serve(ep, server.Server_Options{router = &router})
+  }
 ai:
   purpose: "Serve HTTP/1.1 on onaz:net/loop with routing, streaming bodies, backpressure, sendfile and upgrade handoff."
   use_when: "Use for a plain-HTTP server with keep-alive, chunked request/response bodies, async handlers, byte ranges and zero-copy sendfile on a single-owner loop model."

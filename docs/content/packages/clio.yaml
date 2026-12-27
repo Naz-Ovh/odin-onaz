@@ -28,6 +28,7 @@ api:
       The returned Lexer borrows args and never allocates. The zero value
       is an empty lexer.
     example: |
+      import "core:os"
       l := clio.lexer_init(os.args[1:])
   - name: "lexer_next"
     sig: "lexer_next :: proc(l: ^Lexer) -> (Token, bool)"
@@ -62,6 +63,7 @@ api:
       .Version_Requested with command set to the active node. Release the
       result with match_destroy.
     example: |
+      import "core:os"
       res, err := clio.parse_command(&cmd, os.args[1:])
       defer clio.match_destroy(&res)
       if err.kind != .None { /* report err.message / err.suggestion */ }
@@ -163,6 +165,7 @@ api:
       Skips hidden entries and shows defaults, env names, choices and
       automatic help/version entries. path overrides the display path.
     example: |
+      import "core:strings"
       sb := strings.builder_make()
       defer strings.builder_destroy(&sb)
       clio.write_help(&sb, &cmd)

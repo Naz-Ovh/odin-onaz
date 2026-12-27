@@ -104,6 +104,8 @@ PostgreSQL `COPY`, pipelining, `LISTEN`/`NOTIFY` and pool control, switch on
 
 ## Verification
 
+This table is a dated record from 2026-12-17. It is not a current-status claim.
+
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check db -no-entry-point` (vet flags) | pass 2026-12-17 | pass (cross-check) 2026-12-17 | pass (cross-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |
@@ -122,7 +124,7 @@ per-dialect quoting.
 
 ## Benchmarks
 
-`odin build tools/bench_db -collection:onaz=. -o:speed -out:/tmp/bench_db && /tmp/bench_db`
+`mkdir -p build/.tmp && odin build tools/bench_db -collection:onaz=lib -o:speed -out:build/.tmp/bench_db && ./build/.tmp/bench_db`
 
 Measured 2026-12-17 on Linux x86_64 (Intel Core i3-10100, `-o:speed`). The
 benchmark runs the same SQL workload through native drivers and `onaz:db`,

@@ -58,7 +58,7 @@ Build with `-collection:onaz=lib`. For a ready window loop, use
 
 ## Guides
 
-The pages under `docs/content/pages/` are the reference. `onaz docs` serves them.
+The pages under `docs/content/pages/` are the source. `onaz docs` serves the embedded catalog generated from them: run `just docs-gen` to regenerate it, then rebuild the `onaz` binary. Editing a page alone does not change what `onaz docs` prints until that regeneration and rebuild happen.
 
 | Page | What it covers |
 | --- | --- |

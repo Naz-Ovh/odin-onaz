@@ -31,9 +31,12 @@ api:
     sig: "app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator := context.allocator) -> App(State)"
     brief: "Creates an app owning typed state, routes, groups, static mounts and options."
     details: >-
-      Infers State from the state argument. App_Options tunes server limits
-      (capacity, backpressure, max head/body/pending bytes, idle and header
-      timeouts) and carries the default `middleware.Cors` and `middleware.Zstd`. Pair with
+      The typeid argument is required; it is not inferred from the state
+      argument. App_Options tunes server limits (capacity, backpressure,
+      max head/body/pending bytes, idle, header and body timeouts, late
+      answers, blocking threads, file uploads), carries the default
+      `middleware.Cors` and `middleware.Zstd`, and sets trailing-slash,
+      redirect, method-override and trusted-proxy behaviour. Pair with
       defer app_destroy.
     example: |
       app := ono.app_init(App_State, App_State{})
@@ -42,30 +45,34 @@ api:
     sig: "app_destroy :: proc(a: ^App($State))"
     brief: "Frees route records, groups, compiled chains, static mounts and the router."
   - name: "get"
-    sig: "get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
-    brief: "Registers a GET route with optional route-scoped middleware."
+    sig: "get :: proc { get_route, get_proxy }"
+    brief: "Registers a GET route with optional route-scoped middleware, or a GET reverse-proxy route."
     details: >-
-      post, put, patch, del, head and options share the same shape. Patterns
-      use static segments, :param segments and a trailing *wildcard (or *);
-      at most 8 parameters are collected. HEAD falls back to GET when no
+      get_route takes (a, pattern, handler, mws: ..Middleware(S), name := "");
+      get_proxy takes (a, pattern, cfg: middleware.Proxy, mws: ..Middleware(S),
+      name := ""). post, put, patch, del, head and options have the same two
+      forms. Patterns use static segments, :param and rule segments such as
+      :id{[0-9]+}, and a trailing * or *wildcard. Precedence is static, then
+      rule, then :param, then *, then *wildcard. At most 8 parameters are
+      collected, including host captures. HEAD falls back to GET when no
       explicit HEAD route matches; unmatched methods receive 405 with Allow.
     example: |
       ono.get(&app, "/users/:id", get_user)
       ono.post(&app, "/users", create_user, rate_mw)
   - name: "post"
-    sig: "post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    sig: "post :: proc { post_route, post_proxy }"
     brief: "Registers a POST route with optional route-scoped middleware."
   - name: "put"
-    sig: "put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    sig: "put :: proc { put_route, put_proxy }"
     brief: "Registers a PUT route with optional route-scoped middleware."
   - name: "patch"
-    sig: "patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    sig: "patch :: proc { patch_route, patch_proxy }"
     brief: "Registers a PATCH route with optional route-scoped middleware."
   - name: "del"
-    sig: "del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    sig: "del :: proc { del_route, del_proxy }"
     brief: "Registers a DELETE route with optional route-scoped middleware."
   - name: "group"
-    sig: "group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> App(S)"
+    sig: "group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S)"
     brief: "Creates a prefixed route-group view sharing the owning app."
     details: >-
       The returned App(State) has _root pointing at the root app and prefix
@@ -86,7 +93,7 @@ api:
       ono.route(&app, "/users", users_mod)
       _ = ono.route(&app, "/legacy", legacy_mod, Route_Data{prefix = "/v2"})
   - name: "use"
-    sig: "use :: proc(a: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res)"
+    sig: "use :: proc(a: ^App($S), mws: ..Middleware(S))"
     brief: "Appends global middleware on the root app or group middleware on a group view."
     details: >-
       Middleware chains compile lazily at start in order: global, group, route
@@ -118,7 +125,7 @@ api:
     brief: "Overrides the default 404 Not Found response."
   - name: "cors_with"
     sig: "cors_with :: proc(c: ^Ctx($S), cfg: middleware.Cors) -> Res"
-    brief: "Applies an explicit `middleware.Cors` and answers OPTIONS preflight with 204."
+    brief: "Applies an explicit `middleware.Cors` for this one request and answers OPTIONS preflight with 204. It prepares the settings per request, so it is slower than passing `middleware.Cors{...}` to use, group or a route, which prepares them once at startup."
     example: |
       my_cors :: proc(c: ^ono.Ctx(State)) -> ono.Res {
         return ono.cors_with(c, middleware.Cors{
@@ -240,7 +247,7 @@ api:
     brief: "Returns an Http_Error response with status and message."
   - name: "header"
     sig: "header :: proc(c: ^Ctx($S), name, value: string) -> bool"
-    brief: "Sets or replaces a response header up to MAX_RESP_HEADERS (16)."
+    brief: "Sets or replaces a response header. A request holds 16 headers inline; more go to the request arena and no header is dropped."
     details: >-
       Header names compare case-insensitively. set_cookie formats a
       Set-Cookie header from Cookie{name, value, path, domain, max_age,
@@ -323,9 +330,12 @@ api:
     brief: "Compiles routes, binds the endpoint and starts worker loops."
     details: >-
       Returns after every loop is ready, with rs.port set (including
-      ephemeral port 0). loops > 1 enables reuse-port on Linux; other targets
-      clamp to one. Each loop owns its arena and pending-request pool. stop
-      signals loops, joins threads and frees state.
+      ephemeral port 0). loops > 1 enables reuse-port on Linux for TCP; other
+      targets clamp to one. Unix sockets use start_unix/listen_unix instead;
+      then rs.path and rs.unix are set and rs.port is 0. Each loop owns its
+      arena and pending-request pool. stop signals loops, joins threads and
+      frees state. Keep the host alive after start, or use listen to block
+      in the foreground.
     example: |
       rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
       if err != .None { return }

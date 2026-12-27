@@ -80,7 +80,7 @@ without the owner's OK:
 | 2026-12-16 | I/O model: sans-I/O core, async driver on `net/loop`, blocking driver on `core:net`. `core:nbio` is unused. |
 | 2026-12-16 | Multi-core: one loop per thread with `SO_REUSEPORT`, nothing shared, slow work to `onaz:task`. |
 | 2026-12-16 | Servers sit behind a load balancer and nginx, so only the TLS client side is needed. |
-| 2026-12-16 | Platform order: Linux, then Windows, then macOS. Only Linux is tested for "done". |
+| 2026-12-16 | Linux (Wayland) and Windows; macOS where the code supports it. |
 | 2026-12-16 | `db` is a thin shared layer (one switch per call), at most 1% slower than native. Apps may also call the drivers directly. |
 | 2026-12-16 | PostgreSQL: server 18 and newer. Protocol 3.0 minimum (for poolers), 3.2 preferred, future minor versions added when released. Version stored per connection. |
 | 2026-12-16 | `db/postgres` and `db/mysql` each have a connection pool, one per loop, with no locks. |

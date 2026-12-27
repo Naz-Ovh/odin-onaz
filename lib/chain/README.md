@@ -1,6 +1,6 @@
 # onaz:chain
 
-Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`, with future `chain/sui/*`, `chain/solana/*`, and `chain/hedera/*`). Shared encoding and cryptography live in `onaz:encoding/*` (such as `encoding/rlp`) and `onaz:crypto/*` (such as `crypto/secp256k1`).
+Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`, `chain/sui/*`, `chain/solana/*`, and `chain/hedera/*`). Shared encoding and cryptography live in `onaz:encoding/*` (such as `encoding/rlp`) and `onaz:crypto/*` (such as `crypto/secp256k1`).
 
 ## Multi-chain imports
 
