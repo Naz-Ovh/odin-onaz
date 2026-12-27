@@ -285,37 +285,3 @@ docs/
 .agents/
 └── ui-next-handover.md
 ```
-
-## 10. No endless building loop
-
-```
- idea ──> API sketch ──> owner's yes ──> build ──> docs + examples ──> DONE
-   ^      (one page:          │                                          │
-   │       for whom?          no ──> backlog                             │
-   │       what not?)                                                    │
-   └──────────────────── the next idea starts only here ─────────────────┘
-
- At most one key library is in work at a time.
-```
-
-## 11. Order of work
-
-```
- A  fix wrong names and examples
- │
- B  symbol docs: tool reads the code, entries, check
- │
- C  small YAML files, split JSON
- │
- D  new theme and layout
- │
- E  ono complete: all symbols, guides, mistakes, landing page   <── the model
- │
- ■  STOP: the owner reviews ono
- │
- F  main page
- │
- G  valo, clio
- │
- H  ui, chain, pack, then all other packages
-```
