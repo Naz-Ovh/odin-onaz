@@ -158,7 +158,16 @@ is_trusted :: proc(env: ^Request_Env, addr: net.Address) -> bool {
 }
 
 client_address :: proc(r: ^Request) -> (net.Address, bool) {
-	if r == nil || r.raw_server == nil || r._env == nil {
+	if r == nil {
+		return nil, false
+	}
+	if r.raw_server == nil {
+		if r._block == nil {
+			return nil, false
+		}
+		return r._block.address, r._block.has_address
+	}
+	if r._env == nil {
 		return nil, false
 	}
 	peer, unix, err := server.response_peer_address(r.raw_resp)

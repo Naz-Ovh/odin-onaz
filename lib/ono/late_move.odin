@@ -272,7 +272,10 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 		return false
 	}
 	sync.mutex_lock(&ll.mu)
-	defer sync.mutex_unlock(&ll.mu)
+	locked := true
+	defer if locked {
+		sync.mutex_unlock(&ll.mu)
+	}
 	slot := cast(^Late_Slot)ll.current_slot
 	if slot.ctrl != ll || slot.landed ||
 	   (slot.state != .Waiting && slot.state != .Posted) {
@@ -355,5 +358,13 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 	slot.landed = true
 	req.user_data = rawptr(slot)
 	ll.current_slot = nil
+	if slot.kind == .Blocking {
+		slot.state = .Running
+	}
+	sync.mutex_unlock(&ll.mu)
+	locked = false
+	if slot.kind == .Blocking {
+		blocking_launch(slot, w.app)
+	}
 	return true
 }

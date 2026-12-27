@@ -109,6 +109,11 @@ session_run :: #force_inline proc(c: ^Ctx($S), data: rawptr) -> Res {
 	return session_core.run(c, data, #force_inline proc(c: ^Ctx(S)) -> Res { return next(c) })
 }
 
+// timeout_run invokes the time limit with the application chain.
+timeout_run :: #force_inline proc(c: ^Ctx($S), data: rawptr) -> Res {
+	return middleware.timeout_run(c, data, #force_inline proc(c: ^Ctx(S)) -> Res { return next(c) })
+}
+
 // timing_run invokes timing with the application chain.
 timing_run :: #force_inline proc(c: ^Ctx($S), data: rawptr) -> Res {
 	return middleware.timing_run(c, data, #force_inline proc(c: ^Ctx(S)) -> Res { return next(c) })

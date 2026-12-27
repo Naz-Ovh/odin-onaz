@@ -4,6 +4,7 @@ package session
 import "core:crypto"
 import "core:encoding/endian"
 import "core:strconv"
+import "core:sync"
 
 // data_entry reads one checked key-value record.
 @(require_results)
@@ -35,12 +36,28 @@ data_valid :: proc(data: []u8) -> bool {
 @(require_results)
 get :: proc(r: ^Request, key: string) -> (string, bool) {
 	if r == nil { return "", false }
+	block, locked := block_lock(r)
+	if locked && block.loop_done {
+		sync.mutex_unlock(&block.mu)
+		return "", false
+	}
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
 	s := state(r)
 	if s == nil || !load(r, s) || s.destroyed { return "", false }
 	for pos := 0; pos < s.length; {
 		next, name, val, ok := data_entry(s.data[:s.length], pos)
 		if !ok { return "", false }
-		if name == key { return val, true }
+		if name == key {
+			if locked && len(val) > 0 {
+				buf, err := make([]u8, len(val), r.arena)
+				if err != nil { return "", false }
+				copy(buf, transmute([]u8)val)
+				val = string(buf)
+			}
+			return val, true
+		}
 		pos = next
 	}
 	return "", false
@@ -49,7 +66,16 @@ get :: proc(r: ^Request, key: string) -> (string, bool) {
 // set stores a key and value if they fit in the configured limit.
 @(require_results)
 set :: proc(r: ^Request, key, val: string) -> bool {
-	if r == nil || r._stream_open || len(key) == 0 || len(key) > 65535 || len(val) > 65535 { return false }
+	if r == nil { return false }
+	block, locked := block_lock(r)
+	if locked && block.loop_done {
+		sync.mutex_unlock(&block.mu)
+		return false
+	}
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
+	if r._stream_open || len(key) == 0 || len(key) > 65535 || len(val) > 65535 { return false }
 	s := state(r)
 	if s == nil || !load(r, s) { return false }
 	if s.destroyed {
@@ -96,7 +122,16 @@ set :: proc(r: ^Request, key, val: string) -> bool {
 
 // remove removes a key when it exists.
 remove :: proc(r: ^Request, key: string) {
-	if r == nil || r._stream_open { return }
+	if r == nil { return }
+	block, locked := block_lock(r)
+	if locked && block.loop_done {
+		sync.mutex_unlock(&block.mu)
+		return
+	}
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
+	if r._stream_open { return }
 	s := state(r)
 	if s == nil || !load(r, s) || s.destroyed { return }
 	for pos := 0; pos < s.length; {
@@ -114,7 +149,16 @@ remove :: proc(r: ^Request, key: string) {
 
 // destroy clears the session and expires its cookie.
 destroy :: proc(r: ^Request) {
-	if r == nil || r._stream_open { return }
+	if r == nil { return }
+	block, locked := block_lock(r)
+	if locked && block.loop_done {
+		sync.mutex_unlock(&block.mu)
+		return
+	}
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
+	if r._stream_open { return }
 	s := state(r)
 	if s == nil || !load(r, s) { return }
 	s.length, s.destroyed, s.dirty = 0, true, true
@@ -122,7 +166,16 @@ destroy :: proc(r: ^Request) {
 
 // renew replaces the identifier on the next save while retaining data.
 renew :: proc(r: ^Request) {
-	if r == nil || r._stream_open { return }
+	if r == nil { return }
+	block, locked := block_lock(r)
+	if locked && block.loop_done {
+		sync.mutex_unlock(&block.mu)
+		return
+	}
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
+	if r._stream_open { return }
 	s := state(r)
 	if s == nil || !load(r, s) || s.destroyed { return }
 	s.renew, s.dirty = true, true
@@ -137,6 +190,10 @@ answer :: proc(r: ^Request, res: ^Res, data: rawptr) {
 // save commits changes and places the cookie in the response headers.
 @(require_results)
 save :: proc(r: ^Request, s: ^Request_State) -> bool {
+	block, locked := block_lock(r)
+	defer if locked {
+		sync.mutex_unlock(&block.mu)
+	}
 	if s.failed { return false }
 	if !s.loaded || !s.dirty { return true }
 	cfg := s.config.config

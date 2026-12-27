@@ -10,6 +10,7 @@ import "core:thread"
 import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
 import "onaz:net/loop"
+import work_pool "onaz:task/work_pool"
 Empty :: struct {}
 
 Http_Error :: ono_request.Http_Error
@@ -78,6 +79,10 @@ Value_Node :: ono_request.Value_Node
 // are not cleared per request: only the first param_count params and resp_hdr_len headers are read.
 Request :: ono_request.Request
 
+// Timeout_Data is the prepared time limit stored on a request by the timeout middleware.
+@(private)
+Timeout_Data :: ono_request.Timeout_Data
+
 // Stream_State is what on_finish reports for an answer that was streamed.
 @(private)
 Stream_State :: ono_request.Stream_State
@@ -130,6 +135,7 @@ Route_Pattern :: ono_request.Route_Pattern
 
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
+	blocking:       bool, // The handler runs on a blocking thread.
 	name:           string, // The name given to the route, owned by the app's named list, or "".
 	run:            proc(c: ^Ctx(State), data: rawptr) -> Res, // A mounted route runs this instead of handler.
 	run_data:       rawptr,
@@ -215,6 +221,8 @@ App_Options :: struct {
 	header_timeout_seconds: int,
 	late_timeout_seconds:   int,
 	max_late:               int,
+	blocking_threads:       int, // Most blocking handler threads. 0 uses the pool default.
+	blocking_waiting:       int, // Most blocking requests waiting for a thread. 0 uses the pool default.
 	cors:                   middleware.Cors,
 	zstd:                   middleware.Zstd,
 	trailing_slash:         Trailing_Slash,
@@ -222,6 +230,14 @@ App_Options :: struct {
 	method_override:        string,
 	trusted_proxies:        []string,
 	proxy_header:           string,
+}
+
+// Block_Pool_State is where the lazy blocking pool of an app is in its start.
+@(private)
+Block_Pool_State :: enum int {
+	Unused,
+	Ready,
+	Failed,
 }
 
 // App owns routes, middleware and the typed user state. group() returns an
@@ -271,6 +287,9 @@ App :: struct($State: typeid) {
 	_root:                      ^App(State),
 	_late_loops:                [dynamic]^Late_Loop, // Stable control blocks, kept until app_destroy.
 	_late_mu:                   sync.Mutex, // Guards the late loop list of this app.
+	_block_pool:                work_pool.Pool, // Blocking handler threads, started on the first blocking request.
+	_block_pool_state:          Block_Pool_State, // Atomic: Unused, Ready or Failed.
+	_block_mu:                  sync.Mutex, // Guards the pool start.
 	_live_loops:                [dynamic]^Live_Loop, // Live streams, one block per loop, kept until app_destroy.
 	_channels:                  ^Channel_Registry, // Every channel record, kept until app_destroy.
 	_live_mu:                   sync.Mutex, // Guards _live_loops.

@@ -20,6 +20,7 @@ Req_User_Kind :: enum u8 {
 	None,
 	Pending,
 	Late,
+	Blocking,
 }
 
 // Late_Run_Proc is the type-erased form of the late_run callback.
@@ -92,6 +93,9 @@ Late_Slot :: struct {
 	after_timer: loop.Timer,
 	post:        loop.Post,
 	raw_req:     ^server.Request,
+	block:       ^Block_State, // The blocking handler state, nil for a late answer.
+	timeout_status:  u16,
+	timeout_message: string,
 }
 
 // Late_Loop is the stable per-loop control block that Late values refer to. It lives as long
@@ -113,6 +117,7 @@ Late_Loop :: struct {
 	next_generation: u64,
 	arena_free:      ^Arena_Box,
 	sweeps:          u64,
+	block_ctrl:      ^Block_Loop, // The blocking handlers of this loop, made on first use.
 }
 
 // late_loop_create makes one stable control block and keeps it in the app list.
@@ -162,6 +167,11 @@ late_loop_mark_stopping :: proc(ll: ^Late_Loop) {
 	}
 	sync.mutex_lock(&ll.mu)
 	ll.stopping = true
+	ctrl := ll.block_ctrl
+	// Holding ll.mu keeps cleanup from detaching and freeing ctrl while the flags are set.
+	if ctrl != nil {
+		blocking_mark_cancelled(ctrl)
+	}
 	sync.mutex_unlock(&ll.mu)
 }
 
@@ -261,6 +271,9 @@ late_slot_clear :: proc(slot: ^Late_Slot) {
 	slot.timer = {}
 	slot.after_timer = {}
 	slot.post = {}
+	slot.timeout_status = 0
+	slot.timeout_message = ""
+	slot.ctx._block = nil
 }
 
 // late_slot_new_locked allocates and registers one slot, reusing a hole first. ll.mu must be held.
@@ -353,6 +366,19 @@ late_slot_release :: proc(slot: ^Late_Slot) {
 	if box != nil {
 		late_arena_put(ll, box)
 	}
+	if block := slot.block; block != nil {
+		if hbox := block.arena_box; hbox != nil {
+			block.arena_box = nil
+			late_arena_put(ll, hbox)
+		}
+		block.arena_alloc = {}
+		block.work = {}
+		block.loop = nil
+		block.block_index = -1
+		block.done_next = nil
+		block.handler = nil
+		block.ops = {}
+	}
 	sync.mutex_lock(&ll.mu)
 	late_slot_clear(slot)
 	slot.state = .Free
@@ -391,6 +417,15 @@ late_slot_discard :: proc(ll: ^Late_Loop, slot: ^Late_Slot) {
 		req_arena_destroy(&slot.arena_box.arena)
 		free(slot.arena_box, ll.allocator)
 		slot.arena_box = nil
+	}
+	if block := slot.block; block != nil {
+		if hbox := block.arena_box; hbox != nil {
+			req_arena_destroy(&hbox.arena)
+			free(hbox, ll.allocator)
+			block.arena_box = nil
+		}
+		free(block, ll.allocator)
+		slot.block = nil
 	}
 	delete(slot.body)
 	free(slot, ll.allocator)
@@ -485,6 +520,9 @@ late_loop_free_all :: proc(ll: ^Late_Loop) {
 	if ll == nil {
 		return
 	}
+	if ll.block_ctrl != nil {
+		blocking_loop_cleanup(ll, nil)
+	}
 	for slot in ll.slots {
 		if slot == nil {
 			continue
@@ -493,6 +531,15 @@ late_loop_free_all :: proc(ll: ^Late_Loop) {
 			req_arena_destroy(&slot.arena_box.arena)
 			free(slot.arena_box, ll.allocator)
 			slot.arena_box = nil
+		}
+		if block := slot.block; block != nil {
+			if hbox := block.arena_box; hbox != nil {
+				req_arena_destroy(&hbox.arena)
+				free(hbox, ll.allocator)
+				block.arena_box = nil
+			}
+			free(block, ll.allocator)
+			slot.block = nil
 		}
 		delete(slot.body)
 		free(slot, ll.allocator)

@@ -190,7 +190,7 @@ run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Re
 	head.all, head.top = s, s
 	s.hook.answer, s.hook.data = answer, s
 	hook_link(c, &s.hook)
-	if d.config.store == .Memory && d.loop_slot >= 0 {
+	if d.config.store == .Memory && d.loop_slot >= 0 && c._loops != nil {
 		_ = loop_state(c, d.loop_slot)
 	}
 	res := next(c)

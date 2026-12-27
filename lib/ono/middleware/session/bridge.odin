@@ -24,3 +24,4 @@ header_token_char :: request.header_token_char
 hook_link :: request.hook_link
 loop_state :: request.loop_state
 Later :: request.Later
+block_lock :: request.block_lock

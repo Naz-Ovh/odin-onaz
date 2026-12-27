@@ -46,6 +46,8 @@ compile_chain :: proc(
 	chain_put(root, chain, &pos, route.mw_ids[:])
 	if route.run != nil {
 		chain[pos] = Chain_Entry(S){run = route.run, data = route.run_data}
+	} else if route.blocking {
+		chain[pos] = Chain_Entry(S){run = blocking_route_run, data = rawptr(route)}
 	} else {
 		chain[pos] = Chain_Entry(S){plain = route.handler}
 	}
@@ -176,6 +178,7 @@ app_compile_locked :: proc(root: ^App($S)) {
 	ok = ok && root.not_found_chain != nil && root.method_not_allowed_chain != nil
 	ok = fallbacks_compile(root, not_found, method_not_allowed) && ok
 	ok = mount_fallbacks_compile(root) && ok
+	ok = blocking_chains_check(root) && ok
 	root.router.ignore_slash = root.options.trailing_slash == .Ignore
 	router_compile(&root.router)
 	for &host in root.hosts {

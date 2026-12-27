@@ -285,6 +285,11 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Late_Inline:
 		ono.get(&app, "/users/:id", ono_late_ready)
+	case .Blocking:
+		ono.get_blocking(&app, "/users/:id", ono_user_ready)
+	case .Mw_Timeout:
+		ono.use(&app, middleware.Timeout{})
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Param_Mounted:
 		inner := ono.app_init(Mounted_State, Mounted_State{ready = state.ready})
 		ono.get(&inner, "/users/:id", ono_mounted_ready)

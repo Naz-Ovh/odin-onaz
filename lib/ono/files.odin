@@ -38,6 +38,9 @@ send_file :: proc(c: ^Ctx($S), path: string, opts := server.DEFAULT_SEND_FILE_OP
 	if c == nil {
 		return Http_Error{status = 500, message = "invalid context"}
 	}
+	if c.raw_resp.server == nil {
+		return Http_Error{status = 500, message = "send_file is not available in a blocking handler"}
+	}
 	fi, status := probe_regular_file(path, c.arena)
 	if status != 0 {
 		if status == 403 {

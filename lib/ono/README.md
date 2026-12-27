@@ -100,6 +100,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | `middleware.Request_Id` | An ID for each request, in the answer and from `middleware.request_id(c)`. |
 | `middleware.Secure_Headers` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `secure_headers.CSP_NONCE` and `secure_headers.nonce(c)` for per-request nonces. |
 | `middleware.Session` | Encrypted cookie or bounded shared memory session; `session.get(c, key)`, `session.set(c, key, value)` and the other session calls. |
+| `middleware.Timeout` | Limits late and blocking handlers; answers 504 Gateway Timeout by default. |
 | `middleware.Timing` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `middleware.Zstd` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -572,6 +573,30 @@ ono.post(&app, "/upload", upload, middleware.Body_Limit{max_bytes = 1024 * 1024}
 Body limits are not supported inside `some`: the framework cannot know which alternative will pass
 before the body arrives. Put the limit outside `some`.
 
+### Timeout
+
+`middleware.Timeout` limits late answers and blocking handlers. A handler that
+computes on the loop itself cannot be interrupted. The tightest limit on a request
+wins. `seconds` 0 uses 30, `status` 0 uses 504, and an empty `message` uses
+`Gateway Timeout`. A late handler called with `defer_reply(c, 0)` uses this limit;
+a positive timeout there only shortens it.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `seconds` | `30` | Time limit in seconds for late and blocking handlers. |
+| `status` | `504` | HTTP status of the timeout answer; 4xx or 5xx. |
+| `message` | `"Gateway Timeout"` | Text of the timeout answer. |
+| `skip` | `nil` | Do not limit the request when it returns true. |
+
+```odin
+ono.use(&app, middleware.Timeout{seconds = 5, status = 503, message = "too slow"})
+```
+
+The limit belongs to one request. A middleware in a group or on one route may set a
+tighter one. Wrong settings (negative seconds, or a status outside 4xx and 5xx) become
+an `app_error`. Put `middleware.Timeout` before any blocking middleware in the chain; a
+timeout after it cannot limit that handler and is an `app_error`.
+
 ### Modular routes
 
 `ono.route(&app, prefix, setup)` wraps `group()` so routes and scoped
@@ -931,12 +956,209 @@ and `on_finish` run once, whether the answer was immediate, late, from `late_run
 time limit (504 as an `Http_Error`). When the client leaves while the answer waits, only
 `on_finish` runs, with status 499. `stream_begin`, `write` and `end` work inside `late_run`
 as in a normal handler. `shutdown` waits for late answers within its limit; `stop` ends
-them with `on_finish` and status 503, without sending a response.
+them with `on_finish` and status 503, without sending a response. `middleware.Timeout` sets
+the time limit, status and message for late and blocking handlers (see [Timeout](#timeout)).
 
 Memory of 10,000 waiting requests with ordinary headers (method, host, user agent, accept,
 language and connection headers): about 3.7 KB each (measured as process RSS delta, about
 3.6 KB of tracked heap). Idle slots and the arena blocks they hold return on the loop
 sweep, as with `Pending_Req`.
+
+## Plain, late and blocking handlers
+
+Handlers share one signature, but there are three ways to run them. Pick by what the
+handler does:
+
+| Form | Runs on | Use it for | Cost |
+| --- | --- | --- | --- |
+| Plain `proc(c)` | the loop thread | Quick work that never waits. | Fastest; nothing is copied. |
+| Late (`defer_reply`) | the loop thread now, the answer later | Waiting for a timer, a callback or another thread that answers with `late_run`. | The request moves once when it waits. |
+| Blocking (`get_blocking`, `blocking`) | a thread from the pool | Database calls, file reads, network calls and other work that blocks. | A handler copy and one pool thread; the answer is posted back to the loop. |
+
+A slow plain handler stops every other request of its loop. A slow late handler does
+not stop the loop; its `late_run` callback must stay short. Use a blocking handler
+when the work itself waits. A handler that answers at once pays nothing for the other
+two forms.
+
+### Plain
+
+Plain handlers are the default and the fastest. The Quick start above is a complete
+app with one. This is the smallest complete example:
+
+```odin
+package main
+
+import "onaz:ono"
+
+App_State :: struct {
+	name: string,
+}
+
+hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	return ono.text(200, c.app.name)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/hello", hello)
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### Late
+
+A late handler returns `later()` after `defer_reply`. The loop can serve other
+requests while the answer waits. This complete example answers from a timer:
+
+```odin
+package main
+
+import "onaz:ono"
+
+App_State :: struct {
+	name: string,
+}
+
+slow :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(App_State), data: rawptr) -> ono.Res {
+		_ = data
+		return ono.text(200, c.app.name)
+	}) {
+		return ono.err(500, "timer failed")
+	}
+	return ono.later()
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/slow", slow)
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+The examples in [Late answers](#late-answers) answer from another thread and from a
+middleware that waits and continues the chain.
+
+### Blocking
+
+`get_blocking`, `post_blocking`, `put_blocking`, `patch_blocking`, `delete_blocking`
+and `on_blocking` take the same arguments as `get`, `post`, `put`, `patch`, `del`
+and `on`. They run the handler on a pool thread. `blocking(handler)` wraps a handler
+as a middleware value for `use`, `group`, `some` and `except`. Code after `next(c)`
+in a blocking middleware also runs on the pool thread.
+
+```odin
+package main
+
+import "onaz:ono"
+
+Report_State :: struct {
+	dir: string,
+}
+
+report :: proc(c: ^ono.Ctx(Report_State)) -> ono.Res {
+	if ono.cancelled(c) {
+		return ono.err(499, "cancelled")
+	}
+	id := ono.param(c, "id") or_return
+	// A database query, file read or another blocking call goes here.
+	// Check ono.cancelled(c) in long loops.
+	return ono.json(c, 200, struct {
+		id:   string,
+		file: string,
+	}{id, c.app.dir})
+}
+
+main :: proc() {
+	app := ono.app_init(Report_State, Report_State{dir = "/srv/reports"})
+	defer ono.app_destroy(&app)
+	ono.get_blocking(&app, "/report/:id", report)
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+`App_Options.blocking_threads` sets the most pool threads (0 uses 4 per processor,
+at least 8) and `App_Options.blocking_waiting` the most requests waiting for a thread
+(0 uses 4096). Negative values are an `app_error`. The pool starts with the first
+blocking request of the app: an app that never runs a blocking handler has no pool
+thread and no pool memory. When the waiting limit is full, the answer is `503` with
+`Retry-After: 1`; the handler does not run, and the answer still goes through the
+error handler and hooks. Idle pool threads end after 10 seconds and start again when
+needed.
+
+**Time limit and cancellation.** A blocking handler has the same 30 second default
+limit as a late answer (`App_Options.late_timeout_seconds` changes it); a
+`middleware.Timeout` on the request tightens it and sets the status and message. When the
+limit passes the client gets the timeout answer at once, through the error handler
+and hooks, while the handler keeps running. The handler can poll `cancelled(r)` and
+should stop working; its later result is thrown away. `on_cancel(r, run, data)`
+registers a callback that runs on the loop when the request is cancelled (time over,
+client gone or `stop`); it returns false outside a blocking handler or after the
+request was cancelled. `on_answer` and `on_finish` run once for every answer, also a
+timeout, error or lost client. When the client leaves, only `on_finish` runs with
+status `499`. Hooks that the handler itself adds with `on_answer` or `on_finish` are
+dropped when the time limit came first, because the answer was already sent and the
+handler keeps running. Release memory and handles that the handler owns with `defer`
+inside the handler, so they are freed when it returns.
+
+`shutdown` waits for blocking handlers within its limit. `stop` cancels them and
+waits for the handlers that are running. While a handler runs, only its pool thread
+touches its context; the loop owns the answer side and the error handler and hooks.
+
+**Calls allowed on the pool thread.** Read the request and build the answer with
+`param`, `param_i64`, `param_u64`, `query`, `query_req`, `query_i64`, `query_or`,
+`query_all`, `query_pairs`/`query_next`, `req_header`, `cookie`, `body`,
+`bind_json`, `bind_proto`, `form_value`, `form_all`, `form_file`, `valid_json`,
+`valid_form`, `valid_query`, `valid_params`, `json`, `json_raw`, `text`, `html`,
+`bytes`, `empty`, `redirect`, `err`, `header`, `header_static`, `add_vary`,
+`set_cookie`, `value`, `set_value`, `route_pattern`, `full_path`, `url_for`,
+`language`, `language_index`, `request_id`, `basic_user`, `client_address`,
+`cancelled`, `on_cancel`, `on_answer` and `on_finish`, the session calls
+`session.get`, `session.set`, `session.remove`, `session.destroy` and `session.renew`,
+and read fields of `Ctx` such as `c.app`, `c.jwt_claims` and
+`c.method`/`c.path`/`c.query`/`c.body`. Memory goes in `c.arena`, which belongs to
+the handler. Text returned by `session.get` in a blocking handler stays valid until
+the handler ends, also after a later `session.set`.
+
+Do not touch loop-owned state or the engine from a blocking handler: no `loop_state`
+or `Loop_Part`, no `send_file` or static file handlers, and no `defer_reply`,
+`late_run` or `late_run_after`. `send_file` returns `500` with
+`send_file is not available in a blocking handler` before it looks at the path.
+`stream_begin` returns `false`, `write` and `write_str` return an error, `end`
+returns `false`, and `streamed()` becomes a `500`; `sse_begin`, `sse_send` and
+`sse_comment` return `false`. `defer_reply`, `late_run` and `late_run_after` return
+`false`, and `loop_state` returns `nil`. Session calls do nothing once the time
+limit or a stop has cancelled the request.
+
+**Middleware order with blocking.** Built-in middleware whose `run` needs loop state
+cannot come after a `blocking(...)` step in the same chain: `cache`, `metrics`,
+`request_id`, `idempotency` and `timeout` are an `app_error` there, which names the
+middleware and says to put it before the blocking one. `access_log`, `compress`,
+`timing`, `rate`, `session`, `basic`, `bearer`, `jwt`, `language`, `cors`, `csrf`,
+`ip_filter`, `etag`, `secure_headers` and `body_limit` are safe there and stay
+allowed. Their hooks run on the loop after the handler ends, so hooks added after a
+blocking step are dropped when the time limit came first. Put response middleware
+before the blocking step when it must also cover timeout and lost-client answers. A
+`get_blocking` route keeps all its middleware before the handler on the loop.
 
 ## Live streams
 
@@ -1399,9 +1621,12 @@ main :: proc() {
   targets loops clamp to 1 and reuse_port is disabled.
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
   arenas, pooled pending requests, servers and slices. It cuts every
-  connection at once; `shutdown` (below) lets running requests finish first.
-  One app may run several servers at once, such as TCP and Unix. Each loop owns
-  its middleware state, and the metrics page adds up all of them.
+  connection at once. It cancels late and blocking handlers, waits for running
+  blocking handlers to return, and ends requests that wait with `on_finish` and
+  status 503, without sending a response. `shutdown` (below) lets running
+  requests finish first. One app may run several servers at once, such as TCP
+  and Unix. Each loop owns its middleware state, and the metrics page adds up
+  all of them.
 - `listen` is the blocking convenience wrapper. It returns when any loop ends,
   stops the others, and gives `.None` after a normal stop or the error of the
   loop that failed. `server_error(&rs)` reports the first loop error of a
@@ -1590,9 +1815,12 @@ requests that are still running:
 - A connection with no request in progress is closed at once. A running request
   finishes, its answer says `Connection: close` if the head was not sent yet,
   and the connection ends after it. Pipelined requests behind it do not start.
-- After `seconds`, the connections that are left are closed and `on_aborted`
-  fires once for each unfinished request. A client that never reads, or never
-  finishes its upload, cannot hold the server longer.
+- A running late or blocking handler is waited for within the limit. After
+  `seconds`, the connections that are left are closed and `on_aborted` fires
+  once for each unfinished request. A client that never reads, or never
+  finishes its upload, cannot hold the server longer. A blocking handler that
+  is still running when the limit passes is cancelled and waited for by the
+  stop that follows, so it may hold the caller longer than `seconds`.
 - Then it joins the threads and releases everything, as `stop` does. It returns
   `true` when every loop ended before the limit. A second call, or a call after
   the loops ended by themselves, does nothing more and returns `true`.
@@ -1750,14 +1978,15 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `live.odin`, `live_loop.odin`, `live_slot.odin`, `live_push.odin`, `live_msg.odin`, `live_beat.odin` | Live streams: the public calls, the work of each loop, open and end, slow clients, shared encoded pieces, and heartbeats. |
 | `channel.odin`, `channel_member.odin`, `channel_registry.odin` | Channels: history, send and join, membership on each loop, and the records and their limit. |
 | `late.odin`, `late_pool.odin`, `late_move.odin`, `late_arena.odin` | Late replies: deferring an answer, the pooled slots, moving a request between loops, and the late arena. |
+| `blocking.odin`, `blocking_loop.odin`, `blocking_cancel.odin` | Blocking handlers: `blocking`, `get_blocking` and the others, pool start, cancellation and `on_cancel`; per-loop blocking slots, order checks, cleanup and wakeups. |
 | `files.odin` | `send_file` zero-copy streaming and safe `static_dir` mounts. |
 | `batteries.odin` | Opt-in helpers: the keyed `Rate_Limit_Config` limiter wrapper, multipart forms, and SSE helpers. |
-| `request/` | The `Request` type and its helpers: headers, cookies, query, values, hooks, proxy addresses, and saving and relocating a request. |
+| `request/` | The `Request` type and its helpers: headers, cookies, query, values, hooks, proxy addresses, the blocking guard and prepared timeout data, and saving and relocating a request. |
 | `request.odin`, `hooks.odin`, `proxy.odin`, `auth_token.odin`, `access_log_types.odin` | Bridges that re-export request, hook, proxy, token and access-log types under the `ono` names. |
 | `chain_registry.odin`, `chain_prepare.odin`, `chain_compose.odin`, `chain_loop.odin`, `chain_builtin.odin`, `chain_direct.odin`, `chain_body_limit.odin` | The `Middleware` union and its one `switch`, prepare-once-at-startup, combinations, per-loop middleware state, the built-in run bridges, direct calls such as `ono.cors_with`, and the body limit. |
 | `middleware/middleware.odin`, `middleware/shared.odin`, `middleware/helpers.odin`, `middleware/prepare/prepare.odin` | The ready-made `middleware.cors`, `middleware.timing` and `middleware.zstd` values, shared prepared-data helpers, the `basic_user`, `request_id` and `language` lookups, and the prepare environment. |
 | `middleware/basic.odin`, `middleware/bearer.odin`, `middleware/auth_token.odin`, `middleware/jwt.odin`, `middleware/jwt_keys.odin` | Basic, bearer and JWT login middleware, shared token reading, and replaceable JWT key sets. |
-| `middleware/cors.odin`, `middleware/timing.odin`, `middleware/zstd.odin`, `middleware/csrf.odin`, `middleware/etag.odin`, `middleware/ip_filter.odin`, `middleware/language.odin`, `middleware/rate.odin`, `middleware/request_id.odin`, `middleware/body_limit.odin` | The remaining built-in middleware in the `middleware` package: settings, prepare and run for each one. |
+| `middleware/cors.odin`, `middleware/timing.odin`, `middleware/zstd.odin`, `middleware/csrf.odin`, `middleware/etag.odin`, `middleware/ip_filter.odin`, `middleware/language.odin`, `middleware/rate.odin`, `middleware/request_id.odin`, `middleware/body_limit.odin`, `middleware/timeout.odin` | The remaining built-in middleware in the `middleware` package: settings, prepare and run for each one. |
 | `middleware/access_log/` | Access log lines: formatting, cutting and writing the per-loop buffer. |
 | `middleware/cache/` | Response cache: settings, the per-loop flat store, and the bridge that runs it. |
 | `middleware/compress/` | Compression: settings, `Accept-Encoding` negotiation, media types, and the compressors of each loop. |
@@ -1773,7 +2002,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `router/check.odin`, `router/search.odin`, `router/search_full.odin`, `router/scan.odin` | The compile-time proof that every table index is in range, the straight walk, the full search, and byte scanning. |
 | `router_bridge.odin`, `router_internal.odin` | Bridges that re-export router types and helpers from `lib/ono/router` under the `ono` names. |
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
-| `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, shutdown, and the test client. |
+| `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, blocking handlers, timeouts, shutdown, and the test client. |
 | `lib/ono/middleware/` test files | Tests for the subpackages and helpers: tokens, CSRF, IP filtering, rate limits, request IDs, timing and Zstd, access-log lines, cache stores, compression loops, metrics tables, and session cookies. |
 | `lib/ono/router/` test files | Router precedence, bounds, methods, rules, scanning, table checks, and random comparisons with plain reference matchers. |
 

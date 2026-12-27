@@ -50,6 +50,7 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a._url_redirect_targets = make([dynamic]string, 0, 0, allocator)
 	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
 	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
+	blocking_options_check(&a)
 	options_prepare(&a)
 	a._mw_purges = make([dynamic]Purge_Hook, 0, 0, allocator)
 	a._mw_destroys = make([dynamic]Destroy_Hook, 0, 0, allocator)
@@ -69,6 +70,7 @@ app_destroy :: proc(a: ^App($State)) {
 	if alloc.procedure == nil {
 		alloc = context.allocator
 	}
+	blocking_app_destroy(a)
 	routes_destroy(&a.routes, alloc)
 	for &group in a.groups {
 		delete(group.mw_ids)
@@ -123,11 +125,13 @@ use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	if a._root != nil && a._group_id >= 0 {
 		if a._group_id < len(root.groups) {
 			mw_register_all(root, &root.groups[a._group_id].mw_ids, mws)
+			_ = blocking_ids_check(root, root.global_ids[:], root.groups[a._group_id].mw_ids[:])
 			root.compiled = false
 		}
 		return
 	}
 	mw_register_all(root, &root.global_ids, mws)
+	_ = blocking_ids_check(root, root.global_ids[:])
 	root.compiled = false
 }
 
@@ -207,6 +211,7 @@ group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S) {
 	mw_register_all(root, &record.mw_ids, mws)
 	id := len(root.groups)
 	append(&root.groups, record)
+	_ = blocking_ids_check(root, root.global_ids[:], root.groups[id].mw_ids[:])
 	view: App(S)
 	view.allocator = root.allocator
 	view._root = root

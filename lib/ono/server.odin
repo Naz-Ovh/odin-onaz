@@ -151,6 +151,7 @@ ctx_begin :: #force_inline proc(
 	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, nil
 	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, "", false, {}
 	ctx._form = nil
+	ctx._timeout, ctx._block = nil, nil
 	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
 	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
@@ -349,6 +350,11 @@ worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
 				late_on_abort(cast(^Late_Slot)raw)
 				return
 			}
+			if kind == .Blocking {
+				req.user_data = nil
+				blocking_on_abort(cast(^Late_Slot)raw)
+				return
+			}
 			p := cast(^Pending_Req)raw
 			ww := cast(^Loop_Worker(S))p.worker
 			if ww != nil {
@@ -380,12 +386,12 @@ worker_server_options :: proc(w: ^Loop_Worker($S)) -> server.Server_Options {
 @(private)
 worker_resources_release :: proc(w: ^Loop_Worker($S)) {
 	if w.late_loop != nil {
+		lp := &w.server.lp if w.server.initialized else nil
+		// Cancel and wait for blocking handlers before the loop is marked closed, so no
+		// handler sees the loop being torn down.
+		blocking_loop_cleanup(w.late_loop, lp)
 		late_loop_close(w.late_loop)
-		if w.server.initialized {
-			late_pool_stop_requests(w.late_loop, &w.server.lp)
-		} else {
-			late_pool_stop_requests(w.late_loop, nil)
-		}
+		late_pool_stop_requests(w.late_loop, lp)
 	}
 	if w.live_loop != nil {
 		live_loop_close(w.live_loop)

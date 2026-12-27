@@ -89,6 +89,8 @@ Request :: struct {
 	_loops:        ^Loop_Run, // The per-loop state of middleware; nil outside a server.
 	_request_id:   string,
 	_form:         ^Form_State, // The parsed form in the request arena; nil until used.
+	_timeout:      ^Timeout_Data, // The timeout middleware limit of this request, or nil.
+	_block:        ^Block_Guard, // The blocking handler guard of this request, or nil.
 }
 
 Stream_State :: struct {

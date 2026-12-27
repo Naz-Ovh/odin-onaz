@@ -19,6 +19,7 @@ Middleware :: union($State: typeid) {
 	middleware.Access_Log,
 	middleware.Basic,
 	middleware.Bearer,
+	Blocking_Middleware(State),
 	middleware.Body_Limit,
 	middleware.Cache,
 	Compose(State),
@@ -35,6 +36,7 @@ Middleware :: union($State: typeid) {
 	middleware.Request_Id,
 	middleware.Secure_Headers,
 	middleware.Session,
+	middleware.Timeout,
 	middleware.Timing,
 	middleware.Zstd,
 }
@@ -54,6 +56,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "basic", basic_run, middleware.basic_prepare(v, env))
 	case middleware.Bearer:
 		return mw_add(root, out, "bearer", bearer_run, middleware.bearer_prepare(v, env))
+	case Blocking_Middleware(S):
+		return blocking_mw_add(root, out, env, v.handler)
 	case middleware.Body_Limit:
 		root._body_limits = true
 		return mw_add(root, out, "body_limit", body_limit_run, middleware.body_limit_prepare(v, env))
@@ -87,6 +91,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "secure_headers", secure_headers_run, secure_headers_core.prepare(v, env))
 	case middleware.Session:
 		return mw_add(root, out, "session", session_run, session_core.prepare(v, env))
+	case middleware.Timeout:
+		return mw_add(root, out, "timeout", timeout_run, middleware.timeout_prepare(v, env))
 	case middleware.Timing:
 		return mw_add(root, out, "timing", timing_run, middleware.timing_prepare(v, env))
 	case middleware.Zstd:

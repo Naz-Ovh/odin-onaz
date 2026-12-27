@@ -93,6 +93,7 @@ route_add :: proc (
 	handler: proc(c: ^Ctx(S)) -> Res,
 	mws: []Middleware(S),
 	name: string,
+	blocking := false,
 ) -> bool {
 	root := app_root(a)
 	if root == nil || a._bad {
@@ -162,6 +163,7 @@ route_add :: proc (
 	}
 	record := Route_Record(S){
 		handler = handler,
+		blocking = blocking,
 		name = record_name,
 		group_id = group_id,
 		group_mw_count = group_mw_count,
@@ -174,6 +176,12 @@ route_add :: proc (
 	}
 	record.label = Route_Pattern{pattern = pattern_copy, series = -1}
 	mw_register_all(root, &record.mw_ids, mws)
+	group_ids: []int
+	if group_id >= 0 && group_id < len(root.groups) {
+		ids := root.groups[group_id].mw_ids[:]
+		group_ids = ids[:clamp(group_mw_count, 0, len(ids))]
+	}
+	_ = blocking_ids_check(root, root.global_ids[:], group_ids, record.mw_ids[:])
 	append(routes, record)
 	root.compiled = false
 	return true
@@ -227,4 +235,50 @@ head :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws
 
 options :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "OPTIONS", false, pattern, handler, mws, name)
+}
+
+// get_blocking registers a GET route whose handler runs on a blocking thread. Its arguments are
+// the same as get.
+get_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "GET", false, pattern, handler, mws, name, blocking = true)
+}
+
+// post_blocking registers a POST route whose handler runs on a blocking thread.
+post_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "POST", false, pattern, handler, mws, name, blocking = true)
+}
+
+// put_blocking registers a PUT route whose handler runs on a blocking thread.
+put_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "PUT", false, pattern, handler, mws, name, blocking = true)
+}
+
+// patch_blocking registers a PATCH route whose handler runs on a blocking thread.
+patch_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "PATCH", false, pattern, handler, mws, name, blocking = true)
+}
+
+// delete_blocking registers a DELETE route whose handler runs on a blocking thread.
+delete_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
+}
+
+// del_blocking is delete_blocking with the name of del.
+del_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
+}
+
+// on_blocking registers handler for each method of methods on each pattern on a blocking thread.
+on_blocking :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
+		app_note(root, "route", "on_blocking", "it needs at least one method and one pattern")
+		return
+	}
+	first := name
+	for method in methods {
+		for pattern in patterns {
+			_ = route_add(a, method, false, pattern, handler, mws, first, blocking = true)
+			first = ""
+		}
+	}
 }

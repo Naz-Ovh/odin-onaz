@@ -35,7 +35,7 @@ defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bo
 	if ll.current_slot == nil && c._cursor == 0 {
 		return {}, false // Only while the chain or a late_run procedure runs.
 	}
-	ms := late_timeout_ms(ll.options, timeout_seconds)
+	ms, tstatus, tmsg := timeout_late_plan(c, ll.options, timeout_seconds)
 	if ms <= 0 {
 		return {}, false
 	}
@@ -55,6 +55,7 @@ defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bo
 			slot.cancelled = false
 			slot.aborted = false
 			slot.after_armed = false
+			slot.timeout_status, slot.timeout_message = tstatus, tmsg
 			slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
 			slot.saved_cursor = c._cursor
 			slot.saved_frame = rawptr(c._frame)
@@ -82,6 +83,7 @@ defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bo
 	slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
 	slot.saved_cursor = c._cursor
 	slot.saved_frame = rawptr(c._frame)
+	slot.timeout_status, slot.timeout_message = tstatus, tmsg
 	if !late_copy_head(c, slot) {
 		late_slot_release(slot)
 		return {}, false
@@ -115,14 +117,56 @@ late_timeout_ms :: proc(options: ^App_Options, timeout_seconds: int) -> i64 {
 	return i64(seconds) * 1000
 }
 
+// timeout_setting returns the prepared limit that a Timeout middleware stored for this request.
+@(private)
+timeout_setting :: proc(r: ^Request) -> (data: ^Timeout_Data, ok: bool) {
+	if r == nil || r._timeout == nil {
+		return nil, false
+	}
+	return r._timeout, true
+}
+
+// timeout_seconds_ms turns positive whole seconds into timer milliseconds.
+@(private)
+timeout_seconds_ms :: proc(seconds: int) -> i64 {
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds > int(loop.MAX_TIMER_MS / 1000) {
+		return loop.MAX_TIMER_MS
+	}
+	return i64(seconds) * 1000
+}
+
+// timeout_late_plan returns the effective limit for a late or blocking answer.
+@(private)
+timeout_late_plan :: proc(r: ^Request, options: ^App_Options, explicit_seconds: int) -> (ms: i64, status: u16, message: string) {
+	ms = late_timeout_ms(options, explicit_seconds)
+	status, message = 504, "Gateway Timeout"
+	if d, ok := timeout_setting(r); ok {
+		if cap_ms := timeout_seconds_ms(d.seconds); cap_ms > 0 && (ms <= 0 || cap_ms < ms) {
+			ms = cap_ms
+		}
+		status, message = d.status, d.message
+	}
+	return
+}
+
 // late_arm_timer_s starts the time limit of one reserved slot on the loop thread.
 @(private)
 late_arm_timer_s :: proc(c: ^Ctx($S), slot: ^Late_Slot, ms: i64) -> bool {
 	lp := &c.raw_server.lp
 	slot.timer.data = slot
-	slot.timer.run = proc(l: ^loop.Loop, t: ^loop.Timer) {
-		_ = l
-		late_timeout_slot(cast(^Late_Slot)t.data, S)
+	if slot.kind == .Blocking {
+		slot.timer.run = proc(l: ^loop.Loop, t: ^loop.Timer) {
+			_ = l
+			blocking_timeout_slot(cast(^Late_Slot)t.data)
+		}
+	} else {
+		slot.timer.run = proc(l: ^loop.Loop, t: ^loop.Timer) {
+			_ = l
+			late_timeout_slot(cast(^Late_Slot)t.data, S)
+		}
 	}
 	if loop.timer_start(lp, &slot.timer, ms) != .None {
 		slot.timer.run = nil
@@ -169,7 +213,15 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	late_detach_req(slot)
 	c := cast(^Ctx(S))&slot.ctx
 	c._cursor = 0
-	late_finish_ctx(slot, c, Http_Error{status = 504, message = "Gateway Timeout"})
+	status := slot.timeout_status
+	if status == 0 {
+		status = 504
+	}
+	message := slot.timeout_message
+	if len(message) == 0 {
+		message = "Gateway Timeout"
+	}
+	late_finish_ctx(slot, c, Http_Error{status = status, message = message})
 	late_slot_release(slot)
 }
 
@@ -468,6 +520,10 @@ late_cancel_reserved :: proc(ll: ^Late_Loop) -> bool {
 @(private)
 late_on_abort :: proc(slot: ^Late_Slot) {
 	if slot == nil || slot.ctrl == nil {
+		return
+	}
+	if slot.kind == .Blocking {
+		blocking_on_abort(slot)
 		return
 	}
 	ll := slot.ctrl
