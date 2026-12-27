@@ -4,12 +4,13 @@ import "core:mem"
 import prep "onaz:ono/middleware/prepare"
 
 Loop_Run :: struct {
-	states:    []rawptr,
-	parts:     []prep.Loop_Part_Entry,
-	allocator: mem.Allocator,
-	late_loop: rawptr,
-	live_loop: rawptr,
-	ws_loop:   rawptr,
+	states:      []rawptr,
+	parts:       []prep.Loop_Part_Entry,
+	allocator:   mem.Allocator,
+	late_loop:   rawptr,
+	live_loop:   rawptr,
+	ws_loop:     rawptr,
+	answer_hold: proc(r: ^Request) -> (hold: Answer_Hold, ok: bool),
 }
 
 loop_state :: proc(r: ^Request, slot: int) -> rawptr {

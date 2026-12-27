@@ -232,6 +232,8 @@ blocking_copy_hctx :: proc(hc: ^Ctx(Empty), src: ^Ctx(Empty), slot: ^Late_Slot, 
 	hc._stream_open = false
 	hc._stream_state = {}
 	hc._loops = nil
+	hc._answer_run = nil
+	hc._late_slot = nil
 	hc._request_id = src._request_id
 	hc._form = nil
 	hc._timeout = src._timeout
@@ -314,13 +316,13 @@ blocking_fail :: proc(slot: ^Late_Slot, err: Http_Error, retry_after: bool) {
 		blocking_ctrl_unlink(block.loop, slot)
 		block.loop = nil
 	}
-	late_detach_req(slot)
 	if retry_after {
 		_ = header(&slot.ctx.request, "Retry-After", "1")
 	}
 	if block.ops.finish != nil {
 		block.ops.finish(slot, err)
 	} else {
+		late_detach_req(slot)
 		_, _ = flush_outcome(&slot.ctx.request, err)
 	}
 	late_slot_release(slot)
@@ -436,8 +438,8 @@ blocking_complete :: proc(slot: ^Late_Slot, lp: ^loop.Loop) {
 	if lp != nil && loop.timer_active(&slot.timer) {
 		loop.timer_stop(lp, &slot.timer)
 	}
-	late_detach_req(slot)
 	if finish_503 {
+		late_detach_req(slot)
 		blocking_run_cancel_callbacks(slot, callbacks)
 		if slot.landed && slot.ctx.request._hooks != nil {
 			hooks_finish(&slot.ctx.request, 503, 0)
@@ -449,6 +451,7 @@ blocking_complete :: proc(slot: ^Late_Slot, lp: ^loop.Loop) {
 	if block.ops.finish != nil {
 		block.ops.finish(slot, result)
 	} else {
+		late_detach_req(slot)
 		_, _ = flush_outcome(&slot.ctx.request, result)
 	}
 	blocking_release_slot(slot)
@@ -478,7 +481,8 @@ blocking_apply_handler :: proc(slot: ^Late_Slot) {
 	ans.jwt_verified = hc.jwt_verified
 }
 
-// blocking_release_slot removes one finished blocking slot from its loop and releases it.
+// blocking_release_slot removes one finished blocking slot from its loop and releases it. A held
+// slot is unlinked only: its answer goes out through the held path, which releases it at the end.
 @(private)
 blocking_release_slot :: proc(slot: ^Late_Slot) {
 	if slot == nil {
@@ -512,7 +516,6 @@ blocking_timeout_slot :: proc(slot: ^Late_Slot) {
 	block.on_cancel_head, block.on_cancel_tail = nil, nil
 	sync.mutex_unlock(&block.guard.mu)
 	blocking_run_cancel_callbacks(slot, callbacks)
-	late_detach_req(slot)
 	status := slot.timeout_status
 	if status == 0 {
 		status = 504
@@ -524,6 +527,7 @@ blocking_timeout_slot :: proc(slot: ^Late_Slot) {
 	if block.ops.finish != nil {
 		block.ops.finish(slot, Http_Error{status = status, message = message})
 	} else {
+		late_detach_req(slot)
 		_, _ = flush_outcome(&slot.ctx.request, Http_Error{status = status, message = message})
 	}
 }
@@ -531,6 +535,7 @@ blocking_timeout_slot :: proc(slot: ^Late_Slot) {
 // blocking_on_abort ends a blocking request whose client left. Loop thread only.
 @(private)
 blocking_on_abort :: proc(slot: ^Late_Slot) {
+	slot.raw_req = nil
 	block := slot.block
 	if block == nil {
 		return
@@ -551,7 +556,6 @@ blocking_on_abort :: proc(slot: ^Late_Slot) {
 	if ll != nil && ll.lp != nil && loop.timer_active(&slot.timer) {
 		loop.timer_stop(ll.lp, &slot.timer)
 	}
-	slot.raw_req = nil
 	blocking_run_cancel_callbacks(slot, callbacks)
 	if slot.landed && slot.ctx.request._hooks != nil {
 		stopped := false

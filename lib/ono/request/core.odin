@@ -47,6 +47,27 @@ Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawpt
 
 Hook_Move :: #type proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr)
 
+// Answer_Hold names one held answer. It may be copied and used on the loop thread while the app lives.
+Answer_Hold :: struct {
+	loop:       rawptr,
+	slot:       u32,
+	generation: u64,
+}
+
+// Hold_Iface is the release bridge every server loop installs as the first field of its control block.
+Hold_Iface :: struct {
+	release: proc(iface: rawptr, hold: Answer_Hold, res: ^Res) -> bool,
+}
+
+// Answer_Run is the state of one run of answer hooks; it lives on the stack of the sender.
+// Only pending is set before a hook asks for a hold; the other fields are valid once it is true.
+Answer_Run :: struct {
+	slot:    rawptr,
+	next:    ^Hook_Node,
+	asked:   bool,
+	pending: bool,
+}
+
 Hook_Node :: struct {
 	next:   ^Hook_Node,
 	answer: Answer_Hook,
@@ -91,6 +112,8 @@ Request :: struct {
 	_form:         ^Form_State, // The parsed form in the request arena; nil until used.
 	_timeout:      ^Timeout_Data, // The timeout middleware limit of this request, or nil.
 	_block:        ^Block_Guard, // The blocking handler guard of this request, or nil.
+	_answer_run:   ^Answer_Run, // The running answer hooks, or nil outside a hook.
+	_late_slot:    rawptr, // The late slot this request landed in, or nil.
 }
 
 Stream_State :: struct {

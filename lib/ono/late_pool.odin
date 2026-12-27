@@ -5,6 +5,7 @@ import "core:mem"
 import "core:sync"
 import "onaz:net/http/server"
 import "onaz:net/loop"
+import ono_request "onaz:ono/request"
 
 // LATE_SWEEP_MAX_FREE bounds one sweep so idle slot cleanup stays short.
 @(private)
@@ -58,6 +59,7 @@ Late_Slot_State :: enum u8 {
 	Waiting,
 	Posted,
 	Running,
+	Held,
 }
 
 // Late_Slot holds one request that will be answered later. The context bytes are type erased:
@@ -103,12 +105,16 @@ Late_Slot :: struct {
 	writable_data: rawptr,
 	hold:          int, // Callbacks that can close the client socket run while this is above zero.
 	finish_done:   bool, // A direct finish completed and waits for its last hold to drop.
+	held_res:        ^Res, // The held answer, owned by the slot arena.
+	held_next:       ^Hook_Node, // The answer hooks after the one that held.
+	held_done:       bool, // The held answer already heard on_finish; a blocking handler may still run.
 }
 
 // Late_Loop is the stable per-loop control block that Late values refer to. It lives as long
 // as the app, so a Late value copied to another thread stays safe after the server stopped.
 @(private)
 Late_Loop :: struct {
+	iface:        ono_request.Hold_Iface, // First field: Answer_Hold.loop points here.
 	mu:           sync.Mutex,
 	active:       bool,
 	stopping:     bool,
@@ -126,6 +132,8 @@ Late_Loop :: struct {
 	sweeps:          u64,
 	block_ctrl:      ^Block_Loop, // The blocking handlers of this loop, made on first use.
 }
+
+#assert(offset_of(Late_Loop, iface) == 0)
 
 // late_loop_create makes one stable control block and keeps it in the app list.
 @(private, require_results)
@@ -150,6 +158,7 @@ late_loop_create :: proc(list: ^[dynamic]^Late_Loop, mu: ^sync.Mutex, allocator:
 late_loop_init :: proc(ll: ^Late_Loop, allocator: mem.Allocator) {
 	ll.allocator = allocator
 	ll.active = false
+	ll.iface.release = answer_release_impl
 }
 
 // late_loop_start opens the control block once the loop exists.
@@ -287,6 +296,11 @@ late_slot_clear :: proc(slot: ^Late_Slot) {
 	slot.hold = 0
 	slot.finish_done = false
 	slot.ctx._block = nil
+	slot.ctx._late_slot = nil
+	slot.ctx._answer_run = nil
+	slot.held_done = false
+	slot.held_res = nil
+	slot.held_next = nil
 }
 
 // late_slot_new_locked allocates and registers one slot, reusing a hole first. ll.mu must be held.
@@ -358,10 +372,14 @@ late_detach_req :: proc(slot: ^Late_Slot) {
 	}
 }
 
-// late_slot_release finishes one waiting slot and gives it back to the free list.
+// late_slot_release finishes one waiting slot and gives it back to the free list. A held slot is
+// kept: its answer goes out only through answer_release, a held time limit, or an abort.
 @(private)
 late_slot_release :: proc(slot: ^Late_Slot) {
 	if slot == nil || slot.ctrl == nil {
+		return
+	}
+	if slot.state == .Held {
 		return
 	}
 	ll := slot.ctrl
@@ -515,7 +533,7 @@ late_pool_stop_requests :: proc(ll: ^Late_Loop, lp: ^loop.Loop) {
 		}
 		slot.after_armed = false
 		late_detach_req(slot)
-		if slot.landed && !slot.cancelled && slot.state != .Running {
+		if slot.landed && (slot.state == .Held || !slot.cancelled && slot.state != .Running) {
 			r := &slot.ctx.request
 			if r._hooks != nil {
 				status := u16(503)

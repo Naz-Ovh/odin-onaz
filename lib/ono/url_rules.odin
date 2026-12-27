@@ -497,8 +497,7 @@ url_redirect_dispatch :: proc(
 		_, _ = flush_outcome(&ctx, res)
 		return false
 	}
-	flush_with_hooks(&ctx, &res)
-	return false
+	return flush_with_hooks(&ctx, &res, w, req, pending)
 }
 
 @(private)

@@ -715,6 +715,38 @@ check. The built-in middleware that reads or changes an answer (`timing`,
 middleware keeps per request must live in `arena(c)`, which is reset after the
 answer. `Ctx` holds no pointer into itself.
 
+**Holding an answer.** An `on_answer` hook that must finish work before the
+answer goes out — storing a changed session is the example — pauses the answer
+instead of blocking the loop. Inside a hook, on the loop thread, once per hook
+run, `answer_hold(r) -> (Answer_Hold, bool)` says so. The hook then returns: no
+more hooks run and nothing is sent. Nothing the answer points to is trusted to
+last that long: when the hook returns, the answer and the headers set so far
+are copied once into the request arena, except texts that already live in that
+arena. If that copy fails, the answer goes out as 500 after the remaining
+hooks have run.
+
+Later, on the loop thread, `answer_release(hold)` or
+`answer_replace(hold, res)` lets the answer go on: the remaining answer hooks
+run in their order (they may hold again), then the answer is sent and the
+`on_finish` hooks run. The hook that held does not run again. This works for
+every answer: a plain handler, an `Http_Error` and the error handler, a late
+and a blocking answer, a time-limit answer, a mounted app, a refused
+middleware request, and pipelined requests, whose answers stay in order. Keep
+the hold in your own state (not the arena, which the wait owns), and release
+it from a loop timer or a loop post. A release or replace from inside the
+holding hook, before that hook has returned, returns false and the hold goes
+on.
+
+`answer_hold` returns false — the hook must finish at once — when a stream has
+already started, when the server stops, when the request has no server loop
+(a manually built context, as in unit tests), or when the arena has no memory.
+A held answer waits at most the late time limit of the app
+(`App_Options.late_timeout_seconds`, tightened further by `middleware.Timeout`);
+then it goes out as `503` instead. When the client leaves or the server stops
+while an answer waits, the finish hooks run once with 499 or 503, everything
+is freed, and a later release returns false. A request where no hook holds
+pays nothing.
+
 **Headers.** `header(c, name, value)` sets or replaces one and checks the bytes.
 A built-in whose value never changes builds a `Static_Header` once with
 `static_header(name, value, allocator)` in its prepare procedure, and sends it

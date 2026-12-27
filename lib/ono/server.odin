@@ -130,8 +130,9 @@ dispatch_request :: proc (
 		req_arena_free_all(&w.arena.arena)
 		return
 	}
-	flush_with_hooks(&ctx, &res)
-	req_arena_free_all(&w.arena.arena)
+	if !flush_with_hooks(&ctx, &res, w, req, pending) {
+		req_arena_free_all(&w.arena.arena)
+	}
 }
 
 // ctx_begin sets every field of a new context that is read before a handler or middleware writes it.
@@ -153,23 +154,30 @@ ctx_begin :: #force_inline proc(
 	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, "", false, {}
 	ctx._form = nil
 	ctx._timeout, ctx._block = nil, nil
+	ctx._answer_run, ctx._late_slot = nil, nil
 	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
 	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 }
 
 // flush_with_hooks sends the final answer between the answer hooks and the finish hooks. An Http_Error
-// that nobody handled becomes its plain Body first, so a hook always sees a Body.
+// that nobody handled becomes its plain Body first, so a hook always sees a Body. It returns true when
+// an answer hook held the answer: nothing was sent, and the request now lives in its late slot.
 @(private)
-flush_with_hooks :: proc(r: ^Request, res: ^Res) {
+flush_with_hooks :: proc(c: ^Ctx($S), res: ^Res, w: ^Loop_Worker(S), req: ^server.Request, pending: ^Pending_Req) -> bool {
+	r: ^Request = c
 	if e, is_err := res.(Http_Error); is_err {
 		res^ = error_body(e)
 	}
 	if !r.stream_active && !r._stream_open {
-		hooks_answer(r, res)
+		run: Answer_Run = ---
+		if hooks_answer(r, res, r._hooks, &run) {
+			return answer_first_park(c, res, w, req, pending, &run)
+		}
 	}
 	status, body_bytes := flush_outcome(r, res^)
 	hooks_finish(r, status, body_bytes)
+	return false
 }
 
 // worker_send_no_memory answers 500, or closes the connection if the engine cannot answer.
@@ -290,6 +298,7 @@ worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 		w.late_loop = ll
 	}
 	w.loop_run.late_loop = w.late_loop
+	w.loop_run.answer_hold = answer_hold_impl
 	if w.app._ws != nil && w.app._ws.enabled && w.ws == nil {
 		ll, lok := ws_loop_create(w.app._ws, w.allocator)
 		if !lok {
@@ -358,14 +367,9 @@ worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
 				return
 			}
 			kind := (cast(^Req_User_Kind)raw)^
-			if kind == .Late {
+			if kind == .Late || kind == .Blocking {
 				req.user_data = nil
 				late_on_abort(cast(^Late_Slot)raw)
-				return
-			}
-			if kind == .Blocking {
-				req.user_data = nil
-				blocking_on_abort(cast(^Late_Slot)raw)
 				return
 			}
 			p := cast(^Pending_Req)raw

@@ -108,11 +108,12 @@ late_finish_direct :: proc(late: Late($S), run: proc(c: ^Ctx(S), data: rawptr) -
 	if loop.timer_active(&slot.after_timer) {
 		loop.timer_stop(ll.lp, &slot.after_timer)
 	}
-	late_detach_req(slot)
 	c := cast(^Ctx(S))&slot.ctx
 	c._cursor = 0
 	res := run(c, data)
-	late_finish_ctx(slot, c, res)
+	if late_finish_ctx(slot, c, res) {
+		return true
+	}
 	sync.mutex_lock(&ll.mu)
 	slot.finish_done = true
 	release := slot.hold == 0

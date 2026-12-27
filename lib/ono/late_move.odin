@@ -363,6 +363,7 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 	} else {
 		(cast(^Ctx(S))&slot.ctx)^ = c^
 	}
+	sc.request._late_slot = rawptr(slot)
 	sc.request.arena = slot.arena_alloc
 	sc.arena = slot.arena_alloc
 	slot.raw_req = req

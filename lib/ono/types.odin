@@ -58,6 +58,12 @@ Destroy_Hook :: struct {
 // Answer_Hook runs with the final answer of a request, just before it goes to the engine.
 Answer_Hook :: ono_request.Answer_Hook
 
+// Answer_Hold names one answer that an on_answer hook paused with answer_hold.
+Answer_Hold :: ono_request.Answer_Hold
+
+// Answer_Run is the state of one run of answer hooks, returned to the caller that parks a hold.
+Answer_Run :: ono_request.Answer_Run
+
 // Finish_Hook runs after the answer went to the engine, with its status and the body bytes.
 Finish_Hook :: ono_request.Finish_Hook
 

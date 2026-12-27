@@ -59,6 +59,30 @@ req_arena_allocator :: proc(a: ^Req_Arena) -> mem.Allocator {
 	return mem.Allocator{procedure = req_arena_allocator_proc, data = a}
 }
 
+// req_arena_contains tells if p[0:n] lies in the used part of a block of a, so it stays valid
+// while a lives and a copy into a would only duplicate it.
+@(private)
+req_arena_contains :: proc(a: ^Req_Arena, p: rawptr, n: int) -> bool {
+	if a == nil || p == nil || n <= 0 {
+		return false
+	}
+	ptr := uintptr(p)
+	end := ptr + uintptr(n)
+	if end < ptr {
+		return false
+	}
+	for b := a.curr_block; b != nil; b = b.prev {
+		if b.base == nil {
+			continue
+		}
+		base := uintptr(b.base)
+		if ptr >= base && end <= base + uintptr(b.used) {
+			return true
+		}
+	}
+	return false
+}
+
 // req_arena_block_free releases the base and, when it is not the embedded first header, the header.
 @(private)
 req_arena_block_free :: proc(a: ^Req_Arena, b: ^Req_Block, free_header: bool) {

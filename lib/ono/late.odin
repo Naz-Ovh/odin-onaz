@@ -229,7 +229,6 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		late_slot_release(slot)
 		return
 	}
-	late_detach_req(slot)
 	c._cursor = 0
 	late_finish_ctx(slot, c, Http_Error{status = status, message = message})
 	late_slot_release(slot)
@@ -346,6 +345,13 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		return
 	}
 	ll := slot.ctrl
+	if slot.state == .Held {
+		// This post was queued before its answer was held: it is used up now, and the hold goes on.
+		sync.mutex_lock(&ll.mu)
+		slot.cancelled = false
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
 	if ll.lp != nil {
 		if loop.timer_active(&slot.timer) {
 			loop.timer_stop(ll.lp, &slot.timer)
@@ -421,7 +427,6 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		late_slot_release(slot)
 		return
 	}
-	late_detach_req(slot)
 	c._cursor = 0
 	late_finish_ctx(slot, c, res)
 	if !post_queued {
@@ -474,9 +479,10 @@ late_request_waiting :: proc(r: ^Request) -> bool {
 	return (cast(^Late_Loop)r._loops.late_loop).current_slot != nil
 }
 
-// late_finish_ctx sends the final answer through the error handler, on_answer and on_finish.
+// late_finish_ctx sends the final answer through the error handler, on_answer and on_finish. It
+// returns true when an answer hook held the answer and the slot must stay.
 @(private)
-late_finish_ctx :: proc(slot: ^Late_Slot, c: ^Ctx($S), outcome: Res) {
+late_finish_ctx :: proc(slot: ^Late_Slot, c: ^Ctx($S), outcome: Res) -> bool {
 	res := outcome
 	if e, is_err := res.(Http_Error); is_err {
 		if c._root != nil && c._root.error_handler != nil {
@@ -487,10 +493,11 @@ late_finish_ctx :: proc(slot: ^Late_Slot, c: ^Ctx($S), outcome: Res) {
 		}
 	}
 	if c._hooks == nil {
+		late_detach_req(slot)
 		_, _ = flush_outcome(c, res)
-		return
+		return false
 	}
-	flush_with_hooks(c, &res)
+	return answer_go_on(slot, res, nil if c.stream_active || c._stream_open else c._hooks)
 }
 
 // late_cancel_reserved drops a slot whose request was answered at once instead.
@@ -542,6 +549,10 @@ late_cancel_reserved :: proc(ll: ^Late_Loop) -> bool {
 @(private)
 late_on_abort :: proc(slot: ^Late_Slot) {
 	if slot == nil || slot.ctrl == nil {
+		return
+	}
+	if slot.state == .Held {
+		answer_held_abort(slot)
 		return
 	}
 	if slot.kind == .Blocking {
