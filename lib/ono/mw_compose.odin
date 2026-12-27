@@ -78,6 +78,13 @@ some :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
 	for part, i in mws {
 		alt := make([dynamic]Chain_Entry(S), 0, 2, env.allocator)
 		ok = mw_prepare_one(root, part, &env, &alt) && ok
+		body_marker: proc(c: ^Ctx(S), data: rawptr) -> Res = body_limit_run
+		for entry in alt {
+			if entry.run == body_marker {
+				app_note(root, "middleware", "some", "body limits cannot be alternatives")
+				ok = false
+			}
+		}
 		ok = mw_add(root, &alt, "some", some_pass, Prepared{}) && ok
 		alts[i] = alt[:]
 	}

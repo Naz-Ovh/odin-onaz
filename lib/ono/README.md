@@ -79,16 +79,18 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 
 | Middleware | Settings | Effect |
 | --- | --- | --- |
-| `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
 | Access log | `Access_Log_Config` | Text or JSON lines from one buffer per loop, written when full, every 4 seconds and on stop. |
+| Body limit | `Body_Limit_Config` | Refuses a body over the limit before it is read. The innermost limit wins. |
 | `cache` | `Cache_Config` | Keeps full `GET` answers per loop; sends `Age` and `X-Cache`. |
 | `compress` | `Compress_Config` | Negotiates `zstd` or `gzip` by `Accept-Encoding`; compressor state is reused per loop. |
+| `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
 | CSRF | `Csrf_Config` | Refuses a browser request with an unsafe method from a foreign site with 403. |
 | ETag | `Etag_Config` | `ETag`, and 304 for `If-None-Match`, for GET and HEAD answers with status 200. |
 | `idempotency` | `Idempotency_Config` | Keeps the first answer of a keyed request and replays it. |
 | IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
+| Rate limit | `Rate_Config` | Limits requests per key across all loops. |
 | Request ID | `Request_Id_Config` | An ID for each request, in the answer and from `request_id(r)`. |
 | Security headers | `Secure_Headers_Config` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `CSP_NONCE` and `csp_nonce` for per-request nonces. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
@@ -516,6 +518,45 @@ drop, sweep and destroy operations in `mw_idempotency_store.odin` for a future R
 ```odin
 ono.use(&app, ono.Idempotency_Config{required = true, methods = []string{"POST"}})
 ```
+
+### Rate limit
+
+`Rate_Config` limits requests per key across all loops of the server. The table is split into
+16 shards (one shard when `max_keys` is below 16), each with its own lock and its part of
+`max_keys`, so loops rarely wait on one another. The least recently used key is removed when its
+shard is full. The default key is the client address, with IPv6 grouped by /64.
+
+| Setting | Meaning |
+| --- | --- |
+| `limit` | Requests allowed in the window; defaults to 100. |
+| `window_seconds` | Window in seconds; defaults to 60. |
+| `key` | Optional procedure that returns the request key. |
+| `max_keys` | Maximum remembered keys; defaults to 4096. |
+| `on_limit` | Optional answer when the limit is reached; defaults to 429. |
+| `no_headers` | Suppress rate-limit headers. |
+| `skip` | Optional procedure that skips the limiter. |
+
+```odin
+ono.use(&app, ono.Rate_Config{limit = 100, window_seconds = 60, max_keys = 4096})
+```
+
+### Body limit
+
+`Body_Limit_Config` refuses an oversized request before its body is read. The innermost limit wins,
+also across a mounted app, and may be above or below `App_Options.max_body_bytes`.
+
+| Setting | Meaning |
+| --- | --- |
+| `max_bytes` | Maximum body size in bytes. Zero permits an empty body. |
+| `message` | Response text for an oversized body; defaults to `Payload Too Large`. |
+| `skip` | Optional procedure that skips this limit when the head is received. |
+
+```odin
+ono.post(&app, "/upload", upload, ono.Body_Limit_Config{max_bytes = 1024 * 1024})
+```
+
+Body limits are not supported inside `some`: the framework cannot know which alternative will pass
+before the body arrives. Put the limit outside `some`.
 
 ### Modular routes
 
@@ -1326,6 +1367,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `valid.odin`, `valid_error.odin` | `valid_json`, `valid_form`, `valid_query`, `valid_params`; error codes and `problem+json` answers. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
+| `match.odin` | From a request head to its redirect, route and chain; used for the answer and for the body limit. |
 | `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
 | `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
@@ -1333,7 +1375,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
 | `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
 | `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
-| `mw_access_log.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_access_log.odin`, `mw_body_limit.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_rate.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
 | `mw_compress.odin`, `mw_compress_negotiate.odin`, `mw_compress_loop.odin` | Compression settings, negotiation, media types and the compressors of each loop. |
 | `mw_cache.odin`, `mw_cache_store.odin`, `mw_cache_response.odin` | Response cache, per-loop flat store, purge log and saved answers. |
 | `mw_idempotency.odin`, `mw_idempotency_store.odin`, `mw_idempotency_acquire.odin` | Idempotency middleware and its shared sharded flat store. |

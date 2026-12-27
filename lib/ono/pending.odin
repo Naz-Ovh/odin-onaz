@@ -33,12 +33,37 @@ Pending_Req :: struct {
 	released:   u64, // Sweep number at the last release.
 }
 
+// Limited_Pending extends a pool slot only when the app uses body limits.
+@(private)
+Limited_Pending :: struct {
+	base:         Pending_Req,
+	body_limit:   u64,
+	body_message: string,
+}
+
+// limited_pending recovers the enclosing allocation: base is its first field, and the app owns it
+// until the slot is freed. The cast is aligned and both pointers refer to the same live object.
+@(private)
+limited_pending :: proc(p: ^Pending_Req) -> ^Limited_Pending {
+	return (^Limited_Pending)(p)
+}
+
 // worker_alloc_pending builds and registers one pool slot, or returns nil and keeps nothing.
 @(private, require_results)
 worker_alloc_pending :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p, perr := new(Pending_Req, w.allocator)
-	if perr != nil {
-		return nil
+	p: ^Pending_Req
+	if w.app._body_limits {
+		extra, err := new(Limited_Pending, w.allocator)
+		if err != nil {
+			return nil
+		}
+		p = &extra.base
+	} else {
+		var_err: mem.Allocator_Error
+		p, var_err = new(Pending_Req, w.allocator)
+		if var_err != nil {
+			return nil
+		}
 	}
 	head_err, headers_err, body_err: mem.Allocator_Error
 	p.head_bytes, head_err = make([dynamic]u8, 0, SLOT_HEAD_BYTES, w.allocator)
@@ -60,7 +85,11 @@ worker_free_pending :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
 	delete(p.head_bytes)
 	delete(p.headers)
 	delete(p.body)
-	free(p, w.allocator)
+	if w.app._body_limits {
+		free(limited_pending(p), w.allocator)
+	} else {
+		free(p, w.allocator)
+	}
 }
 
 @(private)

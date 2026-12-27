@@ -15,6 +15,7 @@ mount_flatten :: proc(root: ^App($S), m: ^Mount_Record(S), sub: ^App($T), alloc:
 		app_note(root, "mount", m.prefix, app_error(sub))
 		return false
 	}
+	root._body_limits = root._body_limits || sub._body_limits
 	for &sr, si in sub.routes {
 		if si >= len(sub.router.defs) {
 			app_note(root, "mount", m.prefix, "the inner routes do not match its router")
@@ -36,7 +37,14 @@ mount_flatten :: proc(root: ^App($S), m: ^Mount_Record(S), sub: ^App($T), alloc:
 			app_note(root, "mount", m.prefix, "out of memory")
 			return false
 		}
-		data^ = Mount_Route_Data{sub = m.sub, route_index = si, prefix = m.prefix, skip_segs = m.skip_segs}
+		data^ = Mount_Route_Data{
+			sub = m.sub,
+			route_index = si,
+			prefix = m.prefix,
+			skip_segs = m.skip_segs,
+			inner_plan = sub.routes[si]._body_plan,
+			body_resolve = m.body_resolve,
+		}
 		if !mount_route_add(root, m, full, full, bit, label, m.route_run, data) {
 			delete(full, root.allocator)
 			return false
@@ -307,6 +315,11 @@ mount_fallback_make :: proc(root: ^App($S), m: ^Mount_Record(S)) -> (Fallback_Gr
 		segs                     = segs,
 		not_found_chain          = not_found,
 		method_not_allowed_chain = not_allowed,
+		not_found_body           = body_chain_plan(not_found),
+		method_not_allowed_body  = body_chain_plan(not_allowed),
+		body_resolve             = m.body_fallback_resolve,
+		body_sub                 = m.sub,
+		body_skip_segs           = m.skip_segs,
 	}, true
 }
 

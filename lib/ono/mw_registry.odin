@@ -8,6 +8,7 @@ package ono
 Middleware :: union($State: typeid) {
 	proc(c: ^Ctx(State)) -> Res,
 	Access_Log_Config,
+	Body_Limit_Config,
 	Cache_Config,
 	Compose(State),
 	Compress_Config,
@@ -18,6 +19,7 @@ Middleware :: union($State: typeid) {
 	Ip_Filter_Config,
 	Language_Config,
 	Metrics_Config,
+	Rate_Config,
 	Request_Id_Config,
 	Secure_Headers_Config,
 	Timing_Config,
@@ -35,6 +37,9 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add_plain(root, out, v)
 	case Access_Log_Config:
 		return mw_add(root, out, "access_log", access_log_run, access_log_prepare(v, env))
+	case Body_Limit_Config:
+		root._body_limits = true
+		return mw_add(root, out, "body_limit", body_limit_run, body_limit_prepare(v, env))
 	case Cache_Config:
 		return mw_add(root, out, "cache", cache_run, cache_prepare(v, env))
 	case Compose(S):
@@ -55,6 +60,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "language", language_run, language_prepare(v, env))
 	case Metrics_Config:
 		return mw_add(root, out, "metrics", metrics_run, metrics_prepare(v, env))
+	case Rate_Config:
+		return mw_add(root, out, "rate", rate_run, rate_prepare(v, env))
 	case Request_Id_Config:
 		return mw_add(root, out, "request_id", request_id_run, request_id_prepare(v, env))
 	case Secure_Headers_Config:

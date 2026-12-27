@@ -27,6 +27,8 @@ Mount_Record :: struct($State: typeid) {
 	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
 	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
 	purge_all:      proc(sub_raw: rawptr, prefix: string),
+	body_resolve:   proc(sub_raw: rawptr, route_index: int, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
+	body_fallback_resolve: proc(sub_raw: rawptr, method_not_allowed: bool, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
 	arena:          vmem.Arena, // The bridge data of this mount; freed at the next compile and app_destroy.
 	arena_ready:    bool,
 }
@@ -35,10 +37,12 @@ Mount_Record :: struct($State: typeid) {
 // enough to read its compiled chain; the prefix strips the path and fills url_for.
 @(private)
 Mount_Route_Data :: struct {
-	sub:         rawptr,
-	route_index: int,
-	prefix:      string,
-	skip_segs:   int,
+	sub:          rawptr,
+	route_index:  int,
+	prefix:       string,
+	skip_segs:    int,
+	inner_plan:   Body_Limit_Plan,
+	body_resolve: proc(sub_raw: rawptr, route_index: int, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
 }
 
 // Mount_Fallback_Data is the prepared data of a mounted 404 or 405 answer.
@@ -168,6 +172,20 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 	}
 	m.purge_all = proc(sub_raw: rawptr, prefix: string) {
 		mw_purge_app((^App(T))(sub_raw), prefix)
+	}
+	m.body_resolve = proc(sub_raw: rawptr, route_index: int, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value {
+		sub := (^App(T))(sub_raw)
+		if sub == nil || route_index < 0 || route_index >= len(sub.routes) {
+			return current
+		}
+		return body_route_resolve(sub, &sub.routes[route_index], r, current)
+	}
+	m.body_fallback_resolve = proc(sub_raw: rawptr, method_not_allowed: bool, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value {
+		sub := (^App(T))(sub_raw)
+		if sub == nil {
+			return current
+		}
+		return body_fallback_value(sub, method_not_allowed, r, current)
 	}
 	if _, err := append(&root.mounts, m); err != nil {
 		app_note(root, "mount", prefix_copy, "out of memory")

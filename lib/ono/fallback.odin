@@ -126,11 +126,15 @@ fallbacks_compile :: proc(root: ^App($S), not_found, method_not_allowed: proc(c:
 			continue
 		}
 		segs, sok := prefix_segments(root, g.prefix, root.allocator)
+		nf := compile_fallback_chain(root, g.mw_ids[:], not_found)
+		na := compile_fallback_chain(root, g.mw_ids[:], method_not_allowed)
 		fg := Fallback_Group(S){
 			segs = segs,
 			host = g.host,
-			not_found_chain = compile_fallback_chain(root, g.mw_ids[:], not_found),
-			method_not_allowed_chain = compile_fallback_chain(root, g.mw_ids[:], method_not_allowed),
+			not_found_chain = nf,
+			method_not_allowed_chain = na,
+			not_found_body = body_chain_plan(nf),
+			method_not_allowed_body = body_chain_plan(na),
 		}
 		ok = ok && sok && fg.not_found_chain != nil && fg.method_not_allowed_chain != nil
 		if _, err := append(&list, fg); err != nil {
@@ -149,10 +153,9 @@ fallbacks_compile :: proc(root: ^App($S), not_found, method_not_allowed: proc(c:
 	return ok
 }
 
-// fallback_chain returns the chain for a 404 (or a 405) under the longest group prefix that covers
-// path, or nil when none does. host is the host view of the request, or 0.
+// fallback_group returns the group for a 404 (or a 405) under the longest prefix that covers path.
 @(private)
-fallback_chain :: proc(root: ^App($S), path: string, host: int, method_not_allowed: bool) -> []Chain_Entry(S) {
+fallback_group :: proc(root: ^App($S), path: string, host: int, method_not_allowed: bool) -> ^Fallback_Group(S) {
 	best, depth := -1, -1
 	for &fg, i in root.fallbacks {
 		// A group made later wins over an earlier one of the same depth.
@@ -166,6 +169,16 @@ fallback_chain :: proc(root: ^App($S), path: string, host: int, method_not_allow
 	if best < 0 {
 		return nil
 	}
-	fg := &root.fallbacks[best]
+	return &root.fallbacks[best]
+}
+
+// fallback_chain returns the chain for a 404 (or a 405) under the longest group prefix that covers
+// path, or nil when none does. host is the host view of the request, or 0.
+@(private)
+fallback_chain :: proc(root: ^App($S), path: string, host: int, method_not_allowed: bool) -> []Chain_Entry(S) {
+	fg := fallback_group(root, path, host, method_not_allowed)
+	if fg == nil {
+		return nil
+	}
 	return fg.method_not_allowed_chain if method_not_allowed else fg.not_found_chain
 }

@@ -98,61 +98,14 @@ dispatch_request :: proc (
 	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
 	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
-	method := method
-	path := path
 	client_path := path
-	if root._url_rules_active {
-		begun := url_rules_begin(root, method, path, query, headers, w.arena_alloc)
-		method = begun.method
-		path = begun.path
-		if begun.redirect != nil {
-			url_redirect_dispatch(w, req, begun.redirect, method, path, client_path, query, headers, body_data)
-			return
-		}
+	m := match_request(root, method, path, query, headers, &ctx.params, allow_buf[:], w.arena_alloc)
+	if m.redirect != nil {
+		url_redirect_dispatch(w, req, m.redirect, m.method, m.path, client_path, query, headers, body_data)
+		return
 	}
-	routes := &root.routes
-	host_view := 0
-	mres: Router_Result
-	if len(root.hosts) == 0 {
-		mres = router_match(&root.router, method, path, &ctx.params, allow_buf[:])
-	} else {
-		mres, routes, host_view = match_hosts(root, method, path, headers, &ctx.params, allow_buf[:])
-	}
-	chain: []Chain_Entry(S) = nil
-	allow := ""
-	pattern: ^Route_Pattern = nil
-	switch mres.status {
-	case .Found:
-		if mres.route_index >= 0 && mres.route_index < len(routes) {
-			chain = routes[mres.route_index].chain
-			pattern = &routes[mres.route_index].label
-		} else {
-			chain = root.not_found_chain
-		}
-	case .Method_Not_Allowed:
-		chain = root.method_not_allowed_chain
-		allow = mres.allow
-		if len(root.fallbacks) != 0 {
-			if group_chain := fallback_chain(root, path, host_view, true); group_chain != nil {
-				chain = group_chain
-			}
-		}
-	case .Not_Found:
-		chain = root.not_found_chain
-		if len(root.fallbacks) != 0 {
-			if group_chain := fallback_chain(root, path, host_view, false); group_chain != nil {
-				chain = group_chain
-			}
-		}
-		if root.options.redirect_slash != .Off {
-			if red := url_rules_slash_redirect(root, method, path, query, headers, w.arena_alloc); red != nil {
-				url_redirect_dispatch(w, req, red, method, path, client_path, query, headers, body_data)
-				return
-			}
-		}
-	}
-	ctx_begin(&ctx, w, req, method, path, client_path, query, headers, body_data)
-	ctx.param_count, ctx._pattern, ctx._allow, ctx._chain = mres.param_count, pattern, allow, chain
+	ctx_begin(&ctx, w, req, m.method, m.path, client_path, query, headers, body_data)
+	ctx.param_count, ctx._pattern, ctx._allow, ctx._chain = m.mres.param_count, m.pattern, m.allow, m.chain
 	res := next(&ctx)
 	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
 		res = root.error_handler(&ctx, e)
@@ -228,6 +181,16 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 		worker_send_no_memory(req)
 		return
 	}
+	if w.app._body_limits {
+		limited := limited_pending(p)
+		body_limit_head(w, req, limited)
+		if length, ok := req.content_length.(u64); ok && length > limited.body_limit {
+			message := limited.body_message
+			worker_pending_release(w, p)
+			body_reject(req, message)
+			return
+		}
+	}
 	req.user_data = rawptr(p)
 }
 
@@ -236,6 +199,16 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	p := cast(^Pending_Req)req.user_data
 	if p == nil {
 		return
+	}
+	if w.app._body_limits {
+		limited := limited_pending(p)
+		if u64(len(data)) > limited.body_limit - u64(len(p.body)) {
+			message := limited.body_message
+			worker_pending_release(w, p)
+			req.user_data = nil
+			body_reject(req, message)
+			return
+		}
 	}
 	if len(data) > 0 {
 		if _, aerr := append(&p.body, ..data); aerr != nil {
@@ -331,7 +304,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		capacity = w.app.options.capacity,
 		max_backpressure = w.app.options.max_backpressure,
 		max_head_bytes = w.app.options.max_head_bytes,
-		max_body_bytes = w.app.options.max_body_bytes,
+		max_body_bytes = max(u64) if w.app._body_limits else w.app.options.max_body_bytes,
 		max_pending_bytes = w.app.options.max_pending_bytes,
 		idle_timeout_seconds = w.app.options.idle_timeout_seconds,
 		header_timeout_seconds = w.app.options.header_timeout_seconds,

@@ -776,3 +776,16 @@ send_simple :: proc (c: ^Conn_State, code: int, allow := "") -> bool {
 	}
 	return true
 }
+
+// response_reject_body sends a final response and closes without consuming the remaining body.
+@(require_results)
+response_reject_body :: proc(h: Response_Handle, status: int, body: []u8, content_type := "") -> bool {
+	_, c, x, ok := validate_handle(h)
+	if !ok || x.resp.started || x.resp.ended {
+		return false
+	}
+	cancel_timer(c)
+	x.handler = {}
+	x.resp.close_after = true
+	return response_send(h, status, body, content_type)
+}

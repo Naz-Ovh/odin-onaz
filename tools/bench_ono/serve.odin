@@ -275,6 +275,12 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Ip_Filter:
 		ono.use(&app, ono.Ip_Filter_Config{})
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Rate:
+		ono.use(&app, ono.Rate_Config{limit = 100000000, window_seconds = 60})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Body_Limit:
+		ono.use(&app, ono.Body_Limit_Config{max_bytes = 1024})
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Timing:
 		ono.use(&app, ono.timing)
 		ono.get(&app, "/users/:id", ono_user_ready)

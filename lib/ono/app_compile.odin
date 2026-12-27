@@ -50,6 +50,12 @@ compile_chain :: proc(
 	}
 	pos += 1
 	route.chain = chain[:pos]
+	route._chain_plan = body_chain_plan(route.chain)
+	inner: Body_Limit_Plan
+	if route._mount && route.run_data != nil {
+		inner = (^Mount_Route_Data)(route.run_data).inner_plan
+	}
+	route._body_plan = body_plan_combine(route._chain_plan, inner)
 	return true
 }
 
@@ -137,6 +143,8 @@ app_compile :: proc(a: ^App($S)) {
 	}
 	root.not_found_chain = compile_fallback_chain(root, nil, not_found)
 	root.method_not_allowed_chain = compile_fallback_chain(root, nil, method_not_allowed)
+	root._not_found_body = body_chain_plan(root.not_found_chain)
+	root._method_not_allowed_body = body_chain_plan(root.method_not_allowed_chain)
 	ok = ok && root.not_found_chain != nil && root.method_not_allowed_chain != nil
 	ok = fallbacks_compile(root, not_found, method_not_allowed) && ok
 	ok = mount_fallbacks_compile(root) && ok

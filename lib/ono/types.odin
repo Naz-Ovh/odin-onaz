@@ -209,6 +209,8 @@ Route_Record :: struct($State: typeid) {
 	chain:          []Chain_Entry(State),
 	using label:    Route_Pattern,
 	_mount:         bool, // Made by app_compile for a mount; removed before the next compile.
+	_chain_plan:    Body_Limit_Plan, // Body limit of this route's own chain.
+	_body_plan:     Body_Limit_Plan, // Body limit of its chain and mounted inner routes.
 }
 
 Group_Record :: struct($State: typeid) {
@@ -232,6 +234,11 @@ Fallback_Group :: struct($State: typeid) {
 	host:                     int, // 0, or the host view that the request must have matched.
 	not_found_chain:          []Chain_Entry(State),
 	method_not_allowed_chain: []Chain_Entry(State),
+	not_found_body:           Body_Limit_Plan,
+	method_not_allowed_body:  Body_Limit_Plan,
+	body_resolve:             proc(sub_raw: rawptr, method_not_allowed: bool, r: ^Request, current: Body_Limit_Value) -> Body_Limit_Value,
+	body_sub:                 rawptr,
+	body_skip_segs:           int,
 }
 
 // Named_Route is the pattern behind a route name, for url_for.
@@ -306,6 +313,9 @@ App :: struct($State: typeid) {
 	mounts:                     [dynamic]Mount_Record(State),
 	named:                      [dynamic]Named_Route,
 	_docs:                      ^Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
+	_body_limits:               bool,
+	_not_found_body:            Body_Limit_Plan,
+	_method_not_allowed_body:   Body_Limit_Plan,
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
 	_error_len:                 int,
 	compiled:                   bool,

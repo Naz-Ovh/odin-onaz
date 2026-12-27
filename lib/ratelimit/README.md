@@ -23,6 +23,10 @@ Pure-Odin, WASM-safe, zero-allocation rate limiting built around GCRA
   strings retained), so memory is bounded regardless of key count or length.
   When full it evicts an expired slot first, otherwise the oldest `tat_ns`,
   using backward-shift deletion to preserve probe chains.
+- **`Recent_Limiter`:** bounded least-recently-used table of caller-supplied
+  keyed fingerprints and their GCRA state. One allocation in `recent_init`;
+  `recent_allow` removes the oldest key when the table is full. It has no
+  internal lock: guard it with a mutex or shard it across threads.
 
 ## Decisions
 
@@ -65,11 +69,16 @@ if keyed_init(&kl, rate, 4096) {
     removed := keyed_sweep_expired(&kl, now_ns)
     active := keyed_active_count(&kl)
 }
+
+recent: Recent_Limiter
+if recent_init(&recent, rate, 4096, context.allocator) {
+    dec = recent_allow(&recent, keyed_hash, now_ns)
+}
 ```
 
-`Keyed_Limiter` is not thread-safe internally; guard it with a lock or shard
-per worker. All other limiters are value types with valid zero state (`T{}`
-denies requests).
+`Keyed_Limiter` and `Recent_Limiter` are not thread-safe internally; guard
+them with a lock or shard per worker. All other limiters are value types with
+valid zero state (`T{}` denies requests).
 
 ## Tests
 
