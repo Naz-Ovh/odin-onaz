@@ -1,7 +1,7 @@
 package server
 
+import "base:intrinsics"
 import "core:mem"
-import "core:time"
 import "onaz:net/http/parse"
 
 @(private)
@@ -13,7 +13,7 @@ low_ascii :: #force_inline proc "contextless" (c: byte) -> byte {
 }
 
 @(private)
-eq_ci :: proc "contextless" (a: string, b: string) -> bool {
+eq_ci :: #force_inline proc "contextless" (a: string, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -269,6 +269,28 @@ put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: in
 		pos^ += 1
 		return true
 	}
+	if value < 1000 && min_digits <= 3 {
+		// Small values (status codes, short lengths) skip the scratch buffer.
+		digits := 1
+		if value >= 100 {
+			digits = 3
+		} else if value >= 10 {
+			digits = 2
+		}
+		if min_digits > digits {
+			digits = min_digits
+		}
+		if digits > len(out) - pos^ {
+			return false
+		}
+		v := value
+		for i := digits - 1; i >= 0; i -= 1 {
+			out[pos^ + i] = byte('0' + v % 10)
+			v /= 10
+		}
+		pos^ += digits
+		return true
+	}
 	buf: [20]u8 = ---
 	n := 0
 	v := value
@@ -294,6 +316,18 @@ put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: in
 	return true
 }
 
+// count_u64_digits returns the decimal digit count of value (value 0 needs one).
+@(private)
+count_u64_digits :: #force_inline proc "contextless" (value: u64) -> int {
+	n := 1
+	v := value
+	for v >= 10 {
+		v /= 10
+		n += 1
+	}
+	return n
+}
+
 // Bounds proof: value is 0..99, the remaining-length check guarantees two
 // bytes, and pos^ follows the same 0..len(out) invariant.
 @(private)
@@ -308,49 +342,6 @@ put_two :: proc "contextless" (out: []u8, pos: ^int, value: int) -> bool #no_bou
 	out[pos^ + 1] = byte('0' + value % 10)
 	pos^ += 2
 	return true
-}
-
-// format_http_date returns the cached IMF-fixdate for srv, reformatting only
-// when the wall-clock second changes. Callers use the view immediately.
-@(private)
-format_http_date :: proc "contextless" (srv: ^Server) -> string {
-	sec := wall_unix_seconds()
-	if sec < 0 {
-		sec = time.time_to_unix(time.now())
-	}
-	if sec == srv.date_sec && srv.date_len > 0 {
-		return string(srv.date_buf[:srv.date_len])
-	}
-	now := time.unix(sec, 0)
-	year, month, day := time.date(now)
-	hour, min, second := time.clock(now)
-	wd := time.weekday(now)
-	weekdays := [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
-	months := [13]string{"", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
-	out := srv.date_buf[:]
-	pos := 0
-	ok := put_bytes(out, &pos, weekdays[int(wd)]) &&
-		put_bytes(out, &pos, ", ") &&
-		put_two(out, &pos, day) &&
-		put_bytes(out, &pos, " ") &&
-		put_bytes(out, &pos, months[int(month)]) &&
-		put_bytes(out, &pos, " ") &&
-		put_uint(out, &pos, u64(max(year, 0)), 4) &&
-		put_bytes(out, &pos, " ") &&
-		put_two(out, &pos, hour) &&
-		put_bytes(out, &pos, ":") &&
-		put_two(out, &pos, min) &&
-		put_bytes(out, &pos, ":") &&
-		put_two(out, &pos, second) &&
-		put_bytes(out, &pos, " GMT")
-	if !ok {
-		srv.date_len = 0
-		return ""
-	}
-	srv.date_sec = sec
-	srv.date_len = pos
-	return string(out[:pos])
 }
 
 @(private)
@@ -376,13 +367,30 @@ format_hex_lower :: proc "contextless" (out: []u8, value: u64) -> int {
 	return n
 }
 
+// token_table marks the RFC 9110 tchar bytes; one lookup per byte, no call.
+@(private, rodata)
+token_table := [256]u8{
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+}
+
 @(private)
-is_token_char :: proc "contextless" (c: byte) -> bool {
-	switch c {
-	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
-		return true
-	}
-	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+is_token_char :: #force_inline proc "contextless" (c: byte) -> bool {
+	return token_table[c] != 0
 }
 
 @(private)
@@ -391,16 +399,36 @@ valid_header_name :: proc "contextless" (name: string) -> bool {
 		return false
 	}
 	for c in transmute([]u8)name {
-		if !is_token_char(c) {
+		if token_table[c] == 0 {
 			return false
 		}
 	}
 	return true
 }
 
+// word_has_zero reports whether any byte of w is zero (SWAR; endian-free).
 @(private)
-valid_header_value :: proc "contextless" (value: string) -> bool {
-	for c in transmute([]u8)value {
+word_has_zero :: #force_inline proc "contextless" (w: u64) -> bool {
+	return (w - 0x0101_0101_0101_0101) & ~w & 0x8080_8080_8080_8080 != 0
+}
+
+// Bounds: the 8-byte load runs only when i + 8 <= n, and the tail reads
+// bytes[i] only while i < n. The input string outlives the call.
+@(private)
+valid_header_value :: proc "contextless" (value: string) -> bool #no_bounds_check {
+	bytes := transmute([]u8)value
+	n := len(bytes)
+	i := 0
+	for i + 8 <= n {
+		w := intrinsics.unaligned_load((^u64)(uintptr(raw_data(bytes)) + uintptr(i)))
+		if word_has_zero(w) || word_has_zero(w ~ 0x0d0d_0d0d_0d0d_0d0d) ||
+		   word_has_zero(w ~ 0x0a0a_0a0a_0a0a_0a0a) {
+			return false
+		}
+		i += 8
+	}
+	for ; i < n; i += 1 {
+		c := bytes[i]
 		if c == '\r' || c == '\n' || c == 0 {
 			return false
 		}

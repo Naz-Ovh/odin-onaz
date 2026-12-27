@@ -122,6 +122,92 @@ response_end :: proc (h: Response_Handle) -> bool {
 	return done
 }
 
+// try_direct_answer writes a whole plain answer (head and body) in one pass
+// into the loop cork buffer: one capacity check, no header-buffer or stack
+// copy first. It applies only to a fresh, unchunked, unpending answer whose
+// body is ready; anything else returns false with nothing committed and no
+// response state changed, so the caller falls back to the general path.
+// content_type, when given, is written as the Content-Type header after the
+// headers already in the response buffer (the caller checked its value).
+@(private)
+try_direct_answer :: proc (c: ^Conn_State, r: ^Resp_State, code: int, reason: string, content_type: string, body: []u8, use_auto: bool, auto_length: u64) -> bool {
+	if c.closed || r.head_sent || r.is_head || r.chunked || r.has_transfer_encoding ||
+	   r.body_written != 0 || len(r.pending) > 0 || code < 100 || code > 599 {
+		return false
+	}
+	date := ""
+	if !r.has_date {
+		date = format_http_date(c.server)
+		if len(date) == 0 {
+			return false
+		}
+	}
+	hbytes := header_current(r)
+	need := 9 + count_u64_digits(u64(code)) + 1 + len(reason) + 2
+	if !r.has_date {
+		need += 6 + len(date) + 2
+	}
+	if use_auto && !r.has_content_length {
+		need += len("Content-Length: ") + count_u64_digits(auto_length) + 2
+	}
+	if r.close_after && !r.has_connection {
+		need += len("Connection: close\r\n")
+	}
+	need += len(hbytes)
+	if len(content_type) > 0 {
+		need += len("Content-Type: ") + len(content_type) + 2
+	}
+	need += 2 + len(body)
+	if need < len(body) {
+		return false
+	}
+	out, fits := loop.cork_reserve(&c.server.lp, c.sock, need)
+	if !fits {
+		return false
+	}
+	pos := 0
+	ok := put_bytes(out, &pos, "HTTP/1.1 ") &&
+		put_uint(out, &pos, u64(code), 0) &&
+		put_bytes(out, &pos, " ") &&
+		put_bytes(out, &pos, reason) &&
+		put_bytes(out, &pos, "\r\n")
+	if ok && !r.has_date {
+		ok = put_bytes(out, &pos, "Date: ") &&
+			put_bytes(out, &pos, date) &&
+			put_bytes(out, &pos, "\r\n")
+	}
+	if ok && use_auto && !r.has_content_length {
+		ok = put_bytes(out, &pos, "Content-Length: ") &&
+			put_uint(out, &pos, auto_length, 0) &&
+			put_bytes(out, &pos, "\r\n")
+	}
+	if ok && r.close_after && !r.has_connection {
+		ok = put_bytes(out, &pos, "Connection: close\r\n")
+	}
+	if ok && len(hbytes) > 0 {
+		ok = put_bytes(out, &pos, transmute(string)hbytes)
+	}
+	if ok && len(content_type) > 0 {
+		ok = put_bytes(out, &pos, "Content-Type: ") &&
+			put_bytes(out, &pos, content_type) &&
+			put_bytes(out, &pos, "\r\n")
+	}
+	if ok {
+		ok = put_bytes(out, &pos, "\r\n")
+	}
+	if ok && len(body) > 0 {
+		copy(out[pos:], body)
+		pos += len(body)
+	}
+	if !ok || pos != need || !loop.cork_commit(&c.server.lp, c.sock, pos) {
+		return false
+	}
+	r.head_sent = true
+	resp_headers_clear(r)
+	r.body_written = u64(len(body))
+	return true
+}
+
 @(private)
 end_with_body :: proc (c: ^Conn_State, body: []u8) -> bool {
 	x := c.extra
@@ -151,7 +237,16 @@ end_with_body :: proc (c: ^Conn_State, body: []u8) -> bool {
 		}
 		return complete_wire(c)
 	}
-	// Common case: the whole head and body fit in one stack buffer, so the
+	// Common case: the whole head and body go straight into the loop cork
+	// buffer in one pass, with no intermediate copy.
+	if r.body_written == 0 {
+		code := r.status if r.status_set else 200
+		reason := string(r.reason_buf[:r.reason_len]) if r.reason_len > 0 else reason_for_status(code)
+		if try_direct_answer(c, r, code, reason, "", body, r.use_auto_length, r.auto_content_length) {
+			return complete_wire(c)
+		}
+	}
+	// Next common case: head and body fit in one stack buffer, so the
 	// response reaches the loop cork with a single write.
 	if r.body_written == 0 {
 		head_buf: [512]u8 = ---
@@ -221,17 +316,57 @@ response_end_with_body :: proc (h: Response_Handle, body: []u8) -> bool {
 }
 
 // response_send is the high-level one-call response: status code, optional
-// Content-Type header, automatic Content-Length, body and end.
+// Content-Type header, automatic Content-Length, body and end. A fresh
+// answer with no earlier headers goes straight into the loop cork buffer:
+// the constant header name is not rechecked, and the value is checked for
+// CR, LF and NUL only. Everything else keeps the general path below.
 @(require_results)
 response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type := "") -> bool {
 	_, c, x, ok := validate_handle(h)
 	if !ok || x.resp.head_sent || status < 100 || status > 599 {
 		return false
 	}
-	x.resp.status = status
-	x.resp.status_set = true
-	x.resp.started = true
-	x.resp.reason_len = 0
+	r := &x.resp
+	fresh := r.headers_total == 0 && !r.has_transfer_encoding && !r.chunked &&
+		!r.is_head && r.body_written == 0 && len(r.pending) == 0 &&
+		(len(content_type) == 0 || valid_header_value(content_type)) &&
+		(len(content_type) == 0 ||
+		 len("Content-Type: ") + len(content_type) + 2 <= c.server.options.max_head_bytes)
+	if fresh {
+		did := cork_begin(c)
+		if try_direct_answer(c, r, status, reason_for_status(status), content_type, body, true, u64(len(body))) {
+			// Mirror the state the general path sets before it sends.
+			r.status = status
+			r.status_set = true
+			r.started = true
+			r.reason_len = 0
+			done := complete_wire(c)
+			cork_end(c, did)
+			if done && !c.closed {
+				response_after_end(c)
+			}
+			return done
+		}
+		// The general path runs under the cork begun above.
+		r.status = status
+		r.status_set = true
+		r.started = true
+		r.reason_len = 0
+		if len(content_type) > 0 && !response_header(h, "Content-Type", content_type) {
+			cork_end(c, did)
+			return false
+		}
+		done := end_with_body(c, body)
+		cork_end(c, did)
+		if done && !c.closed {
+			response_after_end(c)
+		}
+		return done
+	}
+	r.status = status
+	r.status_set = true
+	r.started = true
+	r.reason_len = 0
 	if len(content_type) > 0 {
 		if !response_header(h, "Content-Type", content_type) {
 			return false

@@ -49,18 +49,55 @@ header_append :: proc (r: ^Resp_State, data: []u8, allocator: mem.Allocator) -> 
 	return true
 }
 
+// header_append_line writes one "name: value\r\n" line with one capacity
+// check: the inline room takes it in place, otherwise the dynamic buffer
+// grows once for the whole line.
 @(private)
 header_append_line :: proc (r: ^Resp_State, name, value: string, allocator: mem.Allocator) -> bool {
-	if !header_append(r, transmute([]u8)name, allocator) {
+	line_len := len(name) + 2 + len(value) + 2
+	if line_len < len(name) || line_len > max(int) - r.headers_total {
 		return false
 	}
-	if !header_append(r, transmute([]u8)string(": "), allocator) {
+	total := r.headers_total + line_len
+	if r.headers_total <= HEADER_INLINE && total <= HEADER_INLINE {
+		pos := r.headers_total
+		copy(r.headers_inline[pos:], name)
+		pos += len(name)
+		copy(r.headers_inline[pos:], ": ")
+		pos += 2
+		copy(r.headers_inline[pos:], value)
+		pos += len(value)
+		copy(r.headers_inline[pos:], "\r\n")
+		r.headers_total = total
+		return true
+	}
+	if total > cap(r.headers_dyn) {
+		if r.headers_dyn == nil {
+			r.headers_dyn = make([dynamic]u8, 0, 0, allocator)
+		}
+		if rerr := reserve(&r.headers_dyn, max(total, 2 * cap(r.headers_dyn), 2 * HEADER_INLINE)); rerr != nil {
+			return false
+		}
+	}
+	if len(r.headers_dyn) == 0 && r.headers_total > 0 {
+		if rerr := resize(&r.headers_dyn, r.headers_total); rerr != nil {
+			return false
+		}
+		copy(r.headers_dyn[:], r.headers_inline[:r.headers_total])
+	}
+	if rerr := resize(&r.headers_dyn, total); rerr != nil {
 		return false
 	}
-	if !header_append(r, transmute([]u8)value, allocator) {
-		return false
-	}
-	return header_append(r, transmute([]u8)string("\r\n"), allocator)
+	pos := r.headers_total
+	copy(r.headers_dyn[pos:], name)
+	pos += len(name)
+	copy(r.headers_dyn[pos:], ": ")
+	pos += 2
+	copy(r.headers_dyn[pos:], value)
+	pos += len(value)
+	copy(r.headers_dyn[pos:], "\r\n")
+	r.headers_total = total
+	return true
 }
 
 @(private)

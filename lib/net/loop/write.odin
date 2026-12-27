@@ -56,7 +56,7 @@ queue_reserve :: #force_no_inline proc(l: ^Loop, p: ^Slot, need: int) -> bool {
 // cork starts batching small writes to one socket. Pair with uncork.
 @(require_results)
 cork :: proc(l: ^Loop, s: Socket) -> Error {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil || p.kind != .Open || p.closing || l.corked != 0 {
 		return .Invalid
 	}
@@ -68,6 +68,49 @@ cork :: proc(l: ^Loop, s: Socket) -> Error {
 // is_corked tells whether s is the socket that cork batches now.
 is_corked :: proc(l: ^Loop, s: Socket) -> bool {
 	return l != nil && s != 0 && l.corked == s
+}
+
+// cork_reserve returns the next need bytes of the cork buffer of the corked
+// socket s, room that write_corked would accept for one write of need bytes.
+// Nothing is committed: the caller fills the slice and calls cork_commit, or
+// drops it and keeps writing through write. It reports false when s is not
+// corked, is not open, or need does not fit beside what is already batched.
+@(require_results)
+cork_reserve :: proc(l: ^Loop, s: Socket, need: int) -> ([]u8, bool) {
+	if l == nil || s == 0 || need < 0 {
+		return nil, false
+	}
+	p := slot_fast(l, s)
+	if p == nil || p.kind != .Open || p.closing || l.corked != s {
+		return nil, false
+	}
+	occupied := p.end - p.start
+	if occupied > p.ctx.max_backpressure {
+		return nil, false
+	}
+	space := min(CORK_CAPACITY, p.ctx.max_backpressure - occupied)
+	if need >= CORK_CAPACITY || need > space - l.cork_len {
+		return nil, false
+	}
+	if len(l.buffers.cork) == 0 && !alloc_cork_buffer(l) {
+		return nil, false
+	}
+	return l.buffers.cork[l.cork_len:l.cork_len + need], true
+}
+
+// cork_commit appends n bytes reserved by cork_reserve to the cork batch of
+// s. It reports false and commits nothing when n was not reserved.
+@(require_results)
+cork_commit :: proc(l: ^Loop, s: Socket, n: int) -> bool {
+	if l == nil || s == 0 || n < 0 || l.corked != s {
+		return false
+	}
+	if n > len(l.buffers.cork) - l.cork_len {
+		return false
+	}
+	l.cork_len += n
+	l.cork_auto = false
+	return true
 }
 
 @(private, require_results)
@@ -95,7 +138,7 @@ uncork_slot :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
 // uncork sends the final batch without MSG_MORE. Queued bytes drain on OUT.
 @(require_results)
 uncork :: proc(l: ^Loop, s: Socket) -> Error {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil || l.corked != s {
 		return .Invalid
 	}

@@ -19,6 +19,8 @@ Match_Result :: struct($State: typeid) {
 }
 
 // match_request applies URL rules, finds the host and route, and picks the chain and its body plan.
+// The result is written through out field by field, so no large struct is
+// copied by value on the request path; every field is set on every path.
 @(private)
 match_request :: #force_inline proc (
 	root: ^App($S),
@@ -27,8 +29,13 @@ match_request :: #force_inline proc (
 	params: ^[MAX_PARAMS]Param,
 	allow_buf: []u8,
 	arena: runtime.Allocator,
-) -> Match_Result(S) {
-	out := Match_Result(S){method = method, path = path}
+	out: ^Match_Result(S),
+) {
+	out.method, out.path = method, path
+	out.redirect, out.chain, out.route, out.pattern, out.fallback = nil, nil, nil, nil, nil
+	out.mres = Router_Result{status = .Not_Found, route_index = -1}
+	out.allow = ""
+	out.body_plan = {}
 	path := path
 	if root._url_rules_active {
 		begun := url_rules_begin(root, method, path, query, headers, arena)
@@ -36,7 +43,7 @@ match_request :: #force_inline proc (
 		path = begun.path
 		if begun.redirect != nil {
 			out.redirect = begun.redirect
-			return out
+			return
 		}
 	}
 	routes := &root.routes
@@ -81,9 +88,8 @@ match_request :: #force_inline proc (
 		if root.options.redirect_slash != .Off {
 			if red := url_rules_slash_redirect(root, out.method, out.path, query, headers, arena); red != nil {
 				out.redirect = red
-				return out
+				return
 			}
 		}
 	}
-	return out
 }

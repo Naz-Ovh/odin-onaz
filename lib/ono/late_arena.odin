@@ -123,6 +123,15 @@ req_arena_free_all :: proc(a: ^Req_Arena) {
 	if a == nil || a.curr_block == nil {
 		return
 	}
+	// The common case is the first block alone: zero its used bytes and rewind.
+	if a.curr_block == &a.first && a.first.prev == nil {
+		if a.first.used > 0 && a.first.base != nil {
+			mem.zero(a.first.base, a.first.used)
+		}
+		a.first.used = 0
+		a.grow = REQ_ARENA_GROW_START
+		return
+	}
 	kept := a.curr_block
 	for b := a.curr_block; b != nil; b = b.prev {
 		if b.cap > kept.cap {

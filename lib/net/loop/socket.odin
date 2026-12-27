@@ -105,7 +105,7 @@ slot_fast :: #force_inline proc(l: ^Loop, s: Socket) -> ^Slot {
 }
 
 // socket_ext borrows zeroed 16-byte-aligned inline data through the close callback.
-socket_ext :: proc(l: ^Loop, s: Socket) -> rawptr {
+socket_ext :: #force_inline proc(l: ^Loop, s: Socket) -> rawptr {
 	p: ^Slot
 	if l != nil && l.hot_socket == s {
 		p = l.hot_slot

@@ -1,5 +1,6 @@
 package ono
 
+import "base:intrinsics"
 import session_core "onaz:ono/middleware/session"
 import ono_request "onaz:ono/request"
 import njson "onaz:encoding/njson"
@@ -156,6 +157,32 @@ apply_resp_headers :: proc(r: ^Request, h: server.Response_Handle) -> (has_locat
 	return
 }
 
+// content_type_clean tells whether s holds no CR, LF or NUL, in 8-byte words.
+@(private)
+content_type_clean :: proc(s: string) -> bool #no_bounds_check {
+	// Bounds: the 8-byte load runs only when i + 8 <= len(s); the tail reads
+	// s[i] only while i < len(s). The string outlives the call.
+	has_zero :: #force_inline proc "contextless" (w: u64) -> bool {
+		return (w - 0x0101_0101_0101_0101) & ~w & 0x8080_8080_8080_8080 != 0
+	}
+	bytes := transmute([]u8)s
+	i := 0
+	for i + 8 <= len(bytes) {
+		w := intrinsics.unaligned_load((^u64)(uintptr(raw_data(bytes)) + uintptr(i)))
+		if has_zero(w) || has_zero(w ~ 0x0d0d_0d0d_0d0d_0d0d) || has_zero(w ~ 0x0a0a_0a0a_0a0a_0a0a) {
+			return false
+		}
+		i += 8
+	}
+	for ; i < len(bytes); i += 1 {
+		c := bytes[i]
+		if c == '\r' || c == '\n' || c == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 @(private)
 flush_body :: proc(r: ^Request, b: Body) -> u16 {
 	status := int(b.status)
@@ -163,6 +190,13 @@ flush_body :: proc(r: ^Request, b: Body) -> u16 {
 		status = 200
 	}
 	h := r.raw_resp
+	// No app headers and no Location: the answer is exactly the engine's
+	// one-call response (status, Content-Type, end), in one lookup. A bad
+	// Content-Type keeps the general path, which drops that header only.
+	if r.resp_hdr_len == 0 && len(b.location) == 0 && content_type_clean(b.content_type) {
+		_ = server.response_send(h, status, b.data, b.content_type)
+		return u16(status)
+	}
 	if !server.response_status(h, status) {
 		return u16(status)
 	}

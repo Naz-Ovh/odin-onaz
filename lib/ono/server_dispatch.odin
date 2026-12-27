@@ -85,8 +85,9 @@ dispatch_request :: proc (
 	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
 	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
-	m := match_request(w.app, method, path, query, headers, &ctx.params, allow_buf[:], w.arena_alloc)
-	#force_inline dispatch_matched(w, req, m, &ctx, path, query, headers, body_data, upload, pending)
+	m: Match_Result(S) = ---
+	match_request(w.app, method, path, query, headers, &ctx.params, allow_buf[:], w.arena_alloc, &m)
+	#force_inline dispatch_matched(w, req, &m, &ctx, path, query, headers, body_data, upload, pending)
 }
 
 // dispatch_matched runs one already matched request; the caller filled ctx.params.
@@ -94,7 +95,7 @@ dispatch_request :: proc (
 dispatch_matched :: proc (
 	w: ^Loop_Worker($S),
 	req: ^server.Request,
-	m: Match_Result(S),
+	m: ^Match_Result(S),
 	ctx: ^Ctx(S),
 	client_path: string,
 	query: string,
@@ -237,14 +238,13 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 
 // worker_on_request_matched takes a body request whose head match is already done.
 @(private)
-worker_on_request_matched :: proc(w: ^Loop_Worker($S), req: ^server.Request, m: Match_Result(S), mparams: ^[MAX_PARAMS]Param) {
+worker_on_request_matched :: proc(w: ^Loop_Worker($S), req: ^server.Request, m: ^Match_Result(S), mparams: ^[MAX_PARAMS]Param) {
 	p := worker_pending_acquire(w)
 	if p == nil {
 		worker_send_no_memory(req)
 		return
 	}
-	mm := m
-	if !copy_pending_request(w, p, req, &mm, mparams) {
+	if !copy_pending_request(w, p, req, m, mparams) {
 		worker_pending_release(w, p)
 		worker_send_no_memory(req)
 		return
@@ -299,7 +299,7 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 		ctx: Ctx(S) = ---
 		ctx.params = matched_keep(p).params
 		m := pending_match(p, w.app)
-		dispatch_matched(w, req, m, &ctx, p.path, p.query, p.headers[:], p.body[:], false, p)
+		dispatch_matched(w, req, &m, &ctx, p.path, p.query, p.headers[:], p.body[:], false, p)
 	} else {
 		dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:], false, p)
 	}

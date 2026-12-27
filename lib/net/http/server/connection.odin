@@ -527,8 +527,11 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 		return
 	}
 	x.in_data = true
+	// One clock read covers every pipelined answer of this receive batch.
+	date_refresh(srv)
 	// TLS ingress insertion point: plaintext reaches feed_incoming here.
 	feed_incoming(c, data)
+	srv.date_fresh = false
 	if c.extra != nil {
 		c.extra.in_data = false
 	}
@@ -622,7 +625,10 @@ resume_input :: proc (c: ^Conn_State) {
 	if (x.input_state == .Head || x.input_state == .Body_Length || x.input_state == .Body_Chunked) && len(x.carry) > 0 {
 		old_carry := len(x.carry)
 		x.in_feed = true
+		srv := c.server // The connection may close while its bytes are read.
+		date_refresh(srv)
 		used := process_buffer(c, x.carry[:])
+		srv.date_fresh = false
 		x.in_feed = false
 		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
 			arm_unread_body(c, old_carry - used)

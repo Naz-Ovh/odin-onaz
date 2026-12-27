@@ -138,6 +138,7 @@ Server :: struct {
 	date_sec:    i64,
 	date_buf:    [32]u8,
 	date_len:    int,
+	date_fresh:  bool, // Set for one receive batch: the cached date needs no clock read.
 	allocator:   mem.Allocator,
 	live:        map[loop.Socket]Live_State, // Live answers by socket; nil while there is none.
 	initialized: bool,

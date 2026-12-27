@@ -125,7 +125,7 @@ response_minor_version :: proc(h: Response_Handle) -> int {
 }
 
 @(private)
-get_resp_conn :: proc (h: Response_Handle) -> (srv: ^Server, c: ^Conn_State, x: ^Conn_Extra, ok: bool) {
+get_resp_conn :: #force_inline proc (h: Response_Handle) -> (srv: ^Server, c: ^Conn_State, x: ^Conn_Extra, ok: bool) {
 	if h.server == nil || !h.server.initialized {
 		return nil, nil, nil, false
 	}
@@ -242,7 +242,7 @@ out_flush :: proc (c: ^Conn_State) -> loop.Error {
 }
 
 @(private)
-validate_handle :: proc (h: Response_Handle) -> (^Server, ^Conn_State, ^Conn_Extra, bool) {
+validate_handle :: #force_inline proc (h: Response_Handle) -> (^Server, ^Conn_State, ^Conn_Extra, bool) {
 	return get_resp_conn(h)
 }
 
@@ -261,7 +261,9 @@ response_status :: proc (h: Response_Handle, code: int, reason := "") -> bool {
 	x.resp.status_set = true
 	x.resp.started = true
 	x.resp.reason_len = len(reason)
-	copy(x.resp.reason_buf[:], transmute([]u8)reason)
+	if len(reason) > 0 {
+		copy(x.resp.reason_buf[:], transmute([]u8)reason)
+	}
 	return true
 }
 
@@ -286,33 +288,44 @@ response_header :: proc (h: Response_Handle, name: string, value: string) -> boo
 	if line_len > c.server.options.max_head_bytes - x.resp.headers_total {
 		return false
 	}
-	if header_name_ci(name, "Content-Length") {
-		if x.resp.has_content_length {
-			return false
+	// Framing names are decided by length first, so an ordinary header
+	// pays no case-insensitive comparison at all.
+	switch len(name) {
+	case len("Content-Length"):
+		if header_name_ci(name, "Content-Length") {
+			if x.resp.has_content_length {
+				return false
+			}
+			length, parsed := parse.parse_u64_decimal(value)
+			if !parsed {
+				return false
+			}
+			x.resp.has_content_length = true
+			x.resp.declared_length = length
+			x.resp.use_auto_length = false
+			x.resp.chunked = false
 		}
-		length, parsed := parse.parse_u64_decimal(value)
-		if !parsed {
-			return false
+	case len("Transfer-Encoding"):
+		if header_name_ci(name, "Transfer-Encoding") {
+			if x.resp.has_transfer_encoding || !has_ci_token(value, "chunked") {
+				return false
+			}
+			x.resp.has_transfer_encoding = true
+			x.resp.user_chunked = true
+			x.resp.chunked = true
+			x.resp.use_auto_length = false
 		}
-		x.resp.has_content_length = true
-		x.resp.declared_length = length
-		x.resp.use_auto_length = false
-		x.resp.chunked = false
-	} else if header_name_ci(name, "Transfer-Encoding") {
-		if x.resp.has_transfer_encoding || !has_ci_token(value, "chunked") {
-			return false
+	case len("Connection"):
+		if header_name_ci(name, "Connection") {
+			x.resp.has_connection = true
+			if has_ci_token(value, "close") {
+				x.resp.close_after = true
+			}
 		}
-		x.resp.has_transfer_encoding = true
-		x.resp.user_chunked = true
-		x.resp.chunked = true
-		x.resp.use_auto_length = false
-	} else if header_name_ci(name, "Connection") {
-		x.resp.has_connection = true
-		if has_ci_token(value, "close") {
-			x.resp.close_after = true
+	case len("Date"):
+		if header_name_ci(name, "Date") {
+			x.resp.has_date = true
 		}
-	} else if header_name_ci(name, "Date") {
-		x.resp.has_date = true
 	}
 	if !header_append_line(&x.resp, name, value, c.server.allocator) {
 		return false

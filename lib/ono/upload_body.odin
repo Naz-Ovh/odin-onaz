@@ -14,18 +14,19 @@ upload_dispatch_head :: proc(w: ^Loop_Worker($S), req: ^server.Request) -> bool 
 	}
 	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
-	m := match_request(w.app, req.method, req.path, req.query, req.headers, &ctx.params, allow_buf[:], w.arena_alloc)
+	m: Match_Result(S) = ---
+	match_request(w.app, req.method, req.path, req.query, req.headers, &ctx.params, allow_buf[:], w.arena_alloc, &m)
 	if m.route != nil && m.route._upload {
-		dispatch_matched(w, req, m, &ctx, req.path, req.query, req.headers, nil, true, nil)
+		dispatch_matched(w, req, &m, &ctx, req.path, req.query, req.headers, nil, true, nil)
 		upload_finish_head(req)
 		return true
 	}
 	_, has_cl := req.content_length.(u64)
 	if !req.chunked && !has_cl {
-		dispatch_matched(w, req, m, &ctx, req.path, req.query, req.headers, nil, false, nil)
+		dispatch_matched(w, req, &m, &ctx, req.path, req.query, req.headers, nil, false, nil)
 		return true
 	}
-	worker_on_request_matched(w, req, m, &ctx.params)
+	worker_on_request_matched(w, req, &m, &ctx.params)
 	return true
 }
 
