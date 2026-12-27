@@ -32,24 +32,12 @@ Router_Def :: struct {
 	param_names: [dynamic]string,
 }
 
-Router_Edge :: struct {
-	segment: string,
-	child:   int,
-}
-
-Router_Node :: struct {
-	static_children: [dynamic]Router_Edge,
-	param_child:     int,
-	wildcard_child:  int,
-	routes:          [dynamic]int,
-}
-
-// Router is a flat segment trie compiled read-only before serving. Matching
-// reads only the node, edge, route and definition slices and allocates nothing.
+// Router keeps the registered definitions. router_compile turns them into flat read-only
+// tables (see docs/feature/ono-router.md); router_match only reads those tables.
 Router :: struct {
 	allocator: mem.Allocator,
 	defs:      [dynamic]Router_Def,
-	nodes:     [dynamic]Router_Node,
+	tables:    Router_Tables,
 	compiled:  bool,
 }
 
@@ -69,91 +57,19 @@ router_init :: proc(r: ^Router, allocator := context.allocator) {
 	r^ = Router{allocator = allocator}
 }
 
-// router_destroy releases every compiled node, edge, definition and pattern.
+// router_destroy releases every compiled table, definition and pattern.
 router_destroy :: proc(r: ^Router) {
 	if r == nil {
 		return
 	}
 	alloc := router_allocator(r)
+	tables_release(r)
 	for &def in r.defs {
 		delete(def.pattern, alloc)
 		delete(def.param_names)
 	}
-	for &node in r.nodes {
-		delete(node.static_children)
-		delete(node.routes)
-	}
 	delete(r.defs)
-	delete(r.nodes)
 	r^ = {}
-}
-
-@(private)
-router_new_node :: proc(r: ^Router) -> int {
-	node := Router_Node{
-		static_children = make([dynamic]Router_Edge, 0, 2, r.allocator),
-		param_child = -1,
-		wildcard_child = -1,
-		routes = make([dynamic]int, 0, 1, r.allocator),
-	}
-	idx := len(r.nodes)
-	append(&r.nodes, node)
-	return idx
-}
-
-// advance_segment returns the next slash-delimited segment and the state for
-// the following segment. A trailing slash yields one final empty segment.
-@(private)
-advance_segment :: proc(path: string, start: int) -> (seg: string, next: int, has_next: bool) {
-	i := start
-	for i < len(path) && path[i] != '/' {
-		i += 1
-	}
-	seg = path[start:i]
-	if i < len(path) {
-		return seg, i + 1, true
-	}
-	return seg, len(path), false
-}
-
-@(private)
-string_starts_star :: proc(s: string) -> bool {
-	return len(s) > 0 && s[0] == '*'
-}
-
-@(private)
-validate_pattern :: proc(pattern: string) -> (param_count: int, ok: bool) {
-	if len(pattern) == 0 || pattern[0] != '/' {
-		return 0, false
-	}
-	if len(pattern) == 1 {
-		return 0, true
-	}
-	start := 1
-	has := true
-	for has {
-		seg, next, nh := advance_segment(pattern, start)
-		start = next
-		has = nh
-		if len(seg) == 0 {
-			continue
-		}
-		if seg[0] == ':' {
-			if len(seg) == 1 {
-				return 0, false
-			}
-			param_count += 1
-			if param_count > MAX_PARAMS {
-				return 0, false
-			}
-		} else if string_starts_star(seg) {
-			param_count += 1
-			if param_count > MAX_PARAMS || nh {
-				return 0, false
-			}
-		}
-	}
-	return param_count, true
 }
 
 // router_add registers method + pattern and returns its definition index.
@@ -170,99 +86,88 @@ router_add :: proc(r: ^Router, method: Router_Method, pattern: string) -> (int, 
 		r.allocator = context.allocator
 	}
 	alloc := r.allocator
-	if len(r.nodes) == 0 {
-		_ = router_new_node(r)
-	}
 	pat_copy, perr := strings.clone(pattern, alloc)
 	if perr != nil {
 		return -1, false
 	}
-	param_names := make([dynamic]string, 0, max(param_count, 1), alloc)
-	node_idx := 0
-	if len(pat_copy) > 1 {
-		start := 1
-		has := true
-		for has {
-			seg, next, nh := advance_segment(pat_copy, start)
-			start = next
-			has = nh
-			if len(seg) > 0 && seg[0] == ':' {
-				append(&param_names, seg[1:])
-				child := r.nodes[node_idx].param_child
-				if child < 0 {
-					child = router_new_node(r)
-					r.nodes[node_idx].param_child = child
-				}
-				node_idx = child
-			} else if string_starts_star(seg) {
-				if len(seg) > 1 {
-					append(&param_names, seg[1:])
-				} else {
-					append(&param_names, "*")
-				}
-				child := r.nodes[node_idx].wildcard_child
-				if child < 0 {
-					child = router_new_node(r)
-					r.nodes[node_idx].wildcard_child = child
-				}
-				node_idx = child
-			} else {
-				child := -1
-				for edge in r.nodes[node_idx].static_children {
-					if edge.segment == seg {
-						child = edge.child
-						break
-					}
-				}
-				if child < 0 {
-					child = router_new_node(r)
-					append(&r.nodes[node_idx].static_children, Router_Edge{segment = seg, child = child})
-				}
-				node_idx = child
-			}
+	param_names, nerr := make([dynamic]string, 0, max(param_count, 1), alloc)
+	if nerr != nil {
+		delete(pat_copy, alloc)
+		return -1, false
+	}
+	start := 1
+	has := len(pat_copy) > 1
+	for has {
+		seg, next, nh := advance_segment(pat_copy, start)
+		start = next
+		has = nh
+		name := ""
+		if len(seg) > 0 && seg[0] == ':' {
+			name = seg[1:]
+		} else if string_starts_star(seg) {
+			name = seg[1:] if len(seg) > 1 else "*"
+		} else {
+			continue
+		}
+		if _, err := append(&param_names, name); err != nil {
+			delete(pat_copy, alloc)
+			delete(param_names)
+			return -1, false
 		}
 	}
 	def_idx := len(r.defs)
-	append(&r.defs, Router_Def{method = method, pattern = pat_copy, param_names = param_names})
-	append(&r.nodes[node_idx].routes, def_idx)
+	_, aerr := append(&r.defs, Router_Def{method = method, pattern = pat_copy, param_names = param_names})
+	if aerr != nil {
+		delete(pat_copy, alloc)
+		delete(param_names)
+		return -1, false
+	}
 	r.compiled = false
 	return def_idx, true
 }
 
-// router_compile sorts static child edges for deterministic read-only use.
+// router_compile builds the lookup tables. It must run after the last router_add and before
+// router_match; a router that is not compiled finds nothing. If memory runs out, r.compiled stays false.
 router_compile :: proc(r: ^Router) {
 	if r == nil {
 		return
 	}
-	for i in 0 ..< len(r.nodes) {
-		edges := r.nodes[i].static_children[:]
-		for j in 1 ..< len(edges) {
-			k := j
-			for k > 0 && edges[k].segment < edges[k - 1].segment {
-				edges[k], edges[k - 1] = edges[k - 1], edges[k]
-				k -= 1
-			}
-		}
+	tables_release(r)
+	r.compiled = compile_tables(r) == nil
+	if !r.compiled {
+		tables_release(r)
 	}
-	r.compiled = true
 }
 
+// router_method_from_string maps a method name to its enum, or returns false.
 router_method_from_string :: proc(method: string) -> (Router_Method, bool) {
-	switch method {
-	case "GET":
-		return .Get, true
-	case "HEAD":
-		return .Head, true
-	case "POST":
-		return .Post, true
-	case "PUT":
-		return .Put, true
-	case "PATCH":
-		return .Patch, true
-	case "DELETE":
-		return .Delete, true
-	case "OPTIONS":
-		return .Options, true
+	switch len(method) {
+	case 3:
+		if method[0] == 'G' && method[1] == 'E' && method[2] == 'T' {
+			return .Get, true
+		}
+		if method[0] == 'P' && method[1] == 'U' && method[2] == 'T' {
+			return .Put, true
+		}
+	case 4:
+		if method[0] == 'P' && method[1] == 'O' && method[2] == 'S' && method[3] == 'T' {
+			return .Post, true
+		}
+		if method[0] == 'H' && method[1] == 'E' && method[2] == 'A' && method[3] == 'D' {
+			return .Head, true
+		}
+	case 5:
+		if method == "PATCH" {
+			return .Patch, true
+		}
+	case 6:
+		if method == "DELETE" {
+			return .Delete, true
+		}
+	case 7:
+		if method == "OPTIONS" {
+			return .Options, true
+		}
 	}
 	return .Get, false
 }
@@ -289,95 +194,9 @@ router_method_name :: proc(m: Router_Method) -> string {
 }
 
 @(private)
-method_bit :: proc(m: Router_Method) -> u16 {
-	return u16(1) << u16(m)
-}
-
-@(private)
-methods_mask_for :: proc(m: Router_Method) -> u16 {
-	mask := method_bit(m)
-	if m == .Get {
-		mask |= method_bit(.Head)
-	}
-	return mask
-}
-
-@(private)
-Router_Search :: struct {
-	r:             ^Router,
-	path:          string,
-	target_method: Router_Method,
-	target_valid:  bool,
-	values:        [MAX_PARAMS]string,
-	allowed_mask:  u16,
-	path_exists:   bool,
-	found:         bool,
-	found_def:     int,
-	found_count:   int,
-}
-
-@(private)
-search_match_terminal :: proc(sc: ^Router_Search, node_idx: int, count: int) -> bool {
-	node := &sc.r.nodes[node_idx]
-	if len(node.routes) == 0 {
-		return false
-	}
-	sc.path_exists = true
-	for def_idx in node.routes {
-		def := &sc.r.defs[def_idx]
-		sc.allowed_mask |= methods_mask_for(def.method)
-		if sc.target_valid && def.method == sc.target_method && !sc.found {
-			sc.found = true
-			sc.found_def = def_idx
-			sc.found_count = count
-			return true
-		}
-	}
-	return false
-}
-
-@(private)
-search_node :: proc(sc: ^Router_Search, node_idx: int, start: int, has_seg: bool, count: int) -> bool {
-	node := &sc.r.nodes[node_idx]
-	if !has_seg {
-		if search_match_terminal(sc, node_idx, count) {
-			return true
-		}
-		if node.wildcard_child >= 0 && count < MAX_PARAMS {
-			sc.values[count] = ""
-			if search_match_terminal(sc, node.wildcard_child, count + 1) {
-				return true
-			}
-		}
-		return false
-	}
-	seg, next, next_has := advance_segment(sc.path, start)
-	for edge in node.static_children {
-		if edge.segment == seg {
-			if search_node(sc, edge.child, next, next_has, count) {
-				return true
-			}
-		}
-	}
-	if node.param_child >= 0 && len(seg) > 0 && count < MAX_PARAMS {
-		sc.values[count] = seg
-		if search_node(sc, node.param_child, next, next_has, count + 1) {
-			return true
-		}
-	}
-	if node.wildcard_child >= 0 && count < MAX_PARAMS {
-		sc.values[count] = sc.path[start:]
-		if search_match_terminal(sc, node.wildcard_child, count + 1) {
-			return true
-		}
-	}
-	return false
-}
-
-@(private)
 build_allow :: proc(mask: u16, out: []u8) -> string {
 	used := 0
-	for i in 0 ..< 7 {
+	for i in 0 ..< len(Router_Method) {
 		if mask & (u16(1) << u16(i)) == 0 {
 			continue
 		}
@@ -400,8 +219,26 @@ build_allow :: proc(mask: u16, out: []u8) -> string {
 	return transmute(string)out[:used]
 }
 
+// router_lookup finds the route for path and the wanted method bit: a whole-path route first,
+// then the tree. Methods of every route that fits the path but not the method go to seen.
+@(private)
+router_lookup :: #force_inline proc(t: ^Router_Tables, path: string, want: u16, vals: ^[MAX_PARAMS]Param, seen: ^u16) -> (entry: u32, count: int) {
+	if t.static_n > 0 {
+		if leaf := static_find(t, path); leaf != ROUTER_NONE {
+			if e := leaf_find(t, leaf, want, seen); e != ROUTER_NONE {
+				return e, 0
+			}
+		}
+	}
+	if len(t.nodes) > 0 {
+		return tree_search(t, path, want, vals, seen)
+	}
+	return ROUTER_NONE, 0
+}
+
 // router_match resolves method + path without allocating. Parameters are
 // written into params and keys come from the matched route definition.
+// Only the first param_count entries of params are written.
 router_match :: proc (
 	r: ^Router,
 	method: string,
@@ -409,64 +246,54 @@ router_match :: proc (
 	params: ^[MAX_PARAMS]Param,
 	allow_buf: []u8,
 ) -> Router_Result {
-	if r == nil || len(path) == 0 || path[0] != '/' {
+	if r == nil || !r.compiled || len(path) == 0 || path[0] != '/' {
 		return Router_Result{status = .Not_Found, route_index = -1}
 	}
-	if params != nil {
-		params^ = [MAX_PARAMS]Param{}
+	t := &r.tables
+	want := u16(0)
+	if m, known := router_method_from_string(method); known {
+		want = u16(1) << u16(m)
 	}
-	if len(r.nodes) == 0 {
-		return Router_Result{status = .Not_Found, route_index = -1}
+	head := want == BIT_HEAD
+	if head && t.methods & BIT_HEAD == 0 {
+		// No route has the HEAD method, so the search for it would find nothing and the GET search decides.
+		want = BIT_GET
+		head = false
 	}
-	target, valid := router_method_from_string(method)
-	sc := Router_Search{
-		r = r,
-		path = path,
-		target_method = target,
-		target_valid = valid,
-		values = {},
-		allowed_mask = 0,
-		path_exists = false,
-		found = false,
-		found_def = -1,
-		found_count = 0,
+	scratch: [MAX_PARAMS]Param = ---
+	vals := params if params != nil else &scratch
+	seen: u16
+	entry, count := router_lookup(t, path, want, vals, &seen)
+	if entry == ROUTER_NONE && head {
+		entry, count = router_lookup(t, path, BIT_GET, vals, &seen)
 	}
-	has_seg := len(path) > 1
-	_ = search_node(&sc, 0, 1, has_seg, 0)
-	if !sc.found && valid && method == "HEAD" {
-		sc.target_method = .Get
-		sc.target_valid = true
-		_ = search_node(&sc, 0, 1, has_seg, 0)
+	if entry != ROUTER_NONE {
+		return router_found(t, entry, count, vals)
 	}
-	if sc.found {
-		def := &r.defs[sc.found_def]
-		n := sc.found_count
-		if n > MAX_PARAMS {
-			n = MAX_PARAMS
+	if seen != 0 {
+		if seen & BIT_GET != 0 {
+			seen |= BIT_HEAD
 		}
-		if params != nil {
-			for i in 0 ..< n {
-				key := "*"
-				if i < len(def.param_names) {
-					key = def.param_names[i]
-				}
-				params[i] = Param{key = key, value = sc.values[i]}
-			}
-		}
-		return Router_Result{
-			status = .Found,
-			route_index = sc.found_def,
-			param_count = n,
-			allow = "",
-		}
-	}
-	if sc.path_exists {
-		return Router_Result{
-			status = .Method_Not_Allowed,
-			route_index = -1,
-			param_count = 0,
-			allow = build_allow(sc.allowed_mask, allow_buf),
-		}
+		return Router_Result{status = .Method_Not_Allowed, route_index = -1, allow = build_allow(seen, allow_buf)}
 	}
 	return Router_Result{status = .Not_Found, route_index = -1}
+}
+
+// router_found adds the names to the values the search wrote, and returns the result for entry.
+// A route that ends in `*` has one more parameter than the search took when the `*` matched nothing.
+// Bounds checks stay on. tables_check proved route < len(routes), keys + n <= len(keys) and n <= MAX_PARAMS.
+@(private)
+router_found :: #force_inline proc "contextless" (t: ^Router_Tables, entry: u32, count: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
+	route := int(entry & ENTRY_MASK)
+	n := int(entry >> ENTRY_BITS)
+	if n > 0 {
+		if count < n {
+			vals[count].value = ""
+		}
+		keys := t.keys[t.routes[route].keys:]
+		for i in 0 ..< n {
+			vals[i].key = keys[i]
+		}
+	}
+	return Router_Result{status = .Found, route_index = route, param_count = n}
 }

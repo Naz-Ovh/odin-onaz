@@ -4,8 +4,9 @@ Hono-inspired, low-overhead web framework over `onaz:net/http/server`
 and `onaz:compress/zstd`. Handlers and middleware share one signature:
 `proc(c: ^ono.Ctx(State)) -> ono.Res`. A nil `Res` means success, so
 fallible extractors work with Odin's native `or_return`. The router is a
-read-only segment trie with static > `:param` > `*wildcard` precedence and
-zero allocations during match. Each loop owns a reusable `vmem.Arena`
+read-only table with static > `:param` > `*wildcard` precedence and
+zero allocations during match (see [How route lookup works](#how-route-lookup-works)).
+Each loop owns a reusable `vmem.Arena`
 and a pooled `Pending_Req` slot; plaintext and `json_raw` bodyless
 requests take no per-request heap allocation.
 
@@ -335,12 +336,43 @@ main :: proc() {
 }
 ```
 
+## How route lookup works
+
+`router_compile` turns the routes into flat tables in one memory block.
+`router_match` only reads them, so many threads share one router, and it
+never allocates. A router that is not compiled finds nothing.
+
+- A route without `:param` or `*` goes in a hash table keyed by the whole path.
+  One hash of the path, one byte-by-byte check of the hit, then the method.
+- Every other route goes in a compressed prefix tree over bytes. The walk takes
+  the static child first, then the `:param` edge, then the `*`. A `:param` edge
+  takes the segment and its slash.
+- The walk has no recursion. When it fails, a table made at compile time names
+  the nearest node with a choice left, so a missing method on the best path
+  falls to the next path.
+- Worst case: a node is entered at most once and costs one scan of the segment
+  it takes, so the work depends on the table, not on how an attacker shapes the
+  path. The stack use is constant.
+- 130 routes of the GitHub REST API shape compile to 10,912 bytes.
+
+Details and limits are in [`docs/feature/ono-router.md`](../../docs/feature/ono-router.md).
+
+The prefix-tree design owes ideas to the Rust router
+[`matchit`](https://github.com/ibraheemdev/matchit) (Ibraheem Ahmed, MIT) and,
+through it, to the Go router `httprouter` (Julien Schmidt, BSD-3-Clause). No code
+was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
-| `router.odin` | Flat segment trie, static/param/wildcard precedence, 404/405 Allow, zero-alloc match. |
+| `router.odin` | Router API: add, compile, match, 404/405 Allow, HEAD fallback. |
+| `router_pattern.odin`, `router_build.odin` | Pattern check and tokens; the prefix tree built at compile time. |
+| `router_flatten.odin`, `router_static.odin`, `router_compile.odin` | Flat tables of the tree, the whole-path hash table, one block with carved tables. |
+| `router_check.odin` | Compile-time proof that every table index is in range. |
+| `router_search.odin`, `router_search_full.odin`, `router_scan.odin`, `router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
+| `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
 | `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
@@ -352,6 +384,8 @@ main :: proc() {
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
 | `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
+| `router_edge_test.odin`, `router_limits_test.odin`, `router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
+| `router_ref_test.odin`, `router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
