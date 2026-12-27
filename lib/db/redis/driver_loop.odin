@@ -589,6 +589,21 @@ async_send_cmd :: proc(c: ^Async_Conn, args: ..string) -> Error {
 	return .None
 }
 
+// async_send_encoded writes encoded RESP bytes for one or more commands in
+// one loop write attempt; replies arrive in command order on on_reply.
+@(require_results)
+async_send_encoded :: proc(c: ^Async_Conn, data: []u8) -> Error {
+	if c == nil { return .Invalid_Argument }
+	if len(data) == 0 { return .None }
+	if c.state != .Ready || c.socket == 0 || c.destroying { return .Closed }
+	err := _async_send_wire(c, data)
+	if err != .None {
+		_async_fail(c, err)
+		return err
+	}
+	return .None
+}
+
 // async_close closes the loop socket and fires on_close once.
 async_close :: proc(c: ^Async_Conn) {
 	if c == nil || c.destroying || c.state == .Uninitialized || c.state == .Closed { return }
