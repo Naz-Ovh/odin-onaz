@@ -31,6 +31,7 @@ OUT = REPO / "build" / ".tmp" / "bench_web"
 LOAD_EXE = OUT / "load"
 ONO_EXE = OUT / "ono_server"
 GO_EXE = OUT / "go_server"
+BUN_AOT_EXE = OUT / "bun_aot_server"
 BUN_JS = ROOT / "servers" / "bun" / "server.js"
 HONO_JS = ROOT / "servers" / "hono" / "server.js"
 GO_DIR = ROOT / "servers" / "go"
@@ -78,7 +79,7 @@ def make_cases():
 
 
 ALL_CASES = make_cases()
-SERVER_NAMES = ["ono", "bun", "hono", "go"]
+SERVER_NAMES = ["ono", "bun", "bun-aot", "hono", "go"]
 
 
 # --------------------------------------------------------------------------
@@ -281,6 +282,13 @@ def build_all(selected):
         available["bun"] = bun_ok
         if not bun_ok:
             reasons["bun"] = "bun not found"
+    if "bun-aot" in selected:
+        # The same server.js, compiled to machine code at build time (experimental in Bun).
+        ok = bun_ok and run_build(["bun", "build", "--compile", "--aot", "--production", "--minify",
+                                   "--outfile=" + str(BUN_AOT_EXE), str(BUN_JS)], REPO, "bun ahead-of-time server")
+        available["bun-aot"] = ok
+        if not ok:
+            reasons["bun-aot"] = "bun not found, or it cannot build with --aot"
     if "hono" in selected:
         if not bun_ok:
             available["hono"] = False
@@ -355,6 +363,9 @@ def server_commands(name, port, loops):
         count = max(1, loops)
         return [["bun", str(BUN_JS), "--port", str(port), "--loops", "1"]
                 for _ in range(count)]
+    if name == "bun-aot":
+        return [[str(BUN_AOT_EXE), "--port", str(port), "--loops", "1"]
+                for _ in range(max(1, loops))]
     if name == "hono":
         count = max(1, loops)
         return [["bun", str(HONO_JS), "--port", str(port), "--loops", "1"]
@@ -678,15 +689,58 @@ def print_tables(cases, servers, samples, skipped):
                           f"{' '.join(flags) if flags else '-'} |")
 
 
+def summary_lines(cases, servers, samples):
+    """One Markdown row per case and server, taken where its median req/s was highest."""
+    lines = ["| case | server | max req/s | CPU ms per 1000 requests | p99 us | peak MiB | idle MiB | "
+             "at depth x connections | flags |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for case in cases:
+        for name in servers:
+            best = None
+            for depth in DEPTHS:
+                for connections in CONNECTIONS:
+                    good = [s for s in samples if s["server"] == name and s.get("ok")
+                            and s["case"] == case["name"] and s["depth"] == depth
+                            and s["connections"] == connections]
+                    rate = median_of([s.get("req_s") for s in good])
+                    if good and (best is None or rate > best[0]):
+                        best = (rate, depth, connections, good)
+            if best is None:
+                lines.append(f"| {case['name']} | {name} | - | - | - | - | - | - | NOT MEASURED |")
+                continue
+            rate, depth, connections, good = best
+            # Microseconds for one request are the same number as milliseconds for 1000.
+            cpu = median_of([s.get("cpu_us") for s in good], -1)
+            peak = max(s.get("peak_kib", 0) for s in samples
+                       if s["server"] == name and s["case"] == case["name"]) / 1024
+            idle = median_kib(good, "idle_kib") / 1024
+            flag = "CLIENT-BOUND" if any(s.get("client_busy", 0) > 0.85 for s in good) else "-"
+            lines.append(f"| {case['name']} | {name} | {rate:,.0f} | {cpu:.2f} | "
+                         f"{median_of([s.get('p99_us') for s in good]):.0f} | {peak:.1f} | {idle:.1f} | "
+                         f"{depth} x {connections} | {flag} |")
+    return lines
+
+
+def record_text(env, loops, args, lines):
+    """The Markdown text of one recorded run: the machine, the settings and the summary."""
+    load = ", ".join(f"{v:.2f}" for v in env["load_average"])
+    head = [f"## {time.strftime('%Y-%m-%d %H:%M')}, {loops} server loop(s)", "",
+            f"- CPU: {env['cpu_model']}, {env['cpus']} logical CPUs",
+            f"- Versions: odin {env['odin']}, bun {env['bun']}, {env['go']}",
+            f"- {args.rounds} rounds of {args.seconds:g} s; load average before the start: {load}", ""]
+    return "\n".join(head + lines) + "\n"
+
+
 # --------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser(description="ono vs Bun vs Hono vs Go benchmark")
     parser.add_argument("--cases", default="", help="comma list of case names or parts")
-    parser.add_argument("--servers", default="", help="comma list: ono,bun,hono,go")
+    parser.add_argument("--servers", default="", help="comma list: ono,bun,bun-aot,hono,go")
     parser.add_argument("--seconds", type=float, default=3.0, help="measured seconds per run")
     parser.add_argument("--rounds", type=int, default=3, help="rounds per combination")
     parser.add_argument("--loops", default="all", help="server loops: 1 or all (or a number)")
+    parser.add_argument("--record", default="", help="append the summary to this Markdown file")
     args = parser.parse_args()
 
     if args.seconds <= 0 or args.rounds < 1:
@@ -791,13 +845,20 @@ def main():
     (OUT / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
     print_tables(cases, servers, samples, skipped)
+    lines = summary_lines(cases, runnable, samples)
+    print("\n### summary: every server at its best\n")
+    print("\n".join(lines))
+    if args.record:
+        with open(args.record, "a", encoding="utf-8") as out:
+            out.write("\n" + record_text(env, loops, args, lines))
+        print("recorded in " + args.record)
     print()
     print("results: " + str(OUT / "results.json"))
 
     failed = any(not s.get("ok") for s in samples)
     wrong = [c["name"] for name in runnable
              for c in cases if not correctness[name][c["name"]]["ok"]]
-    hard_skip = any(name != "hono" for name in skipped)
+    hard_skip = any(name not in ("hono", "bun-aot") for name in skipped)
     if failed or wrong or hard_skip or not any(s.get("ok") for s in samples):
         return 1
     return 0

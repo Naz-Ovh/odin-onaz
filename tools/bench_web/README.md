@@ -1,12 +1,13 @@
 # bench_web: ono vs Bun vs Go, fairly
 
 One machine, loopback only, the same routes and byte-for-byte the same
-bodies from four servers:
+bodies from five servers:
 
 | server | what runs |
 | --- | --- |
 | `ono` | `servers/ono/` — this repository's `onaz:ono`, one process, `--loops` event loops |
 | `bun` | `servers/bun/server.js` — `Bun.serve` with its `routes` table, one process per loop (`reusePort`) |
+| `bun-aot` | the same `server.js`, compiled to machine code at build time with `bun build --compile --aot` (experimental in Bun 1.5) |
 | `hono` | `servers/hono/server.js` — Hono on Bun, only when `hono` is already installed; otherwise printed as `skipped`. Nothing is installed for you. |
 | `go` | `servers/go/` — Go `net/http` only, no dependencies (`go.mod` has none) |
 
@@ -45,13 +46,13 @@ python3 tools/bench_web/run.py --servers ono,go --cases json,user --loops 1
 python3 tools/bench_web/run.py --loops 1
 ```
 
-Options: `--servers ono,bun,hono,go` (subset), `--cases root,static,user,json,file,mw,ws`
+Options: `--servers ono,bun,bun-aot,hono,go` (subset), `--cases root,static,user,json,file,mw,ws`
 (names or parts of names), `--seconds 3` (measured seconds per run; the
 warm-up is always 1 second), `--rounds 3`, `--loops 1|all|<n>`.
 
 The full default is long on purpose:
 servers × cases × depths {1,16} × connections {1,16,64} × rounds runs,
-each with 1 s warm-up plus `--seconds` measured. With 3 rounds, 4 servers
+each with 1 s warm-up plus `--seconds` measured. With 3 rounds, 5 servers
 and `--seconds 3` that is over half an hour of load alone. Narrow it with
 `--cases` and `--servers` while developing, then run the full set once.
 
@@ -71,6 +72,11 @@ logical CPU of that half.
 It prints the CPU model, tool versions and load average first, with a
 warning when the 1-minute load average is over 1. It stops only the
 processes it started itself.
+
+After the tables comes a summary with one row for each case and server at its
+best: max requests per second, CPU milliseconds per 1000 requests, p99, and
+peak and idle memory. `--record <file.md>` appends it to a file, with the
+machine, the versions and the settings.
 
 Results go to stdout as one Markdown table per case, and to
 `build/.tmp/bench_web/results.json` with every sample.
