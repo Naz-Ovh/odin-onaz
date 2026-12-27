@@ -11,8 +11,9 @@ import "core:simd"
 
 // leaf_find returns the entry of the route of leaf for the wanted method bit, or ROUTER_NONE with
 // the leaf's methods added to seen. The place of a method in the leaf is the number of lower methods.
+// A leaf without the method answers with its `all` route, if it has one: see leaf_all.
 @(private)
-leaf_find :: #force_inline proc "contextless" (t: ^Router_Tables, leaf: u32, want: u16, seen: ^u16) -> u32 {
+leaf_find :: #force_inline proc "contextless" (t: ^Router_Tables, leaf: u32, want: u32, seen: ^u32) -> u32 {
 	l := &t.leaves[leaf]
 	if l.mask & want != 0 {
 		low := l.mask & (want - 1)
@@ -21,8 +22,23 @@ leaf_find :: #force_inline proc "contextless" (t: ^Router_Tables, leaf: u32, wan
 		}
 		return t.entries[int(l.more) + int(intrinsics.count_ones(low)) - 1]
 	}
+	if l.mask & BIT_ALL != 0 && want != BIT_HEAD {
+		return leaf_all(t, l)
+	}
 	seen^ |= l.mask
 	return ROUTER_NONE
+}
+
+// leaf_all returns the `all` route of a leaf that has no route of the wanted method.
+// The search for HEAD takes no `all` route: the second search of router_match, for GET, finds a GET
+// route or else the `all` route of the same leaf. Bit 31 is the highest, so the `all` entry is the last one.
+@(private)
+leaf_all :: #force_no_inline proc "contextless" (t: ^Router_Tables, l: ^Router_Leaf) -> u32 {
+	low := l.mask & ~BIT_ALL
+	if low == 0 {
+		return l.first
+	}
+	return t.entries[int(l.more) + int(intrinsics.count_ones(low)) - 1]
 }
 
 // kid_index returns which static child of node starts with byte c, or -1.
@@ -70,7 +86,7 @@ kid_index :: #force_inline proc "contextless" (t: ^Router_Tables, node: ^Router_
 // MAX_PARAMS values. Every byte read is inside the path (q <= plen at each step) or inside the
 // padding of the text and kid_bytes tables.
 @(private)
-tree_search :: proc(t: ^Router_Tables, path: string, want: u16, vals: ^[MAX_PARAMS]Param, seen: ^u16) -> (entry: u32, count: int) {
+tree_search :: proc(t: ^Router_Tables, path: string, want: u32, vals: ^[MAX_PARAMS]Param, seen: ^u32) -> (entry: u32, count: int) {
 	nodes := raw_data(t.nodes)
 	text := raw_data(t.text)
 	p := raw_data(path)

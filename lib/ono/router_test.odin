@@ -175,7 +175,7 @@ test_router_trailing_slash_and_max_params :: proc(t: ^testing.T) {
 	bad9, ok4 := router_add(&r, .Get, "/:a/:b/:c/:d/:e/:f/:g/:h/:i")
 	bad_pattern, ok5 := router_add(&r, .Get, "no-slash")
 	bad_colon, ok6 := router_add(&r, .Get, "/x/:")
-	bad_wild, ok7 := router_add(&r, .Post, "/x/*/y")
+	bad_wild, ok7 := router_add(&r, .Post, "/x/*name/y") // A bare `*` in the middle is valid since W1b; a named one is not.
 	testing.expect(t, ok1 && ok2 && ok3, "valid routes rejected")
 	testing.expect(t, !ok4 && bad9 == -1, "9 params must be rejected")
 	testing.expect(t, !ok5 && !ok6 && !ok7 && bad_pattern == -1 && bad_colon == -1 && bad_wild == -1, "invalid patterns accepted")

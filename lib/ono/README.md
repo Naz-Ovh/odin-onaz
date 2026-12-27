@@ -4,7 +4,7 @@ Hono-inspired, low-overhead web framework over `onaz:net/http/server`
 and `onaz:compress/zstd`. Handlers and middleware share one signature:
 `proc(c: ^ono.Ctx(State)) -> ono.Res`. A nil `Res` means success, so
 fallible extractors work with Odin's native `or_return`. The router is a
-read-only table with static > `:param` > `*wildcard` precedence and
+read-only table with static > rule > `:param` > `*` > `*wildcard` precedence and
 zero allocations during match (see [How route lookup works](#how-route-lookup-works)).
 Each loop owns a reusable `vmem.Arena`
 and a pooled `Pending_Req` slot; plaintext and `json_raw` bodyless
@@ -268,8 +268,44 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
   removes only the file this server made.
 - On Linux `loops` share one socket. Elsewhere one loop runs. Windows returns
   `.Unsupported`.
-- Router supports up to `MAX_PARAMS` (8) params per route, strict trailing
-  slashes, HEAD-to-GET fallback, and 405 with `Allow`.
+- Router supports up to `MAX_PARAMS` (8) values per route, trailing slashes
+  that are strict unless `App_Options.trailing_slash = .Ignore`, HEAD-to-GET
+  fallback, and 405 with `Allow`. More in [Routing](#routing).
+
+## Routing
+
+```odin
+ono.get(&app, "/posts/:type?", list_posts)               // `:type` may be missing.
+ono.get(&app, "/users/:id{[0-9]+}", show_user)            // A rule: the whole segment must match.
+ono.get(&app, "/users/:name", show_name)                  // Plain `:param` comes after the rules.
+ono.get(&app, "/wild/*/card", card)                       // `*` in the middle: one segment, no value.
+ono.get(&app, "/files/*path", file)                       // `*` last: the rest, also nothing.
+ono.all(&app, "/ping", any_method)                        // Every method. An exact method wins.
+ono.on(&app, {"PUT", "PURGE"}, {"/a", "/b"}, cache_op)    // Any HTTP method names, many patterns.
+ono.get(&app, "/users/:id", show_user, name = "user")     // A name for url_for.
+```
+
+- Order at one place: static, rules (first added first), `:param`, middle `*`, trailing `*`.
+  A rule that does not match is no error: the search goes on to the next choice.
+- A rule is a regular expression for one segment: literals, `.`, classes, `\d`, `\w`,
+  groups with `|`, `+ * ? {m} {m,n}`. Matching is linear and allocates nothing.
+- `HEAD` takes a `HEAD` route, else the `GET` route, else an `all` route. A 405
+  lists the custom methods too.
+- `host(&app, "api.example.com")` gives a view; `*.example.com` takes one or more labels
+  and `:tenant.example.com` stores one label, read with `param(c, "tenant")`. The Host
+  header is compared without port and case. An exact host wins over a pattern. A request
+  with no view, or a path that the view has no route for, is served by the app's own routes.
+  An app that never calls `host` does no host work.
+- `url_for(c, "user", "42")` builds the path of a named route. Values are percent-encoded and
+  fill the parameters in order. It returns `false` for an unknown name or a wrong number of values.
+- `set_value(c, value)` and `value(c, T)` pass one value for each type from a middleware to
+  the handler. The value lives in the request arena. The first value of a type stays.
+- Middleware of a group also runs for a 404 or 405 under its prefix (the longest prefix wins,
+  whole segments only), so CORS preflight and logging cover paths with no route. A request that
+  finds its route pays nothing for this.
+- A registration that cannot work (bad pattern or rule, nil handler, a name used twice,
+  more than 24 custom methods, more than `MAX_PARAMS` values with a host) is kept for
+  `app_error(&app)`, and `start` returns `.Invalid`.
 
 ### Graceful stop
 
@@ -345,8 +381,11 @@ never allocates. A router that is not compiled finds nothing.
 - A route without `:param` or `*` goes in a hash table keyed by the whole path.
   One hash of the path, one byte-by-byte check of the hit, then the method.
 - Every other route goes in a compressed prefix tree over bytes. The walk takes
-  the static child first, then the `:param` edge, then the `*`. A `:param` edge
-  takes the segment and its slash.
+  the static child first, then the rule edges, the `:param` edge, a middle `*`
+  and the trailing `*`. A `:param` edge takes the segment and its slash. A rule
+  is a table of states (a DFA) made when the route is added.
+- Optional parameters and an ignored trailing slash are extra patterns made at
+  compile time, so a request pays nothing for them.
 - The walk has no recursion. When it fails, a table made at compile time names
   the nearest node with a choice left, so a missing method on the best path
   falls to the next path.
@@ -368,7 +407,11 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | --- | --- |
 | `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
 | `router.odin` | Router API: add, compile, match, 404/405 Allow, HEAD fallback. |
+| `router_method.odin` | Method bits: standard, custom names and `all`; the `Allow` text. |
 | `router_pattern.odin`, `router_build.odin` | Pattern check and tokens; the prefix tree built at compile time. |
+| `router_rule.odin`, `router_rule_dfa.odin` | Rules: the regular expression parser and the state table that matches a segment. |
+| `app_routes.odin`, `app_compile.odin` | `get`, `all`, `on` and the others, `app_error`; the compile of the chains and routers. |
+| `host.odin`, `fallback.odin`, `url_for.odin`, `values.odin` | Host views, group middleware for 404 and 405, named routes, request values. |
 | `router_flatten.odin`, `router_static.odin`, `router_compile.odin` | Flat tables of the tree, the whole-path hash table, one block with carved tables. |
 | `router_check.odin` | Compile-time proof that every table index is in range. |
 | `router_search.odin`, `router_search_full.odin`, `router_scan.odin`, `router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
@@ -386,6 +429,9 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `router_edge_test.odin`, `router_limits_test.odin`, `router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
 | `router_ref_test.odin`, `router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
+| `router_ref_ext_test.odin`, `router_random_ext_test.odin` | The same for rules, middle `*`, optional parameters, ignored slashes, custom methods and `all`. |
+| `router_methods_test.odin`, `router_rule_test.odin`, `router_routing_test.odin`, `router_check_test.odin` | Methods and `all`, the rule engine, the order of the new pattern kinds, damaged tables. |
+| `app_routing_test.odin`, `app_host_test.odin` | End-to-end: `all`, `on`, optional parameters, rules, names, values, registration problems, host views, group middleware on 404 and 405. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |

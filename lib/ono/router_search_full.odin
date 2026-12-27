@@ -43,6 +43,14 @@ descend :: #force_no_inline proc "contextless" (t: ^Router_Tables, p: [^]u8, ple
 	}
 }
 
+// edge_accepts tells whether the edge takes the segment of n bytes at p: a plain `:param` and a middle `*`
+// take any segment, a rule takes the segments it matches. tables_check proved the edge and rule indexes.
+@(private)
+edge_accepts :: #force_inline proc "contextless" (t: ^Router_Tables, edge: u32, p: [^]u8, n: int) -> bool {
+	rule := t.edge_rules[edge]
+	return rule >= EDGE_STAR || rule_match(t, rule, p, n)
+}
+
 // search_full continues a search at node first, with count values taken in vals. At stage 0 it enters
 // the node at position start. At another stage the text of the node is behind start already, and
 // the stage is the next choice of the node, as in Router_Back. It returns the entry of the route found
@@ -51,7 +59,7 @@ descend :: #force_no_inline proc "contextless" (t: ^Router_Tables, p: [^]u8, ple
 //
 // See tree_search for why its reads stay in range.
 @(private)
-search_full :: #force_no_inline proc(t: ^Router_Tables, path: string, want: u16, vals: ^[MAX_PARAMS]Param, seen: ^u16, first, start, taken: int, first_stage: u32) -> (entry: u32, count: int) {
+search_full :: #force_no_inline proc(t: ^Router_Tables, path: string, want: u32, vals: ^[MAX_PARAMS]Param, seen: ^u32, first, start, taken: int, first_stage: u32) -> (entry: u32, count: int) {
 	ends: [MAX_PARAMS]int = ---
 	nodes := raw_data(t.nodes)
 	p := raw_data(path)
@@ -87,24 +95,30 @@ search_full :: #force_no_inline proc(t: ^Router_Tables, path: string, want: u16,
 		}
 		if stage != SEARCH_FAIL {
 			// Here pos < plen: a node is left for a choice only after a byte of the path was read.
-			for stage <= u32(node.nparam) {
+			nedges := u32(node.nparam & NPARAM_COUNT)
+			for stage <= nedges {
 				edge := &t.edges[node.param + stage - 1]
 				if p[pos] != '/' {
 					end := find_slash(p, plen, pos + 1)
-					vals[count].value = path[pos:end]
-					ends[count] = end
-					if end == plen {
-						if edge.leaf != ROUTER_NONE {
-							if e := leaf_find(t, edge.leaf, want, seen); e != ROUTER_NONE {
-								return e, count + 1
+					// A rule must match the whole segment. A middle `*` takes its segment like a value,
+					// and router_found drops it. A plain `:param` takes the segment as it is. Only a node
+					// with NPARAM_RULES has an edge with a rule or a `*`, so the others skip the table.
+					if node.nparam & NPARAM_RULES == 0 || edge_accepts(t, node.param + stage - 1, p[pos:], end - pos) {
+						vals[count].value = path[pos:end]
+						ends[count] = end
+						if end == plen {
+							if edge.leaf != ROUTER_NONE {
+								if e := leaf_find(t, edge.leaf, want, seen); e != ROUTER_NONE {
+									return e, count + 1
+								}
 							}
+						} else if edge.next != ROUTER_NONE {
+							n = int(edge.next)
+							pos = end + 1
+							count += 1
+							stage = 0
+							break
 						}
-					} else if edge.next != ROUTER_NONE {
-						n = int(edge.next)
-						pos = end + 1
-						count += 1
-						stage = 0
-						break
 					}
 				}
 				stage += 1
@@ -112,7 +126,7 @@ search_full :: #force_no_inline proc(t: ^Router_Tables, path: string, want: u16,
 			if stage == 0 {
 				continue
 			}
-			if stage == u32(node.nparam) + 1 && node.wild != ROUTER_NONE {
+			if stage == nedges + 1 && node.wild != ROUTER_NONE {
 				vals[count].value = path[pos:]
 				if e := leaf_find(t, node.wild, want, seen); e != ROUTER_NONE {
 					return e, count + 1

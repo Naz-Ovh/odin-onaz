@@ -95,22 +95,39 @@ dispatch_request :: proc (
 	w.dispatched = true
 	defer vmem.arena_free_all(&w.arena)
 	params := [MAX_PARAMS]Param{}
-	allow_buf := [128]u8{}
-	mres := router_match(&root.router, method, path, &params, allow_buf[:])
+	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	routes := &root.routes
+	host_view := 0
+	mres: Router_Result
+	if len(root.hosts) == 0 {
+		mres = router_match(&root.router, method, path, &params, allow_buf[:])
+	} else {
+		mres, routes, host_view = match_hosts(root, method, path, headers, &params, allow_buf[:])
+	}
 	chain: []proc(c: ^Ctx(S)) -> Res = nil
 	allow := ""
 	switch mres.status {
 	case .Found:
-		if mres.route_index >= 0 && mres.route_index < len(root.routes) {
-			chain = root.routes[mres.route_index].chain
+		if mres.route_index >= 0 && mres.route_index < len(routes) {
+			chain = routes[mres.route_index].chain
 		} else {
 			chain = root.not_found_chain
 		}
 	case .Method_Not_Allowed:
 		chain = root.method_not_allowed_chain
 		allow = mres.allow
+		if len(root.fallbacks) != 0 {
+			if group_chain := fallback_chain(root, path, host_view, true); group_chain != nil {
+				chain = group_chain
+			}
+		}
 	case .Not_Found:
 		chain = root.not_found_chain
+		if len(root.fallbacks) != 0 {
+			if group_chain := fallback_chain(root, path, host_view, false); group_chain != nil {
+				chain = group_chain
+			}
+		}
 	}
 	ctx := Ctx(S){
 		app = &root.state,
@@ -477,6 +494,9 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 		return rs, .Invalid
 	}
 	app_compile(root)
+	if cerr := app_compile_error(root); cerr != .None {
+		return rs, cerr
+	}
 	count, reuse := resolve_launch_count(loops)
 	ep, ep_ok := endpoint_from_host(host, port)
 	if !ep_ok {

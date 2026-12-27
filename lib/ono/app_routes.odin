@@ -1,0 +1,218 @@
+package ono
+
+import "core:fmt"
+import "core:mem"
+import "core:strings"
+
+// app_error returns the first problem found while routes, groups or hosts were registered, in plain
+// words, or an empty string when all is well. start returns .Invalid while there is one.
+app_error :: proc(a: ^App($S)) -> string {
+	root := app_root(a)
+	if root == nil {
+		return ""
+	}
+	return string(root._error_buf[:root._error_len])
+}
+
+// app_note keeps the first registration problem: "<what> <subject>: <reason>". It needs no allocation.
+@(private)
+app_note :: proc(root: ^App($S), what, subject, reason: string) {
+	if root._error_len == 0 {
+		root._error_len = len(fmt.bprintf(root._error_buf[:], "%s %q: %s", what, subject, reason))
+	}
+}
+
+// app_note_pattern keeps the problem of a pattern or method under its label (for example "GET /a/:").
+@(private)
+app_note_pattern :: proc(root: ^App($S), what, label, pattern: string, err: Pattern_Error) {
+	buf: [160]u8
+	app_note(root, what, fmt.bprintf(buf[:], "%s %s", label, pattern), pattern_error_text(err))
+}
+
+@(private)
+routes_destroy :: proc(routes: ^[dynamic]Route_Record($S), alloc: mem.Allocator) {
+	for &route in routes {
+		if route.chain != nil {
+			delete(route.chain, alloc)
+			route.chain = nil
+		}
+		delete(route.mws)
+	}
+	delete(routes^)
+}
+
+@(private)
+named_find :: proc(root: ^App($S), name: string) -> int {
+	for named, i in root.named {
+		if named.name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// name_add keeps the pattern of a named route. It returns false when the name is taken or memory runs out.
+@(private)
+name_add :: proc(root: ^App($S), name, pattern: string) -> bool {
+	name_copy, nerr := strings.clone(name, root.allocator)
+	if nerr != nil {
+		return false
+	}
+	pattern_copy, perr := strings.clone(pattern, root.allocator)
+	if perr != nil {
+		delete(name_copy, root.allocator)
+		return false
+	}
+	if _, aerr := append(&root.named, Named_Route{name = name_copy, pattern = pattern_copy}); aerr != nil {
+		delete(name_copy, root.allocator)
+		delete(pattern_copy, root.allocator)
+		return false
+	}
+	return true
+}
+
+// route_target picks the router and the routes that a view adds to, and how many values the host adds.
+@(private)
+route_target :: proc(root: ^App($S), a: ^App(S)) -> (router: ^Router, routes: ^[dynamic]Route_Record(S), captures: int) {
+	if a._host > 0 && a._host <= len(root.hosts) {
+		host := &root.hosts[a._host - 1]
+		return &host.router, &host.routes, host_captures(host.labels)
+	}
+	return &root.router, &root.routes, 0
+}
+
+// route_add registers a route for one method (or for all of them) and returns whether it was kept.
+// A refused route is noted for app_error. A route name has to be new.
+@(private)
+route_add :: proc (
+	a: ^App($S),
+	method: string,
+	any_method: bool,
+	pattern: string,
+	handler: proc(c: ^Ctx(S)) -> Res,
+	mws: []proc(c: ^Ctx(S)) -> Res,
+	name: string,
+) -> bool {
+	root := app_root(a)
+	if root == nil || a._bad {
+		return false
+	}
+	label := "ALL" if any_method else method
+	if handler == nil {
+		app_note(root, "route", pattern, "the handler is nil")
+		return false
+	}
+	group_id := -1
+	final_pattern := pattern
+	builder: strings.Builder
+	joined := false
+	if a._root != nil && a._group_id >= 0 {
+		group_id = a._group_id
+		builder = strings.builder_make(root.allocator)
+		final_pattern, joined = join_group_pattern(a.prefix, pattern, &builder)
+	}
+	defer if joined {
+		strings.builder_destroy(&builder)
+	}
+	router, routes, captures := route_target(root, a)
+	info, perr := validate_pattern(final_pattern)
+	if perr == .None && info.slots + captures > MAX_PARAMS {
+		perr = .Too_Many_Params
+	}
+	if perr != .None {
+		app_note_pattern(root, "route", label, final_pattern, perr)
+		return false
+	}
+	if len(name) > 0 && named_find(root, name) >= 0 {
+		app_note(root, "route name", name, "this name is used twice")
+		return false
+	}
+	bit := u8(ALL_BIT)
+	if !any_method {
+		berr: Pattern_Error
+		if bit, berr = router_method_bit(router, method); berr != .None {
+			app_note_pattern(root, "route", label, final_pattern, berr)
+			return false
+		}
+	}
+	if rerr := reserve(routes, len(routes) + 1); rerr != nil {
+		app_note_pattern(root, "route", label, final_pattern, .Out_Of_Memory)
+		return false
+	}
+	if _, aerr := router_add_bit(router, bit, final_pattern); aerr != .None {
+		app_note_pattern(root, "route", label, final_pattern, aerr)
+		return false
+	}
+	if len(name) > 0 && !name_add(root, name, final_pattern) {
+		app_note_pattern(root, "route", label, final_pattern, .Out_Of_Memory)
+	}
+	group_mw_count := 0
+	if group_id >= 0 && group_id < len(root.groups) {
+		group_mw_count = len(root.groups[group_id].mws)
+	}
+	record := Route_Record(S){
+		handler = handler,
+		group_id = group_id,
+		group_mw_count = group_mw_count,
+		mws = make([dynamic]proc(c: ^Ctx(S)) -> Res, 0, max(len(mws), 1), root.allocator),
+		chain = nil,
+	}
+	for mw in mws {
+		if mw != nil {
+			append(&record.mws, mw)
+		}
+	}
+	append(routes, record)
+	root.compiled = false
+	return true
+}
+
+// all registers handler for every method, also methods that no other route names, such as PURGE.
+// On one path the route of the exact method wins over it. A non-empty name is for url_for.
+all :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "", true, pattern, handler, mws, name)
+}
+
+// on registers handler for each method of methods on each of patterns. A method is any HTTP token,
+// such as "GET" or "PURGE". Only the first route gets the name.
+on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
+		app_note(root, "route", "on", "it needs at least one method and one pattern")
+		return
+	}
+	first := name
+	for method in methods {
+		for pattern in patterns {
+			_ = route_add(a, method, false, pattern, handler, mws, first)
+			first = ""
+		}
+	}
+}
+
+get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "GET", false, pattern, handler, mws, name)
+}
+
+post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "POST", false, pattern, handler, mws, name)
+}
+
+put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "PUT", false, pattern, handler, mws, name)
+}
+
+patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "PATCH", false, pattern, handler, mws, name)
+}
+
+del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name)
+}
+
+head :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "HEAD", false, pattern, handler, mws, name)
+}
+
+options :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+	_ = route_add(a, "OPTIONS", false, pattern, handler, mws, name)
+}

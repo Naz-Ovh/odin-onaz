@@ -9,7 +9,8 @@ Flat :: struct {
 	nodes:     [dynamic]Router_Node,
 	kid_bytes: [dynamic]u8,
 	edges:     [dynamic]Router_Edge,
-	back:      [dynamic]Router_Back,
+	edge_rules: [dynamic]u32,
+	back:     [dynamic]Router_Back,
 	wides:     [dynamic]Router_Wide,
 	leaves:    [dynamic]Router_Leaf,
 	entries:   [dynamic]u32,
@@ -34,6 +35,7 @@ flat_init :: proc(f: ^Flat, defs: []Router_Def, allocator: mem.Allocator) -> mem
 	f.nodes = make([dynamic]Router_Node, 0, 16, allocator) or_return
 	f.kid_bytes = make([dynamic]u8, 0, 16, allocator) or_return
 	f.edges = make([dynamic]Router_Edge, 0, 16, allocator) or_return
+	f.edge_rules = make([dynamic]u32, 0, 16, allocator) or_return
 	f.back = make([dynamic]Router_Back, 0, 16, allocator) or_return
 	f.wides = make([dynamic]Router_Wide, 0, 4, allocator) or_return
 	f.leaves = make([dynamic]Router_Leaf, 0, 16, allocator) or_return
@@ -42,27 +44,22 @@ flat_init :: proc(f: ^Flat, defs: []Router_Def, allocator: mem.Allocator) -> mem
 	return nil
 }
 
-// flat_entry packs a route for the entries and leaves.
-@(private)
-flat_entry :: proc(f: ^Flat, def: int) -> u32 {
-	return u32(def) | u32(len(f.defs[def].param_names)) << ENTRY_BITS
-}
-
 // flat_leaf stores the routes of one place, the first of each method, and returns its leaf.
 // real comes before synthetic, so a route that ends here wins over a `*` that matches nothing.
+// A ref (see router_build.odin) is the packed entry of the tables.
 @(private)
 flat_leaf :: proc(f: ^Flat, real, synthetic: []int) -> (leaf: u32, err: mem.Allocator_Error) {
-	first: [len(Router_Method)]int
+	first: [32]int
 	for &x in first {
 		x = -1
 	}
-	mask: u16
+	mask: u32
 	for list in ([2][]int{real, synthetic}) {
-		for def in list {
-			m := int(f.defs[def].method)
+		for ref in list {
+			m := int(f.defs[ref & int(ENTRY_MASK)].bit)
 			if first[m] < 0 {
-				first[m] = def
-				mask |= u16(1) << u16(m)
+				first[m] = ref
+				mask |= u32(1) << u32(m)
 			}
 		}
 	}
@@ -71,15 +68,15 @@ flat_leaf :: proc(f: ^Flat, real, synthetic: []int) -> (leaf: u32, err: mem.Allo
 	}
 	l := Router_Leaf{mask = mask, more = u32(len(f.entries))}
 	have_first := false
-	for def in first {
-		if def < 0 {
+	for ref in first {
+		if ref < 0 {
 			continue
 		}
 		if !have_first {
-			l.first = flat_entry(f, def)
+			l.first = u32(ref)
 			have_first = true
 		} else {
-			append(&f.entries, flat_entry(f, def)) or_return
+			append(&f.entries, u32(ref)) or_return
 		}
 	}
 	append(&f.leaves, l) or_return
@@ -155,7 +152,18 @@ flatten_node :: proc(f: ^Flat, bt: ^Build_Tree, queue: ^[dynamic]Flat_Item, it: 
 	node.nparam = u16(nedges)
 	for e in bn.edges {
 		edge_leaf := flat_leaf(f, e.leaf[:], e.leaf_w[:]) or_return
+		rule := EDGE_PLAIN
+		switch e.rule {
+		case RULE_PLAIN:
+		case RULE_STAR:
+			rule = EDGE_STAR
+			node.nparam |= NPARAM_RULES
+		case:
+			rule = u32(e.rule)
+			node.nparam |= NPARAM_RULES
+		}
 		append(&f.edges, Router_Edge{leaf = edge_leaf, next = ROUTER_NONE}) or_return
+		append(&f.edge_rules, rule) or_return
 	}
 
 	// What a search falls back to after leaving by a static child: the first parameter edge, else the `*`.

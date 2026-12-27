@@ -25,7 +25,7 @@ static_key_less :: proc(a, b: Build_Static) -> bool {
 	if a.synthetic != b.synthetic {
 		return !a.synthetic
 	}
-	return a.def < b.def
+	return a.ref & int(ENTRY_MASK) < b.ref & int(ENTRY_MASK) // By definition, so by order of registration.
 }
 
 // flatten_statics groups the whole-path routes by path and fills the slots of the table.
@@ -41,7 +41,7 @@ flatten_statics :: proc(f: ^Flat, bt: ^Build_Tree, t: ^Router_Tables, slots: ^[d
 		clear(&real)
 		clear(&synthetic)
 		for j < len(statics) && statics[j].key == statics[i].key {
-			append(statics[j].synthetic ? &synthetic : &real, statics[j].def) or_return
+			append(statics[j].synthetic ? &synthetic : &real, statics[j].ref) or_return
 			j += 1
 		}
 		key := Static_Key{off = u32(len(f.text)), len = u32(len(statics[i].key))}

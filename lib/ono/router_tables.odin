@@ -6,11 +6,29 @@ package ono
 @(private)
 ROUTER_NONE :: max(u32)
 
-// Method bits in a mask. Router_Method gives the bit number.
+// Method bits in a mask. Router_Method gives the bit number (more in router_method.odin).
 @(private)
-BIT_GET :: u16(1) << u16(Router_Method.Get)
+BIT_GET :: u32(1) << u32(Router_Method.Get)
 @(private)
-BIT_HEAD :: u16(1) << u16(Router_Method.Head)
+BIT_HEAD :: u32(1) << u32(Router_Method.Head)
+
+// NPARAM_RULES is set in Router_Node.nparam of a node that has an edge with a rule or a middle `*`.
+// The straight walk of tree_search takes only a node with one plain `:param` edge, which has nparam == 1,
+// so it leaves every other node to search_full. NPARAM_COUNT keeps the number of edges.
+@(private)
+NPARAM_RULES :: u16(0x8000)
+@(private)
+NPARAM_COUNT :: u16(0x7fff)
+
+// Router_Tables.edge_rules of a plain `:param`, and of a middle `*`. Any other value is the index of a rule.
+@(private)
+EDGE_PLAIN :: ROUTER_NONE
+@(private)
+EDGE_STAR :: ROUTER_NONE - 1
+
+// ROUTE_DROPS is set in Router_Route.keys of a route with a middle `*`: one of its values is not kept.
+@(private)
+ROUTE_DROPS :: u32(1) << 31
 
 // STATIC_LINEAR is the largest set of whole-path routes that is scanned without a hash.
 @(private)
@@ -47,11 +65,11 @@ Router_Node :: struct {
 	param:    u32, // First parameter edge.
 	wide:     u32, // Router_Wide of a node with more than NARROW_KIDS children.
 	nkids:    u16,
-	nparam:   u16,
+	nparam:   u16, // Number of edges, and NPARAM_RULES.
 }
 
-// Router_Edge leads from a node over one parameter segment. Rules for a segment will
-// be more fields here; a node already owns a list of edges, tried in order.
+// Router_Edge leads from a node over one segment. A node owns a list of edges, tried in order:
+// the edges with a rule (in the order of registration), then the plain `:param`, then the middle `*`.
 @(private)
 Router_Edge :: struct {
 	leaf: u32, // Routes that end with this parameter.
@@ -72,7 +90,7 @@ Router_Back :: struct {
 // of the lowest method is inline; the others follow in Router_Tables.entries, in method order.
 @(private)
 Router_Leaf :: struct {
-	mask:  u16, // Methods that have a route here.
+	mask:  u32, // Methods that have a route here.
 	first: u32, // Entry of the lowest method.
 	more:  u32, // Index in Router_Tables.entries of the entry of the next method.
 }
@@ -80,7 +98,18 @@ Router_Leaf :: struct {
 // Router_Route is what a found route needs to name its parameters.
 @(private)
 Router_Route :: struct {
-	keys: u32, // First name in Router_Tables.keys.
+	keys: u32, // First name in Router_Tables.keys, and ROUTE_DROPS.
+}
+
+// Router_Rule is the table of one rule inside Router_Tables.rule_trans and rule_classes.
+@(private)
+Router_Rule :: struct {
+	trans:       u32, // First entry in rule_trans.
+	len:         u32, // Number of entries: states times classes.
+	classes:     u32, // First of the 256 bytes in rule_classes.
+	ncls:        u32,
+	start:       u32,
+	accept_from: u32,
 }
 
 // Router_Slot is one place of the whole-path hash table.
@@ -119,5 +148,12 @@ Router_Tables :: struct {
 	slot_mask:  u64,
 	seed:       u64,
 	max_probe:  int, // Longest run of used slots a lookup can meet.
-	methods:    u16, // Methods that have at least one route.
+	methods:    u32, // Methods that have at least one route.
+	// The fields below are read only by routes with a rule and by unknown method names, so they come last:
+	// the fields above keep the layout that the hot lookups were measured with.
+	rules:      []Router_Rule,
+	rule_trans: []u16,
+	rule_cls:   []u8, // 256 bytes for each rule.
+	edge_rules: []u32, // For each edge: EDGE_PLAIN, EDGE_STAR, or the rule that the whole segment must match.
+	customs:    []string, // Names of the custom methods. They belong to the Router, not to the block.
 }

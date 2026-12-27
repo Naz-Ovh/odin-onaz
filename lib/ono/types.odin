@@ -81,6 +81,13 @@ Static_Mount :: struct {
 	opts:     server.Send_File_Options,
 }
 
+// Trailing_Slash tells how the router treats a trailing slash. Strict (the zero value) keeps
+// `/users` and `/users/` apart. Ignore makes a route also answer the path with the slash toggled.
+Trailing_Slash :: enum u8 {
+	Strict,
+	Ignore,
+}
+
 // App_Options configures the embedded HTTP server and built-in middlewares.
 // Zero values select the package defaults.
 App_Options :: struct {
@@ -93,6 +100,15 @@ App_Options :: struct {
 	header_timeout_seconds: int,
 	cors:                   Cors_Config,
 	zstd:                   Zstd_Config,
+	trailing_slash:         Trailing_Slash,
+}
+
+// Value_Node is one request value of set_value: the type, a copy of the value, and the next node.
+@(private)
+Value_Node :: struct {
+	next: ^Value_Node,
+	id:   typeid,
+	data: rawptr,
 }
 
 // Ctx is allocated on the stack once per dispatched request. Its arena is the
@@ -116,6 +132,7 @@ Ctx :: struct($State: typeid) {
 	_chain:        []proc(c: ^Ctx(State)) -> Res,
 	_cursor:       int,
 	_allow:        string,
+	_values:       ^Value_Node, // set_value; nil until a value is set.
 	_stream_open:  bool,
 	_timing_buf:   [32]u8,
 	_max_age_buf:  [24]u8,
@@ -140,6 +157,31 @@ Route_Record :: struct($State: typeid) {
 Group_Record :: struct($State: typeid) {
 	prefix: string,
 	mws:    [dynamic]proc(c: ^Ctx(State)) -> Res,
+	host:   int, // 1 + the index of the host view that made the group, or 0.
+}
+
+// Host_Record holds the routes of one host pattern. Its router and its routes are separate from
+// the app's own, and the route index of a match is an index into routes.
+Host_Record :: struct($State: typeid) {
+	labels:  []Host_Label,
+	router:  Router,
+	routes:  [dynamic]Route_Record(State),
+}
+
+// Fallback_Group is a group with middleware, as the 404 and 405 answers see it: where it starts
+// in a path, and the chains that run under it. See fallback.odin.
+Fallback_Group :: struct($State: typeid) {
+	segs:                     []Prefix_Seg,
+	host:                     int, // 0, or the host view that the request must have matched.
+	not_found_chain:          []proc(c: ^Ctx(State)) -> Res,
+	method_not_allowed_chain: []proc(c: ^Ctx(State)) -> Res,
+}
+
+// Named_Route is the pattern behind a route name, for url_for.
+@(private)
+Named_Route :: struct {
+	name:    string,
+	pattern: string,
 }
 
 // App owns routes, middleware and the typed user state. group() returns an
@@ -158,10 +200,18 @@ App :: struct($State: typeid) {
 	not_found_handler:          proc(c: ^Ctx(State)) -> Res,
 	not_found_chain:            []proc(c: ^Ctx(State)) -> Res,
 	method_not_allowed_chain:   []proc(c: ^Ctx(State)) -> Res,
+	hosts:                      [dynamic]Host_Record(State),
+	fallbacks:                  []Fallback_Group(State),
+	named:                      [dynamic]Named_Route,
+	_error_buf:                 [192]u8, // The first registration problem, see app_error.
+	_error_len:                 int,
 	compiled:                   bool,
+	compile_failed:             bool, // A chain of app_compile could not be allocated.
 	_root:                      ^App(State),
 	prefix:                     string,
 	_group_id:                  int,
+	_host:                      int, // On a view: 1 + the index of its host, or 0.
+	_bad:                       bool, // A view of a host pattern that was refused: its routes are not added.
 }
 
 // Group documents the route-group shape. Odin has no generic type aliases, so

@@ -20,6 +20,11 @@ Router_Probe :: enum {
 	Github_Params4, // One path with four parameters.
 	Github_Miss, // A path that walks deep into the tree and then fails.
 	Github_Not_Allowed, // A path that exists, with a method that no route has.
+	Rule_Hit, // A parameter with a rule that matches.
+	Rule_Fall, // The rule does not match, and the plain parameter after it answers.
+	Optional_Absent, // A route with an optional parameter, asked without it.
+	Optional_Present, // The same route, asked with the parameter.
+	All_Method, // A method that only an `all` route answers.
 }
 
 Router_Case :: struct {
@@ -47,6 +52,11 @@ ROUTER_CASES := [?]Router_Case{
 	{"router-github-130-params4", 130, .Github_Params4},
 	{"router-github-130-miss", 130, .Github_Miss},
 	{"router-github-130-405", 130, .Github_Not_Allowed},
+	{"router-rule-hit", 7, .Rule_Hit},
+	{"router-rule-fallthrough", 7, .Rule_Fall},
+	{"router-optional-absent", 7, .Optional_Absent},
+	{"router-optional-present", 7, .Optional_Present},
+	{"router-all-method", 7, .All_Method},
 }
 
 Route_Spec :: struct {
@@ -212,6 +222,21 @@ GITHUB_ROUTES := [130]Route_Spec{
 	{.Get, "/repos/:owner/:repo/git/ref/*ref"},
 }
 
+// FEATURE_ROUTES is a small table with a rule, an optional parameter and an `all` route. The method
+// "*" is `all`. The index of a route is the index of the expected answer in the feature probes.
+FEATURE_ROUTES := [7]struct {
+	method:  string,
+	pattern: string,
+}{
+	{"GET", "/health"},
+	{"GET", "/items/:id{[0-9]+}"},
+	{"GET", "/items/:slug"},
+	{"GET", "/posts/:type?"},
+	{"GET", "/static/page"},
+	{"*", "/hook/:name"},
+	{"POST", "/hook/ping"},
+}
+
 // PARAM_SAMPLES are the values written for the first, second, third and fourth parameter.
 PARAM_SAMPLES :: [4]string{"octocat", "hello-world", "1347", "80"}
 WILDCARD_SAMPLE :: "docs/readme.md"
@@ -235,6 +260,18 @@ build_router :: proc(r: ^ono.Router, rc: Router_Case) -> bool {
 	case .Github_All, .Github_Static, .Github_Params4, .Github_Miss, .Github_Not_Allowed:
 		for spec in GITHUB_ROUTES {
 			_ = ono.router_add(r, spec.method, spec.pattern) or_return
+		}
+	case .Rule_Hit, .Rule_Fall, .Optional_Absent, .Optional_Present, .All_Method:
+		for spec in FEATURE_ROUTES {
+			err: ono.Pattern_Error
+			if spec.method == "*" {
+				_, err = ono.router_add_all(r, spec.pattern)
+			} else {
+				_, err = ono.router_add_method(r, spec.method, spec.pattern)
+			}
+			if err != .None {
+				return false
+			}
 		}
 	case:
 		buf: [32]u8
@@ -362,6 +399,24 @@ probe_set_make :: proc(rc: Router_Case, buf: []u8) -> (set: Probe_Set, owned_pat
 		}
 		set.methods = make([]string, 1)
 		set.methods[0] = method
+	case .Rule_Hit, .Rule_Fall, .Optional_Absent, .Optional_Present, .All_Method:
+		set.paths = make([]string, 1)
+		set.expected = make([]int, 1)
+		set.methods = make([]string, 1)
+		set.methods[0] = "GET"
+		#partial switch rc.probe {
+		case .Rule_Hit:
+			set.paths[0], set.expected[0] = "/items/12345", 1
+		case .Rule_Fall:
+			set.paths[0], set.expected[0] = "/items/hello", 2
+		case .Optional_Absent:
+			set.paths[0], set.expected[0] = "/posts", 3
+		case .Optional_Present:
+			set.paths[0], set.expected[0] = "/posts/news", 3
+		case .All_Method:
+			set.paths[0], set.expected[0] = "/hook/deploy", 5
+			set.methods[0] = "PURGE"
+		}
 	}
 	if set.methods == nil {
 		set.methods = make([]string, len(set.paths))
