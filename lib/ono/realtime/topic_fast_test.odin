@@ -323,6 +323,12 @@ rt_fast_ramp_begin :: proc(
 		open = rt_open_slowfast,
 		close = rt_close_default,
 	}, ono.Ws_Options{max_waiting = 2048})
+	// The fast member has room for a whole burst, also when its reader thread starts late.
+	events(app, "/live/fast", Events(Rt_State) {
+		on = {on("move", rt_on_move), on("burst", rt_on_burst_fast_ramp)},
+		open = rt_open_slowfast,
+		close = rt_close_default,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 	testing.expectf(t, ono.app_error(app) == "", "unexpected problem: %s", ono.app_error(app))
 	started, err := ono.start(app, "127.0.0.1", 0, 1)
 	testing.expectf(t, err == .None, "start failed: %v", err)
@@ -356,7 +362,9 @@ test_realtime_topic_fast_ramp_switch_exact_drop :: proc(t: ^testing.T) {
 	for i in 0 ..< 3 {
 		testing.expect(t, publish(&app, "prices/A", "tick", Rt_Price{v = i64(i), pad = pad}), "warm publish")
 	}
-	rt_slow_wait_count(t, &st_state, 3)
+	if !rt_slow_wait_count(t, &st_state, 3) {
+		return
+	}
 	trig, tok := rt_open(t, rs.port, "/live/trig")
 	defer rt_close_cli(&trig)
 	if !tok {
@@ -364,7 +372,9 @@ test_realtime_topic_fast_ramp_switch_exact_drop :: proc(t: ^testing.T) {
 	}
 	for chunk in 0 ..< 200 {
 		rt_send_text(t, &trig, `{"event":"burst","data":{"dx":0,"dy":0}}`)
-		rt_slow_wait_count(t, &st_state, 3 + (chunk + 1) * 100)
+		if !rt_slow_wait_count(t, &st_state, 3 + (chunk + 1) * 100) {
+			return
+		}
 	}
 	_ = net.set_option(slow.sock, .Receive_Timeout, 15 * time.Second)
 	prev: u64
@@ -412,7 +422,9 @@ test_realtime_topic_fast_ramp_switch_exact_drop :: proc(t: ^testing.T) {
 		testing.expect_value(t, seq, last_want + 1)
 		break
 	}
-	rt_slow_wait_count(t, &st_state, 20004)
+	if !rt_slow_wait_count(t, &st_state, 20004) {
+		return
+	}
 	rt_slow_stop_reader(&st_state)
 	testing.expectf(t, !st_state.bad, "fast reader saw a gap")
 	testing.expect_value(t, rt_slow_count(&st_state), 20004)

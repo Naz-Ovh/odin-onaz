@@ -49,13 +49,13 @@ rt_slow_last_seq :: proc(st: ^Rt_Slow_State) -> u64 {
 	return st.last_seq
 }
 
-// rt_slow_wait_count waits until the fast reader reaches want.
-rt_slow_wait_count :: proc(t: ^testing.T, st: ^Rt_Slow_State, want: int) {
+// rt_slow_wait_count waits until the fast reader reaches want and tells whether it did.
+rt_slow_wait_count :: proc(t: ^testing.T, st: ^Rt_Slow_State, want: int) -> bool {
 	deadline := time.tick_now()
 	for rt_slow_count(st) < want && time.tick_since(deadline) < 15 * time.Second {
 		time.sleep(2 * time.Millisecond)
 	}
-	testing.expectf(t, rt_slow_count(st) >= want, "fast reader reached %d of %d", rt_slow_count(st), want)
+	return testing.expectf(t, rt_slow_count(st) >= want, "fast reader reached %d of %d", rt_slow_count(st), want)
 }
 
 // rt_slow_reader reads tick frames until stopped, checking the sequence stays contiguous.
@@ -143,8 +143,8 @@ rt_open_tiny :: proc(t: ^testing.T, port: int, path: string) -> (c: Rt_Cli, ok: 
 
 // rt_open_slowfast joins the priced topic in open when the path id asks for it.
 rt_open_slowfast :: proc(ws: ^ono.Ws(Rt_State)) {
-	id, _ := ono.ws_param(ws, "id")
-	if id == "slow" || id == "fast" {
+	id, has_id := ono.ws_param(ws, "id") // The route of the fast member has no parameter.
+	if !has_id || id == "slow" || id == "fast" {
 		_ = join(ws, "prices/A")
 	}
 	st_bump(ws.app, .Opens)
@@ -165,6 +165,13 @@ rt_slow_begin :: proc(
 		open = rt_open_slowfast,
 		close = rt_close_default,
 	}, opts)
+	// The fast member has room for a whole burst: on a busy machine its reader thread may start late,
+	// and with the tiny limit of the slow member it would lose messages too.
+	events(app, "/live/fast", Events(Rt_State) {
+		on = {on("move", rt_on_move)},
+		open = rt_open_slowfast,
+		close = rt_close_default,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 	testing.expectf(t, ono.app_error(app) == "", "unexpected problem: %s", ono.app_error(app))
 	started, err := ono.start(app, "127.0.0.1", 0, loops)
 	testing.expectf(t, err == .None, "start failed: %v", err)
@@ -222,7 +229,9 @@ test_realtime_topic_slow_close_does_not_block_fast :: proc(t: ^testing.T) {
 		for i in base ..< min(base + 500, N) {
 			_ = publish(&app, "prices/A", "tick", Rt_Price{v = i64(i), pad = pad})
 		}
-		rt_slow_wait_count(t, &st_state, min(base + 500, N))
+		if !rt_slow_wait_count(t, &st_state, min(base + 500, N)) {
+			return
+		}
 	}
 	time.sleep(300 * time.Millisecond)
 	testing.expectf(t, !st_state.bad, "fast reader saw a gap")
@@ -259,7 +268,9 @@ test_realtime_topic_slow_drop_missed_count :: proc(t: ^testing.T) {
 	for i in 0 ..< 5 {
 		testing.expect(t, publish(&app, "prices/A", "tick", Rt_Price{v = i64(i), pad = pad}), "warm publish")
 	}
-	rt_slow_wait_count(t, &st_state, 5)
+	if !rt_slow_wait_count(t, &st_state, 5) {
+		return
+	}
 	seq_base := rt_slow_last_seq(&st_state) - 4
 	last_want := seq_base + u64(N) - 1
 	for base := 5; base < N; {
@@ -267,7 +278,9 @@ test_realtime_topic_slow_drop_missed_count :: proc(t: ^testing.T) {
 		for i in base ..< next {
 			_ = publish(&app, "prices/A", "tick", Rt_Price{v = i64(i), pad = pad})
 		}
-		rt_slow_wait_count(t, &st_state, next)
+		if !rt_slow_wait_count(t, &st_state, next) {
+			return
+		}
 		base = next
 	}
 	testing.expectf(t, !st_state.bad, "fast reader saw a gap")
@@ -314,7 +327,9 @@ test_realtime_topic_slow_drop_missed_count :: proc(t: ^testing.T) {
 	for i in 0 ..< 3 {
 		_ = publish(&app, "prices/A", "tick", Rt_Price{v = 8000 + i64(i), pad = pad})
 	}
-	rt_slow_wait_count(t, &st_state, N + 4)
+	if !rt_slow_wait_count(t, &st_state, N + 4) {
+		return
+	}
 	testing.expectf(t, !st_state.bad, "fast reader saw a gap after close")
 }
 
@@ -351,7 +366,9 @@ test_realtime_topic_slow_newest_keys :: proc(t: ^testing.T) {
 				_ = publish(&app, "prices/A", "tick", Rt_Price{v = i64(r), pad = pad}, key)
 			}
 		}
-		rt_slow_wait_count(t, &st_state, next * 3)
+		if !rt_slow_wait_count(t, &st_state, next * 3) {
+			return
+		}
 		base = next
 	}
 	testing.expectf(t, !st_state.bad, "fast reader saw a gap")
@@ -359,7 +376,9 @@ test_realtime_topic_slow_newest_keys :: proc(t: ^testing.T) {
 	for key, i in keys {
 		_ = publish(&app, "prices/A", "tick", Rt_Price{v = 9001 + i64(i), pad = pad}, key)
 	}
-	rt_slow_wait_count(t, &st_state, ROUNDS * 3 + 3)
+	if !rt_slow_wait_count(t, &st_state, ROUNDS * 3 + 3) {
+		return
+	}
 	time.sleep(300 * time.Millisecond)
 	got := [3]i64{0, 0, 0}
 	seen := 0

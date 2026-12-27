@@ -44,8 +44,8 @@ rt_mixed_topic_index :: proc(text: string) -> int {
 
 // rt_mixed_open joins the slow and fast readers to both ruled topics and the plain topic.
 rt_mixed_open :: proc(ws: ^ono.Ws(Rt_State)) {
-	id, _ := ono.ws_param(ws, "id")
-	if id == "slow" || id == "fast" {
+	id, has_id := ono.ws_param(ws, "id") // The route of the fast member has no parameter.
+	if !has_id || id == "slow" || id == "fast" {
 		_ = join(ws, "prices/A")
 		_ = join(ws, "quotes/B")
 		_ = join(ws, "plain/X")
@@ -123,18 +123,18 @@ rt_mixed_counts :: proc(st: ^Rt_Mixed_State) -> [3]int {
 	return st.counts
 }
 
-// rt_mixed_wait_fast waits until the fast reader got every ruled message up to want.
-rt_mixed_wait_fast :: proc(t: ^testing.T, st: ^Rt_Mixed_State, want: int) {
+// rt_mixed_wait_fast waits until the fast reader got every ruled message up to want and tells whether it did.
+rt_mixed_wait_fast :: proc(t: ^testing.T, st: ^Rt_Mixed_State, want: int) -> bool {
 	deadline := time.tick_now()
 	for time.tick_since(deadline) < 15 * time.Second {
 		counts := rt_mixed_counts(st)
 		if counts[0] >= want && counts[1] >= want {
-			return
+			return true
 		}
 		time.sleep(2 * time.Millisecond)
 	}
 	counts := rt_mixed_counts(st)
-	testing.expectf(t, false, "fast reader counts %v of %d ruled each", counts, want)
+	return testing.expectf(t, false, "fast reader counts %v of %d ruled each", counts, want)
 }
 
 // rt_mixed_begin registers both ruled patterns and starts the mixed route on one loop.
@@ -151,6 +151,13 @@ rt_mixed_begin :: proc(
 		open = rt_mixed_open,
 		close = rt_close_default,
 	}, ono.Ws_Options{max_waiting = 2048})
+	// The fast member has room for a whole burst: on a busy machine its reader thread may start late,
+	// and with the tiny limit of the slow member it would lose messages too.
+	events(app, "/live/fast", Events(Rt_State) {
+		on = {on("move", rt_on_move)},
+		open = rt_mixed_open,
+		close = rt_close_default,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 	testing.expectf(t, ono.app_error(app) == "", "unexpected problem: %s", ono.app_error(app))
 	started, err := ono.start(app, "127.0.0.1", 0, 1)
 	testing.expectf(t, err == .None, "start failed: %v", err)
@@ -203,7 +210,9 @@ rt_mixed_run :: proc(t: ^testing.T, slow: Slow) {
 				rt_mixed_publish_one(&app, i, step, pad)
 			}
 		}
-		rt_mixed_wait_fast(t, &st_state, next)
+		if !rt_mixed_wait_fast(t, &st_state, next) {
+			return
+		}
 		base = next
 	}
 	sync.mutex_lock(&st_state.mu)
