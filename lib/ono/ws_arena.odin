@@ -30,6 +30,7 @@ ws_loop_sweep :: proc(l: ^Ws_Loop) {
 		box = next_map
 	}
 	ws_rooms_sweep(l)
+	ws_topics_sweep(l)
 }
 
 // ws_loop_arena_take returns an idle taken-request arena or makes one. Loop thread only.

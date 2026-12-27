@@ -20,6 +20,13 @@ Ws_App :: struct {
 	loops:               [dynamic]^Ws_Loop, // Control blocks owned by this app until app_destroy.
 	rooms_mu:            sync.Mutex,
 	rooms:               map[string]^Ws_Room_Info,
+	topics_mu:           sync.Mutex,
+	topic_patterns_n:    u32, // Atomic count of tree patterns on the tree root; zero skips the ruled publish path.
+	topic_patterns:      [dynamic]^Ws_Topic_Pattern,
+	topic_patterns_all:  [dynamic]^Ws_Topic_Pattern, // Merged tree patterns on the tree root, fixed at compile.
+	topic_tree:          ^Ws_App, // Tree root owning the topic registry; nil means this app.
+	topic_seq_floor:     u64, // Highest seq given to an ended topic; guarded by topics_mu.
+	topics:              map[string]^Ws_Topic_Info,
 	room_evict_scan:     time.Tick, // Last forced empty-room scan; guarded by rooms_mu.
 	room_evict_valid:    bool, // Whether room_evict_scan holds a scan time.
 	codec_mu:            sync.Mutex,
@@ -55,6 +62,9 @@ ws_app_ensure :: proc(root: ^App($S)) -> ^Ws_App {
 	state.loops = make([dynamic]^Ws_Loop, 0, 0, allocator)
 	state.comp_scratch = make([dynamic]u8, 0, 0, allocator)
 	state.rooms = make(map[string]^Ws_Room_Info, 0, allocator)
+	state.topic_patterns = make([dynamic]^Ws_Topic_Pattern, 0, 0, allocator)
+	state.topic_patterns_all = make([dynamic]^Ws_Topic_Pattern, 0, 0, allocator)
+	state.topics = make(map[string]^Ws_Topic_Info, 0, allocator)
 	root._ws = state
 	return state
 }
@@ -85,7 +95,7 @@ ws_compile :: proc(root: ^App($S)) -> bool {
 			continue
 		}
 		child := cast(^Ws_App)m.ws_state(m.sub_addr)
-		if child != nil && child.enabled {
+		if child != nil && (child.enabled || sync.atomic_load_explicit(&child.topic_patterns_n, .Relaxed) > 0) {
 			needs = true
 		}
 	}
@@ -93,6 +103,9 @@ ws_compile :: proc(root: ^App($S)) -> bool {
 		if root._ws != nil {
 			root._ws.enabled = false
 			clear(&root._ws.all)
+			clear(&root._ws.topic_patterns_all)
+			root._ws.topic_tree = root._ws
+			sync.atomic_store_explicit(&root._ws.topic_patterns_n, 0, .Relaxed)
 		}
 		return true
 	}
@@ -112,7 +125,7 @@ ws_compile :: proc(root: ^App($S)) -> bool {
 			continue
 		}
 		child := cast(^Ws_App)m.ws_state(m.sub_addr)
-		if child == nil || !child.enabled {
+		if child == nil || (!child.enabled && sync.atomic_load_explicit(&child.topic_patterns_n, .Relaxed) == 0) {
 			continue
 		}
 		state.compress = state.compress || child.compress
@@ -126,6 +139,9 @@ ws_compile :: proc(root: ^App($S)) -> bool {
 				return false
 			}
 		}
+	}
+	if !ws_topics_merge_patterns(root, state) {
+		return false
 	}
 	return true
 }
@@ -218,6 +234,7 @@ ws_app_destroy :: proc(a: ^App($S)) {
 	}
 	delete(state.loops)
 	ws_rooms_destroy(state)
+	ws_topics_destroy(state)
 	if state.codec_ready {
 		wc.codec_destroy(&state.codec)
 		state.codec_ready = false

@@ -583,6 +583,7 @@ cleanup_conn :: proc(c: ^Conn, notify_code: u16, reason: []u8) {
 			delete(c.ext.pub_queue, srv.allocator)
 			c.ext.pub_queue = nil
 			c.ext.pub_queue_len = 0
+			c.ext.pub_queue_bytes = 0
 			remove_dirty(srv, c)
 		}
 	}

@@ -7,7 +7,18 @@ import ws_server "onaz:net/ws/server"
 // ws_loop_drop_job releases the publication of a queued job without freeing an inline job.
 @(private)
 ws_loop_drop_job :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
-	if job == nil || job.publish == nil {
+	if job == nil {
+		return
+	}
+	if job.topic_pub != nil {
+		tpub := job.topic_pub
+		if !job.inline {
+			job.topic_pub = nil
+		}
+		ws_topic_pub_release(rawptr(tpub))
+		return
+	}
+	if job.publish == nil {
 		return
 	}
 	pub := job.publish
@@ -229,6 +240,7 @@ ws_loop_post_hook :: proc(lp: ^loop.Loop, data: rawptr) {
 			ws_server.server_drain_pending(wl.ws)
 		}
 	}
+	ws_topics_flush_loop(wl)
 }
 
 // ws_job_run does one queued job on the loop thread.
@@ -241,11 +253,20 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 		if pub != nil && !ws_publish_here(l, pub, skip) {
 			ws_pub_release(rawptr(pub))
 		}
+	case .Topic_Publish:
+		tpub := job.topic_pub
+		if tpub != nil {
+			ws_topic_pub_run(l, tpub)
+			ws_topic_pub_release(rawptr(tpub))
+		}
 	case .Close_All:
 		ws_server.close_all(l.ws, job.code, string(job.data))
 	case .Send_Text, .Send_Binary, .Close:
 		conn := ws_job_conn(l, job)
 		if conn == nil {
+			return
+		}
+		if job.kind != .Close && !ws_topics_before_send(cast(^Ws(u8))conn.user_data) {
 			return
 		}
 		switch job.kind {
@@ -255,7 +276,7 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			_, _ = ws_server.send_binary(conn, job.data)
 		case .Close:
 			_ = ws_server.end(conn, job.code, string(job.data))
-		case .Publish, .Close_All:
+		case .Publish, .Topic_Publish, .Close_All:
 		}
 	}
 }

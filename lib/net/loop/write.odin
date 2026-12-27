@@ -175,6 +175,12 @@ queued_unsent :: proc(l: ^Loop, s: Socket) -> int {
 	return p.end - p.start
 }
 
+// waiting_sockets returns how many open sockets have output that the kernel refused. Zero means
+// that no peer of this loop is slow right now.
+waiting_sockets :: proc(l: ^Loop) -> int {
+	return l.waiting_count if l != nil else 0
+}
+
 // write returns bytes accepted, including buffered bytes. On Backpressure
 // retry only data[written:] after on_writable. No borrowed slice is retained.
 @(require_results)
@@ -294,6 +300,7 @@ send_tail :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, n:
 	written += copied
 	if !p.waiting {
 		p.waiting = true
+		l.waiting_count += 1
 		if err := backend_watch(l, s, p, false); err != .None {
 			close(l, s)
 			return written - copied, err
@@ -350,7 +357,10 @@ drain :: proc(l: ^Loop, s: Socket, p: ^Slot) {
 		// Keep the allocation for a fast refill; sweep frees it if the
 		// socket is still empty at the next timeout sweep.
 	}
-	p.waiting = false
+	if p.waiting {
+		p.waiting = false
+		l.waiting_count -= 1
+	}
 	if backend_watch(l, s, p, false) != .None {
 		close(l, s)
 		return

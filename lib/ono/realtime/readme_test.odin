@@ -65,6 +65,23 @@ rd_on_save :: proc(ws: ^ono.Ws(Rd_State), m: Rd_Save) -> (Rd_Saved, Error) {
 	return Rd_Saved{text = m.text}, {}
 }
 
+// Rd_Price is the price payload of the README topics program.
+Rd_Price :: struct {
+	at:    i64,
+	cents: i64,
+}
+
+// rd_price_opened joins the AAPL topic in the README topics program.
+rd_price_opened :: proc(ws: ^ono.Ws(Rd_State)) {
+	_ = join(ws, "prices/AAPL")
+}
+
+// rd_price_tick is the unused incoming tick handler of the README topics program.
+rd_price_tick :: proc(ws: ^ono.Ws(Rd_State), p: Rd_Price) {
+	_ = ws
+	_ = p
+}
+
 @(test)
 test_realtime_readme_program :: proc(t: ^testing.T) {
 	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
@@ -91,4 +108,33 @@ test_realtime_readme_program :: proc(t: ^testing.T) {
 	rt_expect_text(t, &c, `{"event":"moved","data":{"x":6,"y":8}}`)
 	rt_send_text(t, &c, `{"id":1,"event":"save","data":{"text":"hi"}}`)
 	rt_expect_text(t, &c, `{"id":1,"data":{"text":"hi"}}`)
+}
+
+@(test)
+test_realtime_readme_topics_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	topic(&app, "prices/*", Topic{history = 100, slow = .Newest})
+	events(&app, "/live/:id", Events(Rd_State) {
+		on = {on("tick", rd_price_tick)},
+		open = rd_price_opened,
+	})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	c, ok := rt_open(t, rs.port, "/live/1")
+	defer rt_close_cli(&c)
+	if !ok {
+		return
+	}
+	testing.expect(t, publish(&app, "prices/AAPL", "tick", Rd_Price{at = 1, cents = 27155}, "AAPL"), "price publish")
+	first := rt_next_text(t, &c)
+	seq, sok := rt_field_u64(first, "seq")
+	testing.expectf(t, sok && seq < 9007199254740992, "price sequence %d is usable", seq)
+	testing.expect(t, publish(&app, "prices/AAPL", "tick", Rd_Price{at = 2, cents = 27156}, "AAPL"), "second price publish")
+	rt_expect_tick_seq(t, &c, "prices/AAPL", seq + 1, `{"at":2,"cents":27156}`)
 }

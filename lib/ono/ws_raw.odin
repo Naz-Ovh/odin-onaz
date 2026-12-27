@@ -44,7 +44,7 @@ ws_frame_free :: proc(frame: Ws_Frame) {
 // ws_send_frame sends a frame made by ws_frame_make to one connection. On a deflated connection
 // the compressed form is sent when there is one.
 ws_send_frame :: proc(ws: ^Ws($S), frame: Ws_Frame) -> Ws_Result {
-	if ws == nil || ws._closed || ws._conn == nil || frame._p == nil {
+	if ws == nil || ws._closed || ws._conn == nil || frame._p == nil || !ws_topics_before_send(ws) {
 		return .Closed
 	}
 	data := frame._p.plain

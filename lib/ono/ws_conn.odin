@@ -314,6 +314,7 @@ ws_conn_on_close :: proc(ws: ^Ws($S), c: ^ws_server.Conn, code: u16, reason: []u
 			route.handlers.close(ws, code, string(reason))
 		}
 	}
+	ws_topics_conn_closed(ws)
 	ws_conn_detach(ws)
 	ws_conn_defer_free(ws)
 }
@@ -325,10 +326,10 @@ ws_conn_on_drain :: proc(ws: ^Ws($S)) {
 		return
 	}
 	route := (^Ws_Route(S))(ws._route)
-	if route == nil || route.handlers.drain == nil {
-		return
+	if route != nil && route.handlers.drain != nil {
+		route.handlers.drain(ws)
 	}
-	route.handlers.drain(ws)
+	ws_topics_drain(ws)
 }
 
 // ws_conn_detach frees the connection slot so handles from other threads go stale.

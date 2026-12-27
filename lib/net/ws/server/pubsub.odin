@@ -114,6 +114,43 @@ dirty_append :: proc(srv: ^Server, c: ^Conn) -> bool {
 	return true
 }
 
+// pub_queue_add_bytes adds n to e's queued frame bytes, saturating at max(u32).
+@(private)
+pub_queue_add_bytes :: proc(e: ^Conn_Ext, n: int) {
+	if e == nil || n <= 0 {
+		return
+	}
+	total := u64(e.pub_queue_bytes) + u64(n)
+	e.pub_queue_bytes = u32(min(total, u64(max(u32))))
+}
+
+// pub_queue_undo_append drops one rolled-back append from c's queue counts.
+@(private)
+pub_queue_undo_append :: proc(c: ^Conn, data_len: int) {
+	if c == nil || c.ext == nil {
+		return
+	}
+	e := c.ext
+	if e.pub_queue_len > 0 {
+		e.pub_queue_len -= 1
+	}
+	if data_len > 0 && u64(e.pub_queue_bytes) >= u64(data_len) {
+		e.pub_queue_bytes -= u32(data_len)
+	}
+	if e.pub_queue_len == 0 {
+		e.pub_queue_bytes = 0
+	}
+}
+
+// server_add_queued_bytes adds n frame bytes to srv's since-drain count, saturating at max(int).
+@(private)
+server_add_queued_bytes :: proc(srv: ^Server, n: int) {
+	if srv == nil || n <= 0 {
+		return
+	}
+	srv.queued_bytes = min(srv.queued_bytes + u64(n), u64(max(int)))
+}
+
 // pub_queue_append adds one delivery reference to c's queue. The first one is stored in the
 // extension; the array for the others grows geometrically.
 @(require_results)
@@ -125,6 +162,7 @@ pub_queue_append :: proc(c: ^Conn, job: Pending_Publish, allocator: runtime.Allo
 	if e.pub_queue_len == 0 {
 		e.pub_first = job
 		e.pub_queue_len = 1
+		pub_queue_add_bytes(e, len(job.data))
 		return true
 	}
 	at := e.pub_queue_len - 1
@@ -140,6 +178,7 @@ pub_queue_append :: proc(c: ^Conn, job: Pending_Publish, allocator: runtime.Allo
 	}
 	e.pub_queue[at] = job
 	e.pub_queue_len += 1
+	pub_queue_add_bytes(e, len(job.data))
 	return true
 }
 
@@ -273,10 +312,17 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 			continue
 		}
 		if first && !dirty_append(srv, sub) {
-			sub.ext.pub_queue_len -= 1
+			pub_queue_undo_append(sub, len(chosen))
 			continue
 		}
 		queued += 1
+	}
+	if queued > 0 {
+		frame_bytes := len(frame)
+		if len(compressed) > frame_bytes {
+			frame_bytes = len(compressed)
+		}
+		server_add_queued_bytes(srv, frame_bytes)
 	}
 	return queued
 }
@@ -387,10 +433,17 @@ server_publish_shared :: proc(
 			continue
 		}
 		if first && !dirty_append(srv, sub) {
-			sub.ext.pub_queue_len -= 1
+			pub_queue_undo_append(sub, len(chosen))
 			continue
 		}
 		queued += 1
+	}
+	if queued > 0 {
+		frame_bytes := len(plain)
+		if len(compressed) > frame_bytes {
+			frame_bytes = len(compressed)
+		}
+		server_add_queued_bytes(srv, frame_bytes)
 	}
 	return queued, true
 }
@@ -448,6 +501,32 @@ server_publish_binary :: proc(srv: ^Server, topic: string, msg: []u8) -> int {
 	return publish_from(srv, topic, .Binary, msg)
 }
 
+// queued_publish_bytes returns the frame bytes queued for c since its last drain.
+queued_publish_bytes :: proc(c: ^Conn) -> int {
+	if c == nil || c.ext == nil {
+		return 0
+	}
+	return int(c.ext.pub_queue_bytes)
+}
+
+// server_queued_bytes returns the frame bytes added since the last drain; an upper bound for any one connection.
+server_queued_bytes :: proc(srv: ^Server) -> int {
+	if srv == nil {
+		return 0
+	}
+	return int(min(srv.queued_bytes, u64(max(int))))
+}
+
+// conn_drain_queued delivers the publications queued for c now, so that a direct message after them
+// neither overtakes them nor fills the socket before them. The connection may be closed afterwards.
+conn_drain_queued :: proc(c: ^Conn) {
+	if c == nil || c.ext == nil || c.ext.pub_queue_len == 0 || c.server == nil || c.server.destroyed {
+		return
+	}
+	remove_dirty(c.server, c)
+	drain_conn(c.server, c)
+}
+
 // server_drain_pending delivers every queued publication now. It runs only on the loop thread,
 // after the server post hook already ran, for a publication queued by a local callback.
 server_drain_pending :: proc(srv: ^Server) {
@@ -468,6 +547,7 @@ drain_pending :: proc(srv: ^Server) {
 	if dirty_len == 0 && frame_len == 0 {
 		return
 	}
+	srv.queued_bytes = 0
 	dirty := srv.pub_dirty
 	srv.pub_dirty = srv.spare_dirty
 	srv.spare_dirty = nil
@@ -512,6 +592,7 @@ drain_conn :: proc(srv: ^Server, c: ^Conn) {
 	qlen := e.pub_queue_len
 	e.pub_queue = nil
 	e.pub_queue_len = 0
+	e.pub_queue_bytes = 0
 	if qlen > 0 && !c.cleaned && !c.dead {
 		// A single frame needs no cork: it goes to the socket without a copy.
 		corked := qlen > 1 && loop.cork(srv.loop_ptr, c.sock) == .None

@@ -3,7 +3,8 @@
 Typed events over the WebSocket routes of `onaz:ono`. An event handler gets one
 decoded value, a question handler gets one decoded value and its return value
 answers the question. This package is the first realtime piece: typed events
-and questions only. Topics with history, presence and spaces come later.
+and questions, plus topics with history and rules for slow readers. Presence,
+users and spaces come later.
 
 A complete small program:
 
@@ -147,6 +148,136 @@ ok := realtime.publish(&app, "scores", "point", Point{player = "ada", score = 3}
 ```
 
 Subscribers join a topic with `ono.ws_join(ws, topic)` in `open`, for example.
+A topic with a rule joins with `realtime.join` instead: see Topics below.
+
+## Topics
+
+`realtime.topic(&app, pattern, cfg)` gives one topic pattern its own rules.
+A pattern is an exact topic name or a prefix ending in `/*`. A topic name
+matches an exact pattern first, then the longest wildcard prefix. Patterns
+registered on a mounted app count for the whole app tree, as its routes do;
+the same pattern registered in two apps of one tree is a startup error.
+Without a pattern, `join`, `leave` and `publish` behave exactly as before
+this section.
+
+| Field of `Topic` | Default | Meaning |
+| --- | --- | --- |
+| `history` | 0 | Messages kept per topic for a replay. 0 keeps none. |
+| `history_bytes` | 64 KiB | Byte limit of the kept messages of one topic. |
+| `history_seconds` | 0 | Age limit of kept messages in seconds. 0 is no age limit. |
+| `slow` | `.Close` | What a member whose output waits gets: `.Close`, `.Drop` or `.Newest`. |
+| `max_topics` | 10000 | Topics kept alive at once for this pattern. |
+| `max_members` | 0 | Members of one topic. 0 is no limit. |
+| `keep_seconds` | 0 | How long an empty topic stays. 0 uses `history_seconds`, else 60. |
+
+`join(ws, topic, since)` returns `Joined`, `Joined_Gap`, `Full`, `Invalid`,
+`Closed` or `Unavailable`. `leave(ws, topic)` returns whether the connection
+was a member. `publish(app, topic, event, value, key)` keeps its old form and
+gains the optional key. Wrong patterns and settings are startup errors in
+`ono.app_error`, like every other route.
+
+On a ruled topic every message carries a sequence number. One number only
+grows, and it stays below 2^53, so JavaScript numbers hold it exactly. A new
+topic starts at the wall clock in microseconds — at least one more than any
+number this app gave before to a topic that ended — then it counts up by one
+per message. There is no epoch part.
+
+```json
+{"event":"tick","topic":"prices/AAPL","seq":12,"data":{...}}
+```
+
+`join(ws, topic, 9)` replays the kept messages after 9 in order, then live
+messages follow: none twice, none missing. When the next needed message is
+not kept any more, the join reports `Joined_Gap` and the client first gets:
+
+```json
+{"event":"reset","topic":"prices/AAPL","seq":12}
+```
+
+`seq` in a reset is the newest sequence of the topic. The client loads
+its state again from its own source, then continues from that sequence. A
+`since` is known only when it equals the newest sequence or lies in the kept
+history; everything else — older, newer, or from before a restart of the
+server — is a gap with a reset.
+
+The `slow` rule applies per member when its socket output waits:
+
+| Rule | What the slow member gets |
+| --- | --- |
+| `.Close` | The connection is closed with code 1013, as the plain send limit does. |
+| `.Drop` | Nothing for the waiting messages. When it can read again, one `{"event":"missed","topic":"...","count":n,"seq":last}`. |
+| `.Newest` | Only the newest message of each `key` waits (one slot for the whole topic without a key), sent in sequence order when it can read again. At most 64 keys wait per member; an evicted key counts in the `missed` notice. |
+
+Only a member that waits at that moment keeps state. Kept messages are
+shared frames held by reference count, so a slow member shares the one
+encoding of a message with the topic history and the other members.
+
+After a reconnect, the client joins with the last sequence it handled:
+
+```js
+let seq = 0;
+function onMessage(text) {
+  const m = JSON.parse(text);
+  if (m.event === "reset") { seq = m.seq; loadStateAgain(); return; }
+  if (m.event === "missed") { seq = m.seq; loadStateAgain(); return; }
+  if (m.seq !== undefined) seq = m.seq;
+  handle(m);
+}
+function reconnect() {
+  const ws = new WebSocket("wss://example.test/live/1");
+  ws.onopen = () => ws.send(JSON.stringify({event: "join", data: {topic: "prices/AAPL", since: seq}}));
+  ws.onmessage = (e) => onMessage(e.data);
+}
+```
+
+Here `join` is a handler of the route that calls `realtime.join(ws, topic, since)`.
+One example: live prices, where only the newest value of each symbol waits.
+
+```odin
+package main
+
+import "onaz:ono"
+import "onaz:ono/realtime"
+
+State :: struct {}
+
+Price :: struct {
+	at:    i64,
+	cents: i64,
+}
+
+opened :: proc(ws: ^ono.Ws(State)) {
+	_ = realtime.join(ws, "prices/AAPL")
+}
+
+tick :: proc(ws: ^ono.Ws(State), p: Price) {
+	_ = ws
+	_ = p
+}
+
+main :: proc() {
+	app := ono.app_init(State, State{})
+	defer ono.app_destroy(&app)
+
+	realtime.topic(&app, "prices/*", realtime.Topic{
+		history = 100,
+		slow = .Newest,
+	})
+	realtime.events(&app, "/live/:id", realtime.Events(State) {
+		on = {realtime.on("tick", tick)},
+		open = opened,
+	})
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+
+	// From any thread: one encoding, the newest AAPL price waits for a slow member.
+	_ = realtime.publish(&app, "prices/AAPL", "tick", Price{at = 1, cents = 27155}, "AAPL")
+}
+```
 
 ## Deferred answers
 

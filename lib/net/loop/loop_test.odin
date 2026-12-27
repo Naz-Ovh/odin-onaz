@@ -420,3 +420,46 @@ test_lazy_buffer_allocation_failure_recovers :: proc(t: ^testing.T) {
 		testing.expect_value(t, loop_init(&l), .Unsupported)
 	}
 }
+
+// A socket counts as waiting from the first refused byte until its queue has left or it closes.
+@(test)
+test_waiting_sockets_counts_refused_output :: proc(t: ^testing.T) {
+	l: Loop
+	err := loop_init(&l, 4, 0)
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
+		testing.expect_value(t, err, .None)
+		if err != .None {
+			return
+		}
+		defer loop_destroy(&l)
+		payload := make([]u8, 4 * 1024 * 1024)
+		defer delete(payload)
+		for &v, i in payload {
+			v = u8(i % 251)
+		}
+		st := Lazy_State{payload = payload}
+		l.user_data = &st
+		left := Context{max_backpressure = 4096}
+		right := Context{max_backpressure = 4096, on_data = lazy_verify}
+		a, b, perr := socket_pair(&l, &left, &right)
+		testing.expect_value(t, perr, .None)
+		if perr != .None {
+			return
+		}
+		for _ in 0 ..< 10 {
+			_ = loop_run_once(&l, 10)
+		}
+		testing.expect_value(t, waiting_sockets(&l), 0)
+		testing.expect(t, lazy_fill(&l, a, &st), "the fill reaches backpressure")
+		testing.expect_value(t, waiting_sockets(&l), 1)
+		testing.expect(t, lazy_drain(&l, a, &st), "every byte arrives")
+		testing.expect_value(t, waiting_sockets(&l), 0)
+		testing.expect(t, lazy_fill(&l, a, &st), "the second fill reaches backpressure")
+		testing.expect_value(t, waiting_sockets(&l), 1)
+		close(&l, a)
+		testing.expect_value(t, waiting_sockets(&l), 0)
+		close(&l, b)
+	} else {
+		testing.expect_value(t, err, .Unsupported)
+	}
+}

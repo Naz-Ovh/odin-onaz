@@ -12,6 +12,7 @@ Ws_Job_Kind :: enum u8 {
 	Send_Binary,
 	Close,
 	Publish,
+	Topic_Publish,
 	Close_All,
 }
 
@@ -27,6 +28,7 @@ Ws_Job :: struct {
 	buf:        []u8,
 	data:       []u8,
 	publish:    ^Ws_Publish,
+	topic_pub:  ^Ws_Topic_Pub,
 	skip:       rawptr,
 	loop:       ^Ws_Loop, // The loop an inline publication job belongs to.
 	inline:     bool, // The job lives inside its publication block and is not freed alone.
@@ -73,6 +75,10 @@ Ws_Loop :: struct {
 	pending_ws:      rawptr, // The Ws of an adopt call before open or close ran; loop thread only.
 	dead_head:       rawptr, // Closed Ws states waiting for the end of the loop turn; loop thread only.
 	arena_free:      ^Arena_Box,
+	topic_slow:      [dynamic]^Ws_Topic_Member, // Slow ruled members of this loop; loop thread only.
+	topic_dead_head: ^Ws_Topic_Member, // Unlinked ruled members freed at the turn end; loop thread only.
+	topic_refused_parts: [dynamic]^Ws_Topic_Part, // Parts with refused publications waiting; guarded by mutex.
+	topic_refused_dirty: u32, // Atomic: non-zero while topic_refused_parts may be non-empty.
 	sweeps:          u64,
 	scratch:         Req_Arena,
 	scratch_ready:   bool,
@@ -96,6 +102,8 @@ ws_loop_create :: proc(root_ws: ^Ws_App, allocator: mem.Allocator) -> (^Ws_Loop,
 	l.slots = make([dynamic]Ws_Slot, 0, 0, allocator)
 	l.free_slots = make([dynamic]int, 0, 0, allocator)
 	l.counts = make([dynamic]Ws_Route_Count, 0, 0, allocator)
+	l.topic_slow = make([dynamic]^Ws_Topic_Member, 0, 0, allocator)
+	l.topic_refused_parts = make([dynamic]^Ws_Topic_Part, 0, 0, allocator)
 	sync.mutex_lock(&root_ws.mutex)
 	_, lerr := append(&root_ws.loops, l)
 	sync.mutex_unlock(&root_ws.mutex)
@@ -103,6 +111,8 @@ ws_loop_create :: proc(root_ws: ^Ws_App, allocator: mem.Allocator) -> (^Ws_Loop,
 		delete(l.slots)
 		delete(l.free_slots)
 		delete(l.counts)
+		delete(l.topic_slow)
+		delete(l.topic_refused_parts)
 		delete(l.apps, allocator)
 		free(l, allocator)
 		return nil, false
@@ -254,6 +264,7 @@ ws_loop_reap_dead :: proc(l: ^Ws_Loop) {
 	if l == nil {
 		return
 	}
+	ws_topic_dead_free_all(l)
 	node := l.dead_head
 	l.dead_head = nil
 	for node != nil {
@@ -312,6 +323,21 @@ ws_loop_reset :: proc(l: ^Ws_Loop) {
 	l.free_slots = make([dynamic]int, 0, 0, l.allocator)
 	delete(l.counts)
 	l.counts = make([dynamic]Ws_Route_Count, 0, 0, l.allocator)
+	ws_topic_dead_free_all(l)
+	delete(l.topic_slow)
+	l.topic_slow = make([dynamic]^Ws_Topic_Member, 0, 0, l.allocator)
+	sync.mutex_lock(&l.mutex)
+	parts := l.topic_refused_parts
+	l.topic_refused_parts = make([dynamic]^Ws_Topic_Part, 0, 0, l.allocator)
+	for part in parts {
+		part.refused_queued = false
+	}
+	sync.mutex_unlock(&l.mutex)
+	for part in parts {
+		ws_topic_part_flight_drop(part)
+	}
+	delete(parts)
+	sync.atomic_store_explicit(&l.topic_refused_dirty, 0, .Relaxed)
 	l.next_generation = 0
 	l.pending_ws = nil
 }

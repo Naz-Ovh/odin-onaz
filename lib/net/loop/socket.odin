@@ -159,6 +159,10 @@ adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind, is_local := false) ->
 retire :: proc(l: ^Loop, s: Socket, p: ^Slot, notify: bool) {
 	backend_close(p.fd)
 	p.kind = .Closed
+	if p.waiting {
+		p.waiting = false
+		l.waiting_count -= 1
+	}
 	p.next = l.closed_head
 	l.closed_head = u32(u64(s) & 0xffff_ffff)
 	l.active -= 1

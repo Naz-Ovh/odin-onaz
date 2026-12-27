@@ -35,6 +35,7 @@ sendfile :: proc(l: ^Loop, s: Socket, file: ^os.File, offset: ^i64, count: int) 
 		if p.start < p.end {
 			if !p.waiting {
 				p.waiting = true
+				l.waiting_count += 1
 				if ew := backend_watch(l, s, p, false); ew != .None {
 					close(l, s)
 					return 0, ew
@@ -45,6 +46,7 @@ sendfile :: proc(l: ^Loop, s: Socket, file: ^os.File, offset: ^i64, count: int) 
 		p.start, p.end = 0, 0
 		if p.waiting {
 			p.waiting = false
+			l.waiting_count -= 1
 			if ew := backend_watch(l, s, p, false); ew != .None {
 				close(l, s)
 				return 0, ew
@@ -55,6 +57,7 @@ sendfile :: proc(l: ^Loop, s: Socket, file: ^os.File, offset: ^i64, count: int) 
 	if e == .Backpressure {
 		if !p.waiting {
 			p.waiting = true
+			l.waiting_count += 1
 			if ew := backend_watch(l, s, p, false); ew != .None {
 				close(l, s)
 				return n, ew

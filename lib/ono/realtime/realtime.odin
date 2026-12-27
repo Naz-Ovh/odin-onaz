@@ -265,15 +265,6 @@ emit :: proc(ws: ^ono.Ws($S), event: string, value: $T) -> ono.Ws_Result {
 	return ono.ws_send_json(ws, env)
 }
 
-// publish sends one event with data to every subscriber of topic on all loops. The envelope is encoded once.
-publish :: proc(app: ^ono.App($S), topic, event: string, value: $T) -> bool {
-	if app == nil || len(topic) == 0 || len(event) == 0 {
-		return false
-	}
-	env := Event_Data(T){event = event, data = value}
-	return ono.ws_publish_json(app, topic, env)
-}
-
 // data returns the own data of one connection, zero at first use and freed with the connection.
 // One type per connection: a later call with another type returns nil. Call it on the loop thread.
 data :: proc(ws: ^ono.Ws($S), $T: typeid) -> ^T {

@@ -85,6 +85,8 @@ Loop :: struct {
 	initialized, stopped, running, dispatching: bool,
 	// Zero, or the highest slot that held a paused listener. Resume looks no further (see accept.odin).
 	paused_top: u32,
+	// Open sockets with output that the kernel refused; it changes only when a socket starts or stops waiting.
+	waiting_count: int,
 	// on_sweep, when set, runs on the owner thread at the end of each timeout sweep (about every 4 s).
 	on_sweep: Hook,
 	sweep_data: rawptr,

@@ -198,9 +198,10 @@ Conn_Ext :: struct {
 	// The queued deliveries: the first one here, so that one publication costs no allocation,
 	// the rest in pub_queue (len == capacity). pub_queue_len counts both. They point at shared
 	// frames owned by Server.pending_frames.
-	pub_first:     Pending_Publish,
-	pub_queue:     []Pending_Publish,
-	pub_queue_len: int,
+	pub_first:        Pending_Publish,
+	pub_queue:        []Pending_Publish,
+	pub_queue_len:    int,
+	pub_queue_bytes:  u32, // Saturating sum of the queued frame lengths; zero when the queue is empty.
 
 	// Subscriptions: subs has len == capacity and subs_len live entries. sub_map (built
 	// once a connection joins more than a few topics) maps a topic to its Sub by pointer.
@@ -355,6 +356,7 @@ Server :: struct {
 	pub_dirty_len:      int,
 	pending_frames:     []Pending_Frame,
 	pending_frames_len: int,
+	queued_bytes:       u64, // Frame bytes added since the last drain; an upper bound for any one connection.
 	// The arrays of the last batch, kept for the next one.
 	spare_dirty:        []^Conn,
 	spare_frames:       []Pending_Frame,

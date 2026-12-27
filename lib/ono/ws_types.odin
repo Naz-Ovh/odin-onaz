@@ -100,6 +100,7 @@ Ws :: struct($S: typeid) {
 	_slot:          i32,
 	_generation:    u32,
 	_aux:           rawptr, // Private state of the easy layer (ws_room).
+	_topic_head:    ^Ws_Topic_Member, // Ruled topic memberships of this connection; loop thread only.
 	_opened:        bool,
 	_closed:        bool,
 	_batch_depth:   u32,
@@ -136,7 +137,7 @@ ws_set_aux :: proc(ws: ^Ws($S), data: rawptr) {
 
 // ws_send sends a text message.
 ws_send :: #force_inline proc(ws: ^Ws($S), data: string) -> Ws_Result {
-	if ws == nil || ws._closed || ws._conn == nil {
+	if ws == nil || ws._closed || ws._conn == nil || !ws_topics_before_send(ws) {
 		return .Closed
 	}
 	result, err := ws_server.send_text(ws._conn, data)
@@ -145,7 +146,7 @@ ws_send :: #force_inline proc(ws: ^Ws($S), data: string) -> Ws_Result {
 
 // ws_send_binary sends a binary message.
 ws_send_binary :: #force_inline proc(ws: ^Ws($S), data: []u8) -> Ws_Result {
-	if ws == nil || ws._closed || ws._conn == nil {
+	if ws == nil || ws._closed || ws._conn == nil || !ws_topics_before_send(ws) {
 		return .Closed
 	}
 	result, err := ws_server.send_binary(ws._conn, data)
