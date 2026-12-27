@@ -96,6 +96,7 @@ utf8_valid_short :: #force_inline proc "contextless" (data: []u8) -> bool {
 utf8_valid_blocks :: proc "contextless" (data: []u8) -> bool #no_bounds_check {
 	n := len(data)
 	err, prev: U8
+	wide_prev := false // Only a block with bytes above ASCII can leave a sequence open.
 	i := 0
 	// Bounds: i + 32 <= n for both loads of every round.
 	for i + 32 <= n {
@@ -103,15 +104,23 @@ utf8_valid_blocks :: proc "contextless" (data: []u8) -> bool #no_bounds_check {
 		b := intrinsics.unaligned_load((^U8)(&data[i + 16]))
 		if has_high(a | b) {
 			err |= utf8_step(a, prev) | utf8_step(b, a)
+			wide_prev = true
 		} else {
-			err |= utf8_open(prev)
+			if wide_prev {
+				err |= utf8_open(prev)
+			}
+			wide_prev = false
 		}
 		prev = b
 		i += 32
 	}
 	if i < n {
-		err |= utf8_tail(data[i:], prev)
-	} else {
+		// After a block with bytes above ASCII the tail most likely has some too: no scan first.
+		tail := data[i:]
+		if wide_prev || !is_ascii_short(tail) {
+			err |= utf8_tail(tail, prev)
+		}
+	} else if wide_prev {
 		err |= utf8_open(prev)
 	}
 	return no_error(err)
@@ -130,6 +139,7 @@ unmask_validate_text :: proc(data: []u8, key: [4]u8) -> bool #no_bounds_check {
 		word := u64(key32) | u64(key32) << 32
 		mask := transmute(U8)[2]u64{word, word}
 		err, prev: U8
+		wide_prev := false
 		i := 0
 		// Bounds: i + 32 <= n for every load and store. i stays a multiple of 4, so the key
 		// keeps its phase.
@@ -142,8 +152,12 @@ unmask_validate_text :: proc(data: []u8, key: [4]u8) -> bool #no_bounds_check {
 			intrinsics.unaligned_store(pb, b)
 			if has_high(a | b) {
 				err |= utf8_step(a, prev) | utf8_step(b, a)
+				wide_prev = true
 			} else {
-				err |= utf8_open(prev)
+				if wide_prev {
+					err |= utf8_open(prev)
+				}
+				wide_prev = false
 			}
 			prev = b
 			i += 32
@@ -153,15 +167,31 @@ unmask_validate_text :: proc(data: []u8, key: [4]u8) -> bool #no_bounds_check {
 			return utf8_valid_short(data)
 		}
 		if i < n {
+			// Unmask the tail word by word, collecting the high bits on the way: one
+			// pass instead of mask_apply followed by a separate ASCII scan. Bounds:
+			// j + 8 <= len(rest) for every word access; rest starts at a multiple of
+			// 32 in data, so the key phase is j % 4.
 			rest := data[i:]
-			mask_apply(rest, key, 0)
-			// Short ASCII with no open sequence before it needs no block.
-			if !is_ascii_short(rest) {
+			bits: u64
+			j := 0
+			for j + 8 <= len(rest) {
+				ptr := (^u64)(&rest[j])
+				w := intrinsics.unaligned_load(ptr) ~ word
+				intrinsics.unaligned_store(ptr, w)
+				bits |= w
+				j += 8
+			}
+			for j < len(rest) {
+				rest[j] ~= key[j & 3]
+				bits |= u64(rest[j])
+				j += 1
+			}
+			if bits & 0x8080808080808080 != 0 {
 				err |= utf8_tail(rest, prev)
-			} else {
+			} else if wide_prev {
 				err |= utf8_open(prev)
 			}
-		} else {
+		} else if wide_prev {
 			err |= utf8_open(prev)
 		}
 		return no_error(err)

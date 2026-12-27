@@ -87,6 +87,37 @@ test_utf8_simd_matches_plain_on_every_short_sequence :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_utf8_open_sequence_at_block_edge :: proc(t: ^testing.T) {
+	// A sequence left open at a 32-byte block edge must be completed by a
+	// continuation byte, not by ASCII, and a pure ASCII run stays valid.
+	data: [64]u8
+	for i in 0 ..< len(data) {
+		data[i] = 'a'
+	}
+	testing.expect(t, utf8_validate(data[:40]))
+	data[31] = 0xc3
+	testing.expect(t, !utf8_validate(data[:]))
+	testing.expect(t, !plain_valid(data[:]))
+	data[32] = 0xa9
+	testing.expect(t, utf8_validate(data[:]))
+	// The same split through the fused unmask-and-validate path.
+	key := [4]u8{1, 2, 3, 4}
+	masked: [64]u8
+	for x, i in data {
+		masked[i] = x ~ key[i % 4]
+	}
+	testing.expect(t, unmask_validate_text(masked[:], key))
+	testing.expectf(t, string(masked[:]) == string(data[:]), "unmasked bytes differ")
+	data[30] = 0xe0
+	data[31] = 0xa0
+	data[32] = 'a'
+	for x, i in data {
+		masked[i] = x ~ key[i % 4]
+	}
+	testing.expect(t, !unmask_validate_text(masked[:], key))
+}
+
+@(test)
 test_utf8_stream_matches_plain_at_every_split :: proc(t: ^testing.T) {
 	data: [200]u8
 	for _ in 0 ..< 60 {
