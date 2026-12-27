@@ -258,6 +258,9 @@ flush_outcome :: proc(r: ^Request, res: Res) -> (status: u16, bytes: int) {
 		return flush_body(r, v), len(v.data)
 	case Streamed:
 		return flush_stream_end(r)
+	case Later:
+		b := error_body(Http_Error{status = 500, message = "deferred reply not prepared"})
+		return flush_body(r, b), len(b.data)
 	case Http_Error:
 		b := error_body(v)
 		return flush_body(r, b), len(b.data)

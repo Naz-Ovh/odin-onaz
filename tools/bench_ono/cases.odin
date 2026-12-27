@@ -51,6 +51,7 @@ Server_Kind :: enum {
 	Mw_Compress,
 	Mw_Cache,
 	Mw_Idempotency,
+	Late_Inline,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -111,6 +112,7 @@ CASES := [?]Case{
 	{"mw-compress", .Mw_Compress, 1, "param-ready-1k"},
 	{"mw-cache", .Mw_Cache, 1, "param-ready"},
 	{"mw-idempotency", .Mw_Idempotency, 1, "param-ready"},
+	{"late-inline", .Late_Inline, 1, ""},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -197,7 +199,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Static, .Secure}
 	case .Mw_Cache:
 		d.checks = {.Cache}
-	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency:
+	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency, .Late_Inline:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -206,7 +208,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Text, .Raw_Text:
 			d.requests[i] = "GET /health HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = HEALTH_BODY
-		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Body_Limit, .Csrf, .Ip_Filter, .Rate, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Session, .Mw_Session_Memory, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Secure_Headers, .Mw_Cache:
+		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Body_Limit, .Csrf, .Ip_Filter, .Rate, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Session, .Mw_Session_Memory, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Secure_Headers, .Mw_Cache, .Late_Inline:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
 		case .Mw_Language:

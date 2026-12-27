@@ -1,7 +1,6 @@
 package ono
 
 import "core:strings"
-import vmem "core:mem/virtual"
 import server "onaz:net/http/server"
 
 // Body_Limit_Config sets the maximum request body size for its scope.
@@ -206,7 +205,7 @@ body_fallback_value :: proc(root: ^App($S), method_not_allowed: bool, r: ^Reques
 body_limit_head :: proc(w: ^Loop_Worker($S), req: ^server.Request, limited: ^Limited_Pending) {
 	p := &limited.base
 	root := w.app
-	defer vmem.arena_free_all(&w.arena)
+	defer req_arena_free_all(&w.arena.arena)
 	limited.body_limit = root.options.max_body_bytes
 	if limited.body_limit == 0 {
 		limited.body_limit = server.DEFAULT_MAX_BODY_BYTES

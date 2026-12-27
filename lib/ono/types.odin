@@ -26,11 +26,15 @@ Body :: struct {
 
 Streamed :: struct {}
 
+// Later is what a handler returns after defer_reply: the request will be answered on the loop later.
+Later :: struct {}
+
 // Res is the single return type for handlers and middleware. A nil Res means
 // success/no error, which allows native Odin or_return with fallible helpers.
 Res :: union {
 	Body,
 	Streamed,
+	Later,
 	Http_Error,
 }
 
@@ -93,12 +97,17 @@ Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
 // Finish_Hook runs after the answer went to the engine, with its status and the body bytes.
 Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawptr)
 
+// Hook_Move relocates texts that a hook keeps and that point into the request head.
+@(private)
+Hook_Move :: #type proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr)
+
 // Hook_Node is one on_answer or on_finish hook of a request; it lives in the request arena.
 @(private)
 Hook_Node :: struct {
 	next:   ^Hook_Node,
 	answer: Answer_Hook,
 	finish: Finish_Hook,
+	move:   Hook_Move,
 	data:   rawptr,
 }
 
@@ -285,6 +294,8 @@ App_Options :: struct {
 	max_pending_bytes:      int,
 	idle_timeout_seconds:   int,
 	header_timeout_seconds: int,
+	late_timeout_seconds:   int,
+	max_late:               int,
 	cors:                   Cors_Config,
 	zstd:                   Zstd_Config,
 	trailing_slash:         Trailing_Slash,
@@ -339,6 +350,8 @@ App :: struct($State: typeid) {
 	_url_rewrite_router:        Router,
 	_url_rewrite_targets:       [dynamic]string,
 	_root:                      ^App(State),
+	_late_loops:                [dynamic]^Late_Loop, // Stable control blocks, kept until app_destroy.
+	_late_mu:                   sync.Mutex, // Guards the late loop list of this app.
 	prefix:                     string,
 	_group_id:                  int,
 	_host:                      int, // On a view: 1 + the index of its host, or 0.

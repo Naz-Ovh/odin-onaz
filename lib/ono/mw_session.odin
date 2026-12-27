@@ -262,7 +262,9 @@ session_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 		_ = loop_state(c, d.loop_slot)
 	}
 	res := next(c)
-	head.top = prev_top
+	if _, is_later := res.(Later); !is_later {
+		head.top = prev_top
+	}
 	return res
 }
 

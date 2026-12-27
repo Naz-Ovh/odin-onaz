@@ -1,7 +1,6 @@
 package ono
 
 import "core:mem"
-import vmem "core:mem/virtual"
 import "core:net"
 import "base:runtime"
 import "core:sync"
@@ -20,9 +19,10 @@ Loop_Worker :: struct($State: typeid) {
 	allocator:    mem.Allocator,
 	endpoint:     net.Endpoint,
 	reuse_port:   bool,
-	arena:        vmem.Arena,
+	arena:        ^Arena_Box,
 	arena_alloc:  runtime.Allocator,
 	arena_ready:  bool,
+	late_loop:    ^Late_Loop,
 	server:       server.Server,
 	pending_all:  [dynamic]^Pending_Req,
 	pending_free: ^Pending_Req,
@@ -88,33 +88,48 @@ dispatch_request :: proc (
 	query: string,
 	headers: []parse.Header,
 	body_data: []u8,
+	pending: ^Pending_Req = nil,
 ) {
 	if w == nil || w.app == nil {
 		return
 	}
 	root := w.app
 	w.dispatched = true
-	defer vmem.arena_free_all(&w.arena)
 	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
 	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
 	client_path := path
 	m := match_request(root, method, path, query, headers, &ctx.params, allow_buf[:], w.arena_alloc)
 	if m.redirect != nil {
-		url_redirect_dispatch(w, req, m.redirect, m.method, m.path, client_path, query, headers, body_data)
+		if !url_redirect_dispatch(w, req, m.redirect, m.method, m.path, client_path, query, headers, body_data, pending) {
+			req_arena_free_all(&w.arena.arena)
+		}
 		return
 	}
 	ctx_begin(&ctx, w, req, m.method, m.path, client_path, query, headers, body_data)
 	ctx.param_count, ctx._pattern, ctx._allow, ctx._chain = m.mres.param_count, m.pattern, m.allow, m.chain
 	res := next(&ctx)
+	if w.late_loop != nil && w.late_loop.current_slot != nil {
+		if _, is_later := res.(Later); is_later {
+			if late_move(w, &ctx, req, pending) {
+				return
+			}
+			_ = late_cancel_reserved(w.late_loop)
+			res = Http_Error{status = 500, message = "deferred reply out of memory"}
+		} else {
+			_ = late_cancel_reserved(w.late_loop)
+		}
+	}
 	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
 		res = root.error_handler(&ctx, e)
 	}
 	if ctx._hooks == nil {
 		_, _ = flush_outcome(&ctx, res)
+		req_arena_free_all(&w.arena.arena)
 		return
 	}
 	flush_with_hooks(&ctx, &res)
+	req_arena_free_all(&w.arena.arena)
 }
 
 // ctx_begin sets every field of a new context that is read before a handler or middleware writes it.
@@ -191,6 +206,7 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 			return
 		}
 	}
+	p.kind = .Pending
 	req.user_data = rawptr(p)
 }
 
@@ -224,7 +240,7 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	}
 	// Detached first: a failed send aborts the request inside dispatch, which must not free the slot.
 	req.user_data = nil
-	dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:])
+	dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:], p)
 	worker_pending_release(w, p)
 }
 
@@ -233,10 +249,15 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 	worker_sweep_pool(w)
 	mw_loop_run_sweep(&w.loop_run)
-	if !w.dispatched && w.arena.curr_block != nil && w.arena.curr_block.committed > ARENA_KEEP_BYTES {
-		vmem.arena_destroy(&w.arena)
+	if !w.dispatched && w.arena != nil &&
+	   req_arena_committed(&w.arena.arena) > ARENA_KEEP_BYTES {
+		req_arena_destroy(&w.arena.arena)
 		// A failed init leaves an empty arena, which takes a block at its next checked allocation.
-		_ = vmem.arena_init_growing(&w.arena)
+		_ = req_arena_init(&w.arena.arena, w.allocator)
+	}
+	if w.late_loop != nil {
+		late_pool_sweep(w.late_loop)
+		w.late_loop.sweeps += 1
 	}
 	w.dispatched = false
 	w.sweeps += 1
@@ -251,21 +272,36 @@ worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 	perr: mem.Allocator_Error
 	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
 	if perr != nil {
-		mw_loop_run_destroy(&w.loop_run)
+		worker_resources_release(w)
 		return .Allocation
 	}
-	if aerr := vmem.arena_init_growing(&w.arena); aerr != .None {
-		delete(w.pending_all)
-		w.pending_all = nil
-		mw_loop_run_destroy(&w.loop_run)
+	if w.late_loop == nil {
+		ll, ok := late_loop_create(&w.app._late_loops, &w.app._late_mu, w.allocator)
+		if !ok {
+			worker_resources_release(w)
+			return .Allocation
+		}
+		w.late_loop = ll
+	}
+	w.loop_run.late_loop = w.late_loop
+	box, bok := late_arena_create(w.allocator)
+	if !bok {
+		worker_resources_release(w)
 		return .Allocation
 	}
+	w.arena = box
 	w.arena_ready = true
-	w.arena_alloc = vmem.arena_allocator(&w.arena)
+	w.arena_alloc = req_arena_allocator(&box.arena)
 	if warm := worker_alloc_pending(w); warm != nil {
 		worker_pending_release(w, warm)
 	}
 	return .None
+}
+
+// worker_loop_start joins the control block of a worker to its initialized loop.
+@(private)
+worker_loop_start :: proc(w: ^Loop_Worker($S)) {
+	late_loop_start(w.late_loop, w, &w.server.lp, &w.app.options)
 }
 
 // worker_handler builds the server callbacks that drive a worker loop.
@@ -292,10 +328,17 @@ worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
 		},
 		on_aborted = proc(srv: ^server.Server, req: ^server.Request) {
 			_ = srv
-			p := cast(^Pending_Req)req.user_data
-			if p == nil {
+			raw := req.user_data
+			if raw == nil {
 				return
 			}
+			kind := (cast(^Req_User_Kind)raw)^
+			if kind == .Late {
+				req.user_data = nil
+				late_on_abort(cast(^Late_Slot)raw)
+				return
+			}
+			p := cast(^Pending_Req)raw
 			ww := cast(^Loop_Worker(S))p.worker
 			if ww != nil {
 				worker_pending_release(ww, p)
@@ -321,13 +364,30 @@ worker_server_options :: proc(w: ^Loop_Worker($S)) -> server.Server_Options {
 	}
 }
 
-// worker_resources_release frees the per-loop state, pending slots and arena of a worker.
+// worker_resources_release is the one place that frees the server, late answers, per-loop state,
+// pending slots and arena of a worker.
 @(private)
 worker_resources_release :: proc(w: ^Loop_Worker($S)) {
+	if w.late_loop != nil {
+		late_loop_close(w.late_loop)
+		if w.server.initialized {
+			late_pool_stop_requests(w.late_loop, &w.server.lp)
+		} else {
+			late_pool_stop_requests(w.late_loop, nil)
+		}
+	}
+	if w.server.initialized {
+		server.server_destroy(&w.server)
+	}
+	if w.late_loop != nil {
+		late_loop_free_all(w.late_loop)
+	}
 	mw_loop_run_destroy(&w.loop_run)
 	worker_cleanup_pool(w)
-	if w.arena_ready {
-		vmem.arena_destroy(&w.arena)
+	if w.arena_ready && w.arena != nil {
+		req_arena_destroy(&w.arena.arena)
+		free(w.arena, w.allocator)
+		w.arena = nil
 		w.arena_ready = false
 	}
 }
@@ -357,14 +417,12 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		}
 	}
 	if err != .None {
-		if w.server.initialized {
-			server.server_destroy(&w.server)
-		}
 		worker_resources_release(w)
 		w.err = err
 		sync.atomic_store(&w.ready, 1)
 		return
 	}
+	worker_loop_start(w)
 	w.err = .None
 	w.server.lp.sweep_data = w
 	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {
@@ -375,9 +433,6 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	sync.atomic_store(&w.ready, 1)
 	sync.atomic_store(&w.end_err, server.server_run(&w.server))
 	sync.atomic_store(&w.running, 0)
-	if w.server.initialized {
-		server.server_destroy(&w.server)
-	}
 	worker_resources_release(w)
 	// Last, so that the owner never joins a thread that is still cleaning up.
 	sync.sema_post(w.ended)
@@ -421,13 +476,14 @@ init_workers :: proc(
 	ep: net.Endpoint,
 	reuse: bool,
 	allocator: mem.Allocator,
-) {
+) -> bool {
 	for i in 0 ..< len(workers) {
 		workers[i].app = root
 		workers[i].allocator = allocator
 		workers[i].endpoint = ep
 		workers[i].reuse_port = reuse
 	}
+	return true
 }
 
 @(private)
@@ -498,7 +554,11 @@ launch_workers :: proc(
 ) -> (Running_Server(State), loop.Error) {
 	workers := make([]Loop_Worker(State), count, allocator)
 	threads := make([]^thread.Thread, count, allocator)
-	init_workers(workers, root, ep, reuse, allocator)
+	if !init_workers(workers, root, ep, reuse, allocator) {
+		delete(workers, allocator)
+		delete(threads, allocator)
+		return {}, .Allocation
+	}
 	for &w in workers {
 		w.unix = unix
 	}
@@ -600,6 +660,9 @@ stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
 			break
 		}
 		w := &rs.workers[i]
+		if w.late_loop != nil {
+			late_loop_mark_stopping(w.late_loop)
+		}
 		if sync.atomic_load(&w.running) != 0 {
 			_ = server.server_stop(&w.server)
 		}

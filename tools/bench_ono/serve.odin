@@ -69,6 +69,24 @@ ono_user_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 	return ono.json_raw(200, c.app.ready[slot])
 }
 
+// ono_late_ready defers its answer and posts the late_run callback on the same loop.
+ono_late_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		return ono.err(503, "busy")
+	}
+	if !ono.late_run(late, proc(c: ^ono.Ctx(Bench_State), data: rawptr) -> ono.Res {
+		_ = data
+		id := ono.param(c, "id") or_return
+		slot, known := slot_of(id)
+		ono.guard(known, 404, "unknown id") or_return
+		return ono.json_raw(200, c.app.ready[slot])
+	}) {
+		return ono.err(500, "late_run failed")
+	}
+	return ono.later()
+}
+
 ono_mounted_ready :: proc(c: ^ono.Ctx(Mounted_State)) -> ono.Res {
 	id := ono.param(c, "id") or_return
 	slot, ok := slot_of(id)
@@ -261,6 +279,8 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/health", ono_health)
 	case .Param_Ready:
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Late_Inline:
+		ono.get(&app, "/users/:id", ono_late_ready)
 	case .Param_Mounted:
 		inner := ono.app_init(Mounted_State, Mounted_State{ready = state.ready})
 		ono.get(&inner, "/users/:id", ono_mounted_ready)

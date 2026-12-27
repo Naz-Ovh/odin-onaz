@@ -162,6 +162,9 @@ idempotency_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 	scope := d.scope(c) if d.scope != nil else ""
 	fingerprint := idem_fingerprint_parts(c, d.store.hash_seed, auth, cookie, d.scope == nil)
 	loop := (^Idem_Loop)(loop_state(c, d.loop_slot))
+	if late_request_waiting(c) {
+		loop = nil // A late request keeps the replay in its arena, not in a loop buffer.
+	}
 	acquired := idem_acquire(&d.store, scope, key_text, fingerprint, loop, c.arena)
 	switch acquired.kind {
 	case .New:
@@ -200,7 +203,7 @@ idempotency_new :: proc(c: ^Ctx($S), d: ^Idem_Data, acquired: Idem_Acquire) -> R
 	req.entry = acquired.entry
 	req.shard = acquired.shard
 	req.baseline = baseline
-	if !on_answer(c, idempotency_answer, req) {
+	if !hook_add_answer(c, idempotency_answer, req, idem_move_baseline) {
 		idem_drop(&d.store, acquired.shard, acquired.entry)
 		return Http_Error{status = 500, message = "idempotency hook memory"}
 	}
@@ -210,6 +213,20 @@ idempotency_new :: proc(c: ^Ctx($S), d: ^Idem_Data, acquired: Idem_Acquire) -> R
 		return Http_Error{status = 500, message = "idempotency hook memory"}
 	}
 	return next(c)
+}
+
+// idem_move_baseline moves head texts in the header snapshot that the idempotency hook keeps.
+@(private)
+idem_move_baseline :: proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr) {
+	req := (^Idem_Req)(node.data)
+	if req == nil {
+		return
+	}
+	rel := Reloc{active = new_base != old_lo, lo = old_lo, hi = old_hi, new_base = new_base}
+	for &h in req.baseline {
+		relocate_string(&h.name, rel)
+		relocate_string(&h.value, rel)
+	}
 }
 
 // idem_status_kept tells if an answer status may be stored for a repeated key.

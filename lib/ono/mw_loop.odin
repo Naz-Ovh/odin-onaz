@@ -32,6 +32,7 @@ Loop_Run :: struct {
 	states:    []rawptr,
 	parts:     []Loop_Part_Entry,
 	allocator: mem.Allocator,
+	late_loop: ^Late_Loop,
 }
 
 // loop_part_add registers the per-loop part of one prepared middleware and returns its slot.

@@ -306,7 +306,7 @@ cache_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 	req.info = info
 	req.baseline = baseline
 	req.purge_epoch = sync.atomic_load_explicit(&d.purge_epoch, .Acquire)
-	if !on_answer(c, cache_answer, req) {
+	if !hook_add_answer(c, cache_answer, req, cache_move_baseline) {
 		if !d.no_x_cache {
 			_ = header_static(c, d.miss)
 		}
@@ -336,6 +336,20 @@ cache_answer :: proc(r: ^Request, res: ^Res, data: rawptr) {
 	}
 	if !d.no_x_cache {
 		_ = header_static(r, d.miss)
+	}
+}
+
+// cache_move_baseline moves head texts in the header snapshot that the cache hook keeps.
+@(private)
+cache_move_baseline :: proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr) {
+	req := (^Cache_Req)(node.data)
+	if req == nil {
+		return
+	}
+	rel := Reloc{active = new_base != old_lo, lo = old_lo, hi = old_hi, new_base = new_base}
+	for &h in req.baseline {
+		relocate_string(&h.name, rel)
+		relocate_string(&h.value, rel)
 	}
 }
 
@@ -490,6 +504,14 @@ cache_set_age :: proc(r: ^Request, d: ^Cache_Data, store: ^Cache_Store, entry: ^
 	elapsed := time.tick_diff(entry.stored, now)
 	if elapsed < time.Second {
 		_ = header_static(r, d.age_zero)
+		return
+	}
+	if late_request_waiting(r) {
+		buf, err := make([]u8, 24, r.arena)
+		if err != nil {
+			return
+		}
+		_ = header(r, "Age", strconv.write_int(buf, i64(elapsed) / i64(time.Second), 10))
 		return
 	}
 	text := strconv.write_int(store.age_buf[:], i64(elapsed) / i64(time.Second), 10)

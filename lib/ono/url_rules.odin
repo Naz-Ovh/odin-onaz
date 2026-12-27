@@ -466,7 +466,8 @@ url_redirect_dispatch :: proc(
 	method, path, client_path, query: string,
 	headers: []parse.Header,
 	body_data: []u8,
-) {
+	pending: ^Pending_Req = nil,
+) -> bool {
 	root := w.app
 	fallback: [1]Chain_Entry(S) = ---
 	chain := url_rules_redirect_chain(root, w.arena_alloc, red)
@@ -478,14 +479,26 @@ url_redirect_dispatch :: proc(
 	ctx_begin(&ctx, w, req, method, path, client_path, query, headers, body_data)
 	ctx._chain = chain
 	res := next(&ctx)
+	if w.late_loop != nil && w.late_loop.current_slot != nil {
+		if _, is_later := res.(Later); is_later {
+			if late_move(w, &ctx, req, pending) {
+				return true
+			}
+			_ = late_cancel_reserved(w.late_loop)
+			res = Http_Error{status = 500, message = "deferred reply out of memory"}
+		} else {
+			_ = late_cancel_reserved(w.late_loop)
+		}
+	}
 	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
 		res = root.error_handler(&ctx, e)
 	}
 	if ctx._hooks == nil {
 		_, _ = flush_outcome(&ctx, res)
-		return
+		return false
 	}
 	flush_with_hooks(&ctx, &res)
+	return false
 }
 
 @(private)

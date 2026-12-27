@@ -70,7 +70,9 @@ basic_finish :: proc(c: ^Ctx($S), name: string) -> Res {
 	prev := head.top
 	head.top = name
 	res := next(c)
-	head.top = prev
+	if _, is_later := res.(Later); !is_later {
+		head.top = prev
+	}
 	return res
 }
 

@@ -161,6 +161,9 @@ some_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 		if frame.passed {
 			break
 		}
+		if _, is_later := res.(Later); is_later {
+			break
+		}
 		c.resp_hdr_len = headers
 	}
 	c._chain, c._cursor, c._frame = frame.chain, frame.cursor, frame.prev

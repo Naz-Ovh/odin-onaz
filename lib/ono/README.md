@@ -762,6 +762,168 @@ main :: proc() {
   outer app's data). Do not start or change the inner app while the outer app
   runs.
 
+## Late answers
+
+Handlers run on event loops, so a handler that waits stops every other request of its
+loop. `defer_reply(c, timeout_seconds)` lets a request be answered later: after a timer,
+after a database answer, or from another thread. Return `later()` from the handler after
+the reply is prepared. `timeout_seconds` 0 takes `App_Options.late_timeout_seconds`
+(default 30); `App_Options.max_late` (default 10,000) caps the waiting answers of each
+loop. Over the cap, or with a negative timeout, `defer_reply` returns `false`:
+
+```odin
+late, ok := ono.defer_reply(c, 5)
+if !ok {
+	_ = ono.header(c, "Retry-After", "1")
+	return ono.err(503, "busy")
+}
+```
+
+A waiting request moves its context, request head, body and arena into its own memory
+from a pool of the loop. Path values, headers, body, claims, request values and the
+current middleware state stay valid. Requests that answer at once do no extra work: the
+context has no extra fields, and the dispatch path checks one flag only when a reply was
+deferred.
+
+**Call `defer_reply` first, then read from the request. What was read before it must be
+read again. What a thread uses must be a copy of its own, because the request can end at
+any time. `set_value` values are corrected only for texts directly inside the value, not
+behind pointers.**
+
+`late_run(late, run, data)` runs `run` once on the loop of the request with the moved
+`Ctx`, and its result is the answer. It may be called from any thread, also on the loop
+itself (it always posts, never runs inside the caller). `run` may call `next(c)` to
+continue the chain from where `defer_reply` was called. `late_gone(late)` tells from any
+thread whether nobody waits for the answer any more. `late_ctx(late)` returns the moved
+`Ctx` on the loop, or `nil` after the request ended. A `Late` value is small and stays
+safe while the app lives; after the server stopped, `late_run` returns `false`.
+
+`late_run_after(late, milliseconds, run, data)` (loop thread only) schedules `late_run`
+after a delay with a timer inside the slot. The timer is stopped when the request ends.
+`late_gone(late)` is true if the client left or the answer ended before it fires.
+
+### Timer
+
+```odin
+Slow_State :: struct {
+	value: int,
+}
+
+slow_after_timer :: proc(c: ^ono.Ctx(Slow_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(Slow_State), data: rawptr) -> ono.Res {
+		_ = c
+		_ = data
+		return ono.text(200, "done later")
+	}) {
+		return ono.err(500, "timer failed")
+	}
+	return ono.later()
+}
+```
+
+### Answer from a thread
+
+```odin
+Slow_Job :: struct {
+	late: ono.Late(Slow_State),
+}
+
+slow_thread_run :: proc(data: rawptr) {
+	job := cast(^Slow_Job)data
+	// Ask the database or another service here.
+	_ = ono.late_run(job.late, proc(c: ^ono.Ctx(Slow_State), d: rawptr) -> ono.Res {
+		_ = d
+		return ono.text(200, "answered from a thread")
+	})
+	free(job) // A real app joins or pools its worker threads.
+}
+
+slow_from_thread :: proc(c: ^ono.Ctx(Slow_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	job := new(Slow_Job)
+	if job == nil {
+		return ono.err(500, "out of memory")
+	}
+	job.late = late
+	if thread.create_and_start_with_data(job, slow_thread_run) == nil {
+		free(job)
+		return ono.err(500, "thread failed")
+	}
+	return ono.later()
+}
+```
+
+### Middleware that waits and goes on
+
+A middleware calls `defer_reply` before `next(c)` and returns `later()`. When the wait
+ends, its `run` calls `next(c)`, which continues the chain right after that middleware.
+Code after `next(c)` in your own middleware runs when `later()` comes back, not at the
+real answer, so `on_answer` and `on_finish` are the right place for the final answer. A
+part of `some` that answers late is the last part that is tried. Built-in middleware,
+combinations such as `some` and `except`, and mounted apps work around late answers;
+`on_answer` and `on_finish` run once at the real answer, with hooks of both app sides
+for mounted apps.
+
+```odin
+User :: struct {
+	name: string,
+}
+
+Session_Job :: struct {
+	late: ono.Late(App_State),
+}
+
+session_loaded :: proc(data: rawptr) {
+	job := cast(^Session_Job)data
+	// Read the session from Redis or another service here.
+	_ = ono.late_run(job.late, proc(c: ^ono.Ctx(App_State), d: rawptr) -> ono.Res {
+		_ = d
+		_ = ono.set_value(c, User{name = "alice"})
+		return ono.next(c)
+	})
+	free(job)
+}
+
+session_middleware :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 2)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	job := new(Session_Job)
+	if job == nil {
+		return ono.err(500, "out of memory")
+	}
+	job.late = late
+	if thread.create_and_start_with_data(job, session_loaded) == nil {
+		free(job)
+		return ono.err(500, "thread failed")
+	}
+	return ono.later()
+}
+```
+
+An answer that comes late still goes through the same end: the error handler, `on_answer`
+and `on_finish` run once, whether the answer was immediate, late, from `late_run`, or the
+time limit (504 as an `Http_Error`). When the client leaves while the answer waits, only
+`on_finish` runs, with status 499. `stream_begin`, `write` and `end` work inside `late_run`
+as in a normal handler. `shutdown` waits for late answers within its limit; `stop` ends
+them with `on_finish` and status 503, without sending a response.
+
+Memory of 10,000 waiting requests with ordinary headers (method, host, user agent, accept,
+language and connection headers): about 3.7 KB each (measured as process RSS delta, about
+3.6 KB of tracked heap). Idle slots and the arena blocks they hold return on the loop
+sweep, as with `Pending_Req`.
+
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,

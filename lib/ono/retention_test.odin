@@ -4,7 +4,6 @@ import "base:runtime"
 import "core:fmt"
 import "core:log"
 import "core:mem"
-import vmem "core:mem/virtual"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -113,14 +112,14 @@ snapshot_job :: proc(l: ^loop.Loop, data: rawptr) {
 	_ = l
 	s := cast(^Snapshot)data
 	w := &s.fixture.server.workers[0]
-	for block := w.arena.curr_block; block != nil; block = block.prev {
+	for block := w.arena.arena.curr_block; block != nil; block = block.prev {
 		s.arena += int(block.committed)
 	}
 	for p in w.pending_all {
 		s.received += len(p.body)
 	}
 	s.slots = len(w.pending_all)
-	s.block = w.arena.curr_block
+	s.block = w.arena.arena.curr_block
 	sync.mutex_lock(&s.fixture.meter.lock)
 	s.total, s.pool, s.calls = s.fixture.meter.total, s.fixture.meter.pool, s.fixture.meter.pool_calls
 	sync.mutex_unlock(&s.fixture.meter.lock)
@@ -516,7 +515,7 @@ test_retention_arena :: proc(t: ^testing.T) {
 drop_job :: proc(l: ^loop.Loop, data: rawptr) {
 	_ = l
 	fill := cast(^Fill)data
-	vmem.arena_destroy(&fill.fixture.server.workers[0].arena)
+	req_arena_destroy(&fill.fixture.server.workers[0].arena.arena)
 	sync.sema_post(&fill.done)
 }
 

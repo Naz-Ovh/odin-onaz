@@ -344,6 +344,7 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 		mount_mark_started(root, -1)
 		return nil, serr
 	}
+	worker_loop_start(w)
 	w.server.lp.sweep_data = w
 	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {
 		_ = l
@@ -389,7 +390,6 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 		},
 	}
 	if cerr := test_client_connect(t); cerr != .None {
-		server.server_destroy(&w.server)
 		worker_resources_release(w)
 		test_client_release(t)
 		mount_mark_started(root, -1)
@@ -405,9 +405,6 @@ test_end :: proc(t: ^Test_Client($S)) {
 	}
 	root := t.worker.app
 	test_client_drop(t)
-	if t.worker.server.initialized {
-		server.server_destroy(&t.worker.server)
-	}
 	worker_resources_release(&t.worker)
 	if root != nil {
 		mount_mark_started(root, -1)

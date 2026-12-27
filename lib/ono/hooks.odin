@@ -10,6 +10,17 @@ package ono
 // order of their registration. They do not run for a stream that has already started. It returns false
 // when the arena has no memory. data must stay valid until the answer is sent.
 on_answer :: proc(r: ^Request, run: proc(r: ^Request, res: ^Res, data: rawptr), data: rawptr = nil) -> bool {
+	return hook_add_answer(r, run, data, nil)
+}
+
+// hook_add_answer is on_answer with an optional head relocation callback for built-in hooks.
+@(private)
+hook_add_answer :: proc(
+	r: ^Request,
+	run: proc(r: ^Request, res: ^Res, data: rawptr),
+	data: rawptr,
+	move: Hook_Move,
+) -> bool {
 	if r == nil || run == nil {
 		return false
 	}
@@ -18,6 +29,7 @@ on_answer :: proc(r: ^Request, run: proc(r: ^Request, res: ^Res, data: rawptr), 
 		return false
 	}
 	node.answer = run
+	node.move = move
 	node.data = data
 	hook_link(r, node)
 	return true

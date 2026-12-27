@@ -21,6 +21,7 @@ SWEEP_MAX_FREE :: 512
 POOL_LIST_KEEP :: 64
 
 Pending_Req :: struct {
+	kind:       Req_User_Kind,
 	next_free:  ^Pending_Req,
 	worker:     rawptr,
 	head_bytes: [dynamic]u8,
@@ -107,6 +108,7 @@ worker_pending_acquire :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
 	clear(&p.head_bytes)
 	clear(&p.headers)
 	clear(&p.body)
+	p.kind = .Pending
 	p.method = ""
 	p.path = ""
 	p.query = ""
