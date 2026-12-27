@@ -3,38 +3,47 @@ package ono
 import "core:mem"
 import "onaz:net/loop"
 
+// chain_room counts the entries that the middleware with these ids add to a chain.
+@(private)
+chain_room :: proc(root: ^App($S), ids: []int) -> int {
+	total := 0
+	for id in ids {
+		total += len(root.mw_items[id].entries)
+	}
+	return total
+}
+
+// chain_put copies the entries of the middleware with these ids into chain at pos.
+@(private)
+chain_put :: proc(root: ^App($S), chain: []Chain_Entry(S), pos: ^int, ids: []int) {
+	for id in ids {
+		entries := root.mw_items[id].entries
+		copy(chain[pos^:], entries)
+		pos^ += len(entries)
+	}
+}
+
 @(private)
 compile_chain :: proc(
 	root: ^App($S),
 	group_id: int,
 	route: ^Route_Record(S),
 ) -> bool {
-	group_ok := group_id >= 0 && group_id < len(root.groups)
-	group_count := 0
-	if group_ok {
-		group_count = clamp(route.group_mw_count, 0, len(root.groups[group_id].mws))
+	group_ids: []int
+	if group_id >= 0 && group_id < len(root.groups) {
+		ids := root.groups[group_id].mw_ids[:]
+		group_ids = ids[:clamp(route.group_mw_count, 0, len(ids))]
 	}
-	total := len(root.global_mws) + group_count + len(route.mws) + 1
-	chain, err := make([]proc(c: ^Ctx(S)) -> Res, total, root.allocator)
+	total := chain_room(root, root.global_ids[:]) + chain_room(root, group_ids) + chain_room(root, route.mw_ids[:]) + 1
+	chain, err := make([]Chain_Entry(S), total, root.allocator)
 	if err != nil {
 		return false
 	}
 	pos := 0
-	for mw in root.global_mws {
-		chain[pos] = mw
-		pos += 1
-	}
-	if group_ok {
-		for mw in root.groups[group_id].mws[:group_count] {
-			chain[pos] = mw
-			pos += 1
-		}
-	}
-	for mw in route.mws {
-		chain[pos] = mw
-		pos += 1
-	}
-	chain[pos] = route.handler
+	chain_put(root, chain, &pos, root.global_ids[:])
+	chain_put(root, chain, &pos, group_ids)
+	chain_put(root, chain, &pos, route.mw_ids[:])
+	chain[pos] = Chain_Entry(S){plain = route.handler}
 	pos += 1
 	route.chain = chain[:pos]
 	return true
@@ -45,24 +54,18 @@ compile_chain :: proc(
 @(private)
 compile_fallback_chain :: proc(
 	root: ^App($S),
-	group_mws: []proc(c: ^Ctx(S)) -> Res,
+	group_ids: []int,
 	terminal: proc(c: ^Ctx(S)) -> Res,
-) -> []proc(c: ^Ctx(S)) -> Res {
-	total := len(root.global_mws) + len(group_mws) + 1
-	chain, err := make([]proc(c: ^Ctx(S)) -> Res, total, root.allocator)
+) -> []Chain_Entry(S) {
+	total := chain_room(root, root.global_ids[:]) + chain_room(root, group_ids) + 1
+	chain, err := make([]Chain_Entry(S), total, root.allocator)
 	if err != nil {
 		return nil
 	}
 	pos := 0
-	for mw in root.global_mws {
-		chain[pos] = mw
-		pos += 1
-	}
-	for mw in group_mws {
-		chain[pos] = mw
-		pos += 1
-	}
-	chain[pos] = terminal
+	chain_put(root, chain, &pos, root.global_ids[:])
+	chain_put(root, chain, &pos, group_ids)
+	chain[pos] = Chain_Entry(S){plain = terminal}
 	pos += 1
 	return chain[:pos]
 }
@@ -101,15 +104,16 @@ routes_compile :: proc(root: ^App($S), routes: ^[dynamic]Route_Record(S)) -> boo
 	return ok
 }
 
-// app_compile flattens global, group and per-route middleware into one
-// contiguous slice per route and builds the fallback chains.
+// app_compile prepares the middleware once, then flattens global, group and per-route middleware into
+// one contiguous slice per route and builds the fallback chains.
 app_compile :: proc(a: ^App($S)) {
 	root := app_root(a)
 	if root == nil {
 		return
 	}
 	chains_destroy(root, root.allocator)
-	ok := routes_compile(root, &root.routes)
+	ok := mw_prepare_all(root)
+	ok = routes_compile(root, &root.routes) && ok
 	for &host in root.hosts {
 		ok = routes_compile(root, &host.routes) && ok
 	}

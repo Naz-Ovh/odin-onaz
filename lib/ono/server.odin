@@ -94,22 +94,25 @@ dispatch_request :: proc (
 	root := w.app
 	w.dispatched = true
 	defer vmem.arena_free_all(&w.arena)
-	params := [MAX_PARAMS]Param{}
+	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
+	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
 	routes := &root.routes
 	host_view := 0
 	mres: Router_Result
 	if len(root.hosts) == 0 {
-		mres = router_match(&root.router, method, path, &params, allow_buf[:])
+		mres = router_match(&root.router, method, path, &ctx.params, allow_buf[:])
 	} else {
-		mres, routes, host_view = match_hosts(root, method, path, headers, &params, allow_buf[:])
+		mres, routes, host_view = match_hosts(root, method, path, headers, &ctx.params, allow_buf[:])
 	}
-	chain: []proc(c: ^Ctx(S)) -> Res = nil
+	chain: []Chain_Entry(S) = nil
 	allow := ""
+	pattern: ^string = nil
 	switch mres.status {
 	case .Found:
 		if mres.route_index >= 0 && mres.route_index < len(routes) {
 			chain = routes[mres.route_index].chain
+			pattern = &routes[mres.route_index].pattern
 		} else {
 			chain = root.not_found_chain
 		}
@@ -129,32 +132,37 @@ dispatch_request :: proc (
 			}
 		}
 	}
-	ctx := Ctx(S){
-		app = &root.state,
-		arena = w.arena_alloc,
-		method = method,
-		path = path,
-		query = query,
-		body = body_data,
-		req_headers = headers,
-		params = params,
-		param_count = mres.param_count,
-		raw_resp = req.resp,
-		raw_server = req.server,
-		_root = root,
-		_chain = chain,
-		_cursor = 0,
-		_allow = allow,
-	}
+	ctx.method, ctx.path, ctx.query = method, path, query
+	ctx.body, ctx.req_headers, ctx.param_count = body_data, headers, mres.param_count
+	ctx.arena, ctx.raw_resp, ctx.raw_server = w.arena_alloc, req.resp, req.server
+	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
+	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, pattern
+	ctx._allow, ctx._stream_open, ctx._stream_state = allow, false, {}
+	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, chain, 0, nil
+	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 	res := next(&ctx)
-	if e, is_err := res.(Http_Error); is_err {
-		if root.error_handler != nil {
-			handled := root.error_handler(&ctx, e)
-			flush_outcome(&ctx, handled)
-			return
-		}
+	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
+		res = root.error_handler(&ctx, e)
 	}
-	flush_outcome(&ctx, res)
+	if ctx._hooks == nil {
+		_, _ = flush_outcome(&ctx, res)
+		return
+	}
+	flush_with_hooks(&ctx, &res)
+}
+
+// flush_with_hooks sends the final answer between the answer hooks and the finish hooks. An Http_Error
+// that nobody handled becomes its plain Body first, so a hook always sees a Body.
+@(private)
+flush_with_hooks :: proc(r: ^Request, res: ^Res) {
+	if e, is_err := res.(Http_Error); is_err {
+		res^ = error_body(e)
+	}
+	if !r.stream_active && !r._stream_open {
+		hooks_answer(r, res)
+	}
+	status, body_bytes := flush_outcome(r, res^)
+	hooks_finish(r, status, body_bytes)
 }
 
 // worker_send_no_memory answers 500, or closes the connection if the engine cannot answer.

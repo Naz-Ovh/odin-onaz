@@ -2,6 +2,7 @@ package ono
 
 import "base:runtime"
 import "core:mem"
+import vmem "core:mem/virtual"
 import "core:thread"
 import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
@@ -54,24 +55,160 @@ Cookie :: struct {
 }
 
 MAX_PARAMS :: 8
-MAX_RESP_HEADERS :: 16
 
-// Cors_Config configures CORS middleware. Zero value allows all origins ("*")
-// with default methods, headers, and 24h preflight Max-Age.
-Cors_Config :: struct {
-	allow_origins:     []string,
-	allow_methods:     string,
-	allow_headers:     string,
-	expose_headers:    string,
-	allow_credentials: bool,
-	max_age:           int,
+// INLINE_RESP_HEADERS is how many response headers a request holds in its own context. More go to the arena.
+@(private)
+INLINE_RESP_HEADERS :: 8
+
+// Resp_Header is one response header of a request. A header made by header_static also keeps its
+// prepared line, which name and value point into; line is empty for the other headers.
+@(private)
+Resp_Header :: struct {
+	name:  string,
+	value: string,
+	line:  string,
 }
 
-// Zstd_Config configures Zstd response compression. Zero value uses
-// ZSTD_MIN_BYTES and compress.DEFAULT_LEVEL.
-Zstd_Config :: struct {
-	min_bytes: int,
-	level:     int,
+// Skip decides for a request whether a middleware does nothing: true means it passes the request on.
+Skip :: #type proc(r: ^Request) -> bool
+
+// Answer_Hook runs with the final answer of a request, just before it goes to the engine.
+Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
+
+// Finish_Hook runs after the answer went to the engine, with its status and the body bytes.
+Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawptr)
+
+// Hook_Node is one on_answer or on_finish hook of a request; it lives in the request arena.
+@(private)
+Hook_Node :: struct {
+	next:   ^Hook_Node,
+	answer: Answer_Hook,
+	finish: Finish_Hook,
+	data:   rawptr,
+}
+
+// Value_Node is one request value of set_value: the type, a copy of the value, and the next node.
+@(private)
+Value_Node :: struct {
+	next: ^Value_Node,
+	id:   typeid,
+	data: rawptr,
+}
+
+// Request is the part of a request that does not depend on the state type of the app. Built-in
+// middleware and skip rules use it; a ^Ctx(State) converts to ^Request by itself.
+// Nothing here points into the request itself, so a copy of it is as good as the original. The arrays
+// are not cleared per request: only the first param_count params and resp_hdr_len headers are read.
+Request :: struct {
+	method:        string,
+	path:          string,
+	query:         string,
+	body:          []u8,
+	req_headers:   []parse.Header,
+	params:        [MAX_PARAMS]Param,
+	param_count:   int,
+	arena:         runtime.Allocator,
+	raw_resp:      server.Response_Handle,
+	raw_server:    ^server.Server,
+	stream_active: bool,
+	resp_hdr_len:  int,
+	resp_headers:  [INLINE_RESP_HEADERS]Resp_Header,
+	_more_headers: []Resp_Header, // Empty until the inline headers are full; then it holds every header.
+	_hooks:        ^Hook_Node, // on_answer and on_finish; nil until one is set.
+	_values:       ^Value_Node, // set_value; nil until a value is set.
+	_env:          ^Request_Env,
+	_pattern:      ^string, // The pattern of the matched route, or nil.
+	_allow:        string,
+	_stream_open:  bool,
+	_stream_state: Stream_State,
+}
+
+// Stream_State is what on_finish reports for an answer that was streamed.
+@(private)
+Stream_State :: struct {
+	status: u16,
+	bytes:  int,
+}
+
+// Chain_Entry is one step of a compiled chain: a plain procedure, or a run procedure with its prepared data.
+@(private)
+Chain_Entry :: struct($State: typeid) {
+	plain: proc(c: ^Ctx(State)) -> Res,
+	run:   proc(c: ^Ctx(State), data: rawptr) -> Res,
+	data:  rawptr,
+}
+
+// Some_Frame remembers the outer chain while one alternative of some() runs. It lives in the arena.
+@(private)
+Some_Frame :: struct($State: typeid) {
+	prev:   ^Some_Frame(State),
+	chain:  []Chain_Entry(State),
+	cursor: int,
+	passed: bool,
+}
+
+// Ctx is made on the stack once per dispatched request. Its arena is the owning loop's reusable arena
+// and is reset after the response is flushed. dispatch_request sets every field that is read before
+// it is written; the big arrays of Request are left as they are.
+Ctx :: struct($State: typeid) {
+	using request: Request,
+	app:           ^State,
+	_root:         ^App(State),
+	_chain:        []Chain_Entry(State),
+	_cursor:       int,
+	_frame:        ^Some_Frame(State),
+	_sse_buf:      [dynamic]u8,
+	jwt_claims:    jwt.Claims,
+	jwt_header:    jwt.Header,
+	jwt_payload:   []u8,
+	jwt_verified:  bool,
+}
+
+// Mw_Item is one registered middleware, prepared once by app_compile. Groups and routes refer to it
+// by index, so a middleware shared by several routes is one instance.
+@(private)
+Mw_Item :: struct($State: typeid) {
+	mw:      Middleware(State),
+	entries: []Chain_Entry(State),
+}
+
+Route_Record :: struct($State: typeid) {
+	handler:        proc(c: ^Ctx(State)) -> Res,
+	group_id:       int,
+	group_mw_count: int,
+	mw_ids:         [dynamic]int,
+	chain:          []Chain_Entry(State),
+	pattern:        string, // The full pattern, with the prefix of its groups.
+}
+
+Group_Record :: struct($State: typeid) {
+	prefix: string,
+	mw_ids: [dynamic]int,
+	host:   int, // 1 + the index of the host view that made the group, or 0.
+}
+
+// Host_Record holds the routes of one host pattern. Its router and its routes are separate from
+// the app's own, and the route index of a match is an index into routes.
+Host_Record :: struct($State: typeid) {
+	labels:  []Host_Label,
+	router:  Router,
+	routes:  [dynamic]Route_Record(State),
+}
+
+// Fallback_Group is a group with middleware, as the 404 and 405 answers see it: where it starts
+// in a path, and the chains that run under it. See fallback.odin.
+Fallback_Group :: struct($State: typeid) {
+	segs:                     []Prefix_Seg,
+	host:                     int, // 0, or the host view that the request must have matched.
+	not_found_chain:          []Chain_Entry(State),
+	method_not_allowed_chain: []Chain_Entry(State),
+}
+
+// Named_Route is the pattern behind a route name, for url_for.
+@(private)
+Named_Route :: struct {
+	name:    string,
+	pattern: string,
 }
 
 // Static_Mount records one static_dir() prefix, root and send-file options.
@@ -90,6 +227,8 @@ Trailing_Slash :: enum u8 {
 
 // App_Options configures the embedded HTTP server and built-in middlewares.
 // Zero values select the package defaults.
+// trusted_proxies lists the peers whose proxy_header is believed: addresses and ranges such as
+// `10.0.0.0/8` or `::1`, and `unix` for a Unix socket peer. proxy_header is X-Forwarded-For by default.
 App_Options :: struct {
 	capacity:               int,
 	max_backpressure:       int,
@@ -101,87 +240,8 @@ App_Options :: struct {
 	cors:                   Cors_Config,
 	zstd:                   Zstd_Config,
 	trailing_slash:         Trailing_Slash,
-}
-
-// Value_Node is one request value of set_value: the type, a copy of the value, and the next node.
-@(private)
-Value_Node :: struct {
-	next: ^Value_Node,
-	id:   typeid,
-	data: rawptr,
-}
-
-// Ctx is allocated on the stack once per dispatched request. Its arena is the
-// owning loop's reusable arena and is reset after the response is flushed.
-Ctx :: struct($State: typeid) {
-	app:           ^State,
-	arena:         runtime.Allocator,
-	method:        string,
-	path:          string,
-	query:         string,
-	body:          []u8,
-	req_headers:   []parse.Header,
-	params:        [MAX_PARAMS]Param,
-	param_count:   int,
-	resp_headers:  [MAX_RESP_HEADERS]Header_Pair,
-	resp_hdr_len:  int,
-	raw_resp:      server.Response_Handle,
-	raw_server:    ^server.Server,
-	stream_active: bool,
-	_root:         ^App(State),
-	_chain:        []proc(c: ^Ctx(State)) -> Res,
-	_cursor:       int,
-	_allow:        string,
-	_values:       ^Value_Node, // set_value; nil until a value is set.
-	_stream_open:  bool,
-	_timing_buf:   [32]u8,
-	_max_age_buf:  [24]u8,
-	_rate_rem_buf: [24]u8,
-	_rate_rty_buf: [24]u8,
-	_jwt_buf:      [1024]u8,
-	_sse_buf:      [dynamic]u8,
-	jwt_claims:    jwt.Claims,
-	jwt_header:    jwt.Header,
-	jwt_payload:   []u8,
-	jwt_verified:  bool,
-}
-
-Route_Record :: struct($State: typeid) {
-	handler:        proc(c: ^Ctx(State)) -> Res,
-	group_id:       int,
-	group_mw_count: int,
-	mws:            [dynamic]proc(c: ^Ctx(State)) -> Res,
-	chain:          []proc(c: ^Ctx(State)) -> Res,
-}
-
-Group_Record :: struct($State: typeid) {
-	prefix: string,
-	mws:    [dynamic]proc(c: ^Ctx(State)) -> Res,
-	host:   int, // 1 + the index of the host view that made the group, or 0.
-}
-
-// Host_Record holds the routes of one host pattern. Its router and its routes are separate from
-// the app's own, and the route index of a match is an index into routes.
-Host_Record :: struct($State: typeid) {
-	labels:  []Host_Label,
-	router:  Router,
-	routes:  [dynamic]Route_Record(State),
-}
-
-// Fallback_Group is a group with middleware, as the 404 and 405 answers see it: where it starts
-// in a path, and the chains that run under it. See fallback.odin.
-Fallback_Group :: struct($State: typeid) {
-	segs:                     []Prefix_Seg,
-	host:                     int, // 0, or the host view that the request must have matched.
-	not_found_chain:          []proc(c: ^Ctx(State)) -> Res,
-	method_not_allowed_chain: []proc(c: ^Ctx(State)) -> Res,
-}
-
-// Named_Route is the pattern behind a route name, for url_for.
-@(private)
-Named_Route :: struct {
-	name:    string,
-	pattern: string,
+	trusted_proxies:        []string,
+	proxy_header:           string,
 }
 
 // App owns routes, middleware and the typed user state. group() returns an
@@ -195,11 +255,13 @@ App :: struct($State: typeid) {
 	routes:                     [dynamic]Route_Record(State),
 	groups:                     [dynamic]Group_Record(State),
 	static_mounts:              [dynamic]Static_Mount,
-	global_mws:                 [dynamic]proc(c: ^Ctx(State)) -> Res,
+	mw_items:                   [dynamic]Mw_Item(State),
+	mw_parts:                   [dynamic][]Middleware(State), // The parts of every, except and some.
+	global_ids:                 [dynamic]int,
 	error_handler:              proc(c: ^Ctx(State), err: Http_Error) -> Res,
 	not_found_handler:          proc(c: ^Ctx(State)) -> Res,
-	not_found_chain:            []proc(c: ^Ctx(State)) -> Res,
-	method_not_allowed_chain:   []proc(c: ^Ctx(State)) -> Res,
+	not_found_chain:            []Chain_Entry(State),
+	method_not_allowed_chain:   []Chain_Entry(State),
 	hosts:                      [dynamic]Host_Record(State),
 	fallbacks:                  []Fallback_Group(State),
 	named:                      [dynamic]Named_Route,
@@ -208,6 +270,9 @@ App :: struct($State: typeid) {
 	_error_len:                 int,
 	compiled:                   bool,
 	compile_failed:             bool, // A chain of app_compile could not be allocated.
+	_prep:                      vmem.Arena, // Everything that the prepare procedures made.
+	_prep_ready:                bool,
+	_env:                       Request_Env,
 	_root:                      ^App(State),
 	prefix:                     string,
 	_group_id:                  int,

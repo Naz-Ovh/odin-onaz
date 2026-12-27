@@ -1,0 +1,35 @@
+package ono
+
+// The list of middleware that use, group and the route procedures accept. To add one: put its
+// config type in the union and one `case` in mw_prepare_one, both in alphabetical order. See README.md.
+
+// Middleware is one thing that use, group, route, get and the like take: a plain procedure, or the
+// config of a built-in middleware (its prepare procedure checks it once, at startup).
+Middleware :: union($State: typeid) {
+	proc(c: ^Ctx(State)) -> Res,
+	Compose(State),
+	Cors_Config,
+	Timing_Config,
+	Zstd_Config,
+}
+
+// mw_prepare_one prepares one middleware and appends its entries to out. It notes a problem for
+// app_error and returns false. The built-in lines call mw_add with the prepared data of the config.
+@(private)
+mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out: ^[dynamic]Chain_Entry(S)) -> bool {
+	switch v in mw {
+	case nil:
+		return true
+	case proc(c: ^Ctx(S)) -> Res:
+		return mw_add_plain(root, out, v)
+	case Compose(S):
+		return compose_prepare(root, v, env, out)
+	case Cors_Config:
+		return mw_add(root, out, "cors", cors_run, cors_prepare(v, env))
+	case Timing_Config:
+		return mw_add(root, out, "timing", timing_run, timing_prepare(v, env))
+	case Zstd_Config:
+		return mw_add(root, out, "zstd", zstd_run, zstd_prepare(v, env))
+	}
+	return true
+}

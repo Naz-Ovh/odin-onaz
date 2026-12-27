@@ -24,10 +24,16 @@ header_append :: proc (r: ^Resp_State, data: []u8, allocator: mem.Allocator) -> 
 		r.headers_total = total
 		return true
 	}
-	if len(r.headers_dyn) == 0 {
+	// Grow by doubling, so a big header set costs one allocation and not one per line.
+	if total > cap(r.headers_dyn) {
 		if r.headers_dyn == nil {
 			r.headers_dyn = make([dynamic]u8, 0, 0, allocator)
 		}
+		if rerr := reserve(&r.headers_dyn, max(total, 2 * cap(r.headers_dyn), 2 * HEADER_INLINE)); rerr != nil {
+			return false
+		}
+	}
+	if len(r.headers_dyn) == 0 {
 		if r.headers_total > 0 {
 			if rerr := resize(&r.headers_dyn, r.headers_total); rerr != nil {
 				return false

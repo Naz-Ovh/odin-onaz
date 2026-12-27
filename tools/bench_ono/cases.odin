@@ -26,6 +26,8 @@ Server_Kind :: enum {
 	Zstd,
 	Raw_Text,
 	Raw_Param_Ready,
+	Static_Headers,
+	Three_Mw,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -33,6 +35,7 @@ Check :: enum {
 	Cors,
 	Timing,
 	Zstd,
+	Static,
 }
 
 // Case is one server configuration; every case is measured at depth 1 and PIPELINE_DEPTH.
@@ -59,6 +62,8 @@ CASES := [?]Case{
 	{"param-ready-cors-timing", .Cors_Timing, 1, ""},
 	{"param-ready-1k", .Ready_Large, 1, ""},
 	{"param-ready-1k-zstd", .Zstd, 1, ""},
+	{"param-ready-static-headers", .Static_Headers, 1, ""},
+	{"param-ready-3mw", .Three_Mw, 1, ""},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -120,7 +125,9 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Cors, .Timing}
 	case .Zstd:
 		d.checks = {.Zstd}
-	case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Ready_Large:
+	case .Static_Headers:
+		d.checks = {.Static}
+	case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -129,7 +136,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Text, .Raw_Text:
 			d.requests[i] = "GET /health HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = HEALTH_BODY
-		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Timing, .Cors_Timing:
+		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
 		case .Ready_Large, .Zstd:

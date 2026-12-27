@@ -36,7 +36,8 @@ routes_destroy :: proc(routes: ^[dynamic]Route_Record($S), alloc: mem.Allocator)
 			delete(route.chain, alloc)
 			route.chain = nil
 		}
-		delete(route.mws)
+		delete(route.mw_ids)
+		delete(route.pattern, alloc)
 	}
 	delete(routes^)
 }
@@ -90,7 +91,7 @@ route_add :: proc (
 	any_method: bool,
 	pattern: string,
 	handler: proc(c: ^Ctx(S)) -> Res,
-	mws: []proc(c: ^Ctx(S)) -> Res,
+	mws: []Middleware(S),
 	name: string,
 ) -> bool {
 	root := app_root(a)
@@ -148,20 +149,21 @@ route_add :: proc (
 	}
 	group_mw_count := 0
 	if group_id >= 0 && group_id < len(root.groups) {
-		group_mw_count = len(root.groups[group_id].mws)
+		group_mw_count = len(root.groups[group_id].mw_ids)
 	}
 	record := Route_Record(S){
 		handler = handler,
 		group_id = group_id,
 		group_mw_count = group_mw_count,
-		mws = make([dynamic]proc(c: ^Ctx(S)) -> Res, 0, max(len(mws), 1), root.allocator),
+		mw_ids = make([dynamic]int, 0, max(len(mws), 1), root.allocator),
 		chain = nil,
 	}
-	for mw in mws {
-		if mw != nil {
-			append(&record.mws, mw)
-		}
+	pattern_copy, cerr := strings.clone(final_pattern, root.allocator)
+	if cerr != nil {
+		app_note_pattern(root, "route", label, final_pattern, .Out_Of_Memory)
 	}
+	record.pattern = pattern_copy
+	mw_register_all(root, &record.mw_ids, mws)
 	append(routes, record)
 	root.compiled = false
 	return true
@@ -169,13 +171,13 @@ route_add :: proc (
 
 // all registers handler for every method, also methods that no other route names, such as PURGE.
 // On one path the route of the exact method wins over it. A non-empty name is for url_for.
-all :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+all :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "", true, pattern, handler, mws, name)
 }
 
 // on registers handler for each method of methods on each of patterns. A method is any HTTP token,
 // such as "GET" or "PURGE". Only the first route gets the name.
-on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
 		app_note(root, "route", "on", "it needs at least one method and one pattern")
 		return
@@ -189,30 +191,30 @@ on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: 
 	}
 }
 
-get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "GET", false, pattern, handler, mws, name)
 }
 
-post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "POST", false, pattern, handler, mws, name)
 }
 
-put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PUT", false, pattern, handler, mws, name)
 }
 
-patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PATCH", false, pattern, handler, mws, name)
 }
 
-del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "DELETE", false, pattern, handler, mws, name)
 }
 
-head :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+head :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "HEAD", false, pattern, handler, mws, name)
 }
 
-options :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res, name := "") {
+options :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "OPTIONS", false, pattern, handler, mws, name)
 }

@@ -90,6 +90,11 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 }
 
 @(private = "package", require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	return .Other, .Unsupported
+}
+
+@(private = "package", require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	return false
 }

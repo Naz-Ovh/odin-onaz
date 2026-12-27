@@ -122,15 +122,15 @@ fallbacks_compile :: proc(root: ^App($S), not_found, method_not_allowed: proc(c:
 	list := make([dynamic]Fallback_Group(S), 0, 4, root.allocator)
 	ok := true
 	for &g in root.groups {
-		if len(g.mws) == 0 {
+		if len(g.mw_ids) == 0 {
 			continue
 		}
 		segs, sok := prefix_segments(root, g.prefix, root.allocator)
 		fg := Fallback_Group(S){
 			segs = segs,
 			host = g.host,
-			not_found_chain = compile_fallback_chain(root, g.mws[:], not_found),
-			method_not_allowed_chain = compile_fallback_chain(root, g.mws[:], method_not_allowed),
+			not_found_chain = compile_fallback_chain(root, g.mw_ids[:], not_found),
+			method_not_allowed_chain = compile_fallback_chain(root, g.mw_ids[:], method_not_allowed),
 		}
 		ok = ok && sok && fg.not_found_chain != nil && fg.method_not_allowed_chain != nil
 		if _, err := append(&list, fg); err != nil {
@@ -152,7 +152,7 @@ fallbacks_compile :: proc(root: ^App($S), not_found, method_not_allowed: proc(c:
 // fallback_chain returns the chain for a 404 (or a 405) under the longest group prefix that covers
 // path, or nil when none does. host is the host view of the request, or 0.
 @(private)
-fallback_chain :: proc(root: ^App($S), path: string, host: int, method_not_allowed: bool) -> []proc(c: ^Ctx(S)) -> Res {
+fallback_chain :: proc(root: ^App($S), path: string, host: int, method_not_allowed: bool) -> []Chain_Entry(S) {
 	best, depth := -1, -1
 	for &fg, i in root.fallbacks {
 		// A group made later wins over an earlier one of the same depth.

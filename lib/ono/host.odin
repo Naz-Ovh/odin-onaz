@@ -251,7 +251,7 @@ host :: proc(a: ^App($S), pattern: string) -> App(S) {
 		index = len(root.hosts) - 1
 	}
 	group_id := len(root.groups)
-	_, gerr := append(&root.groups, Group_Record(S){mws = make([dynamic]proc(c: ^Ctx(S)) -> Res, 0, 2, root.allocator), host = index + 1})
+	_, gerr := append(&root.groups, Group_Record(S){mw_ids = make([dynamic]int, 0, 2, root.allocator), host = index + 1})
 	if gerr != nil {
 		app_note(root, "host", pattern, "out of memory")
 		view._bad = true

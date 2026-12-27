@@ -20,7 +20,7 @@ hex_nibble :: proc(ch: u8) -> (u8, bool) {
 
 // url_decode decodes percent escapes and, when plus_as_space is true, '+'.
 // Inputs with nothing to decode are returned as a zero-allocation slice view.
-url_decode :: proc(c: ^Ctx($S), s: string, plus_as_space := true) -> (string, bool) {
+url_decode :: proc(c: ^Request, s: string, plus_as_space := true) -> (string, bool) {
 	needs_work := false
 	for i in 0 ..< len(s) {
 		if s[i] == '%' || (plus_as_space && s[i] == '+') {
@@ -200,7 +200,7 @@ query_or :: proc(c: ^Ctx($S), name: string, fallback: i64) -> i64 {
 }
 
 // req_header returns a request header value case-insensitively.
-req_header :: proc(c: ^Ctx($S), name: string) -> string {
+req_header :: proc(c: ^Request, name: string) -> string {
 	if c == nil {
 		return ""
 	}
@@ -209,7 +209,7 @@ req_header :: proc(c: ^Ctx($S), name: string) -> string {
 }
 
 // cookie returns a named request cookie value or an empty string.
-cookie :: proc(c: ^Ctx($S), name: string) -> string {
+cookie :: proc(c: ^Request, name: string) -> string {
 	if c == nil {
 		return ""
 	}

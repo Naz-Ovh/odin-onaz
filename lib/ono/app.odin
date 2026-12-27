@@ -24,7 +24,9 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a.routes = make([dynamic]Route_Record(State), 0, 8, allocator)
 	a.groups = make([dynamic]Group_Record(State), 0, 4, allocator)
 	a.static_mounts = make([dynamic]Static_Mount, 0, 2, allocator)
-	a.global_mws = make([dynamic]proc(c: ^Ctx(State)) -> Res, 0, 4, allocator)
+	a.mw_items = make([dynamic]Mw_Item(State), 0, 4, allocator)
+	a.mw_parts = make([dynamic][]Middleware(State), 0, 0, allocator)
+	a.global_ids = make([dynamic]int, 0, 4, allocator)
 	return a
 }
 
@@ -43,7 +45,7 @@ app_destroy :: proc(a: ^App($State)) {
 	}
 	routes_destroy(&a.routes, alloc)
 	for &group in a.groups {
-		delete(group.mws)
+		delete(group.mw_ids)
 		if len(group.prefix) > 0 {
 			delete(group.prefix, alloc)
 		}
@@ -58,8 +60,9 @@ app_destroy :: proc(a: ^App($State)) {
 		}
 	}
 	delete(a.static_mounts)
-	delete(a.global_mws)
+	delete(a.global_ids)
 	chains_destroy(a, alloc)
+	mw_items_destroy(a, alloc)
 	hosts_destroy(a, alloc)
 	openapi_destroy(a, alloc)
 	for &named in a.named {
@@ -71,29 +74,21 @@ app_destroy :: proc(a: ^App($State)) {
 	a^ = {}
 }
 
-// use appends global middleware on root apps or group-scoped middleware on group views.
-use :: proc(a: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res) {
+// use appends global middleware on root apps or group-scoped middleware on group views. Each of mws is
+// a procedure or the config of a built-in middleware, such as `Cors_Config{...}`, `timing` or `zstd`.
+use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	root := app_root(a)
 	if root == nil {
 		return
 	}
 	if a._root != nil && a._group_id >= 0 {
 		if a._group_id < len(root.groups) {
-			record := &root.groups[a._group_id]
-			for mw in mws {
-				if mw != nil {
-					append(&record.mws, mw)
-				}
-			}
+			mw_register_all(root, &root.groups[a._group_id].mw_ids, mws)
 			root.compiled = false
 		}
 		return
 	}
-	for mw in mws {
-		if mw != nil {
-			append(&root.global_mws, mw)
-		}
-	}
+	mw_register_all(root, &root.global_ids, mws)
 	root.compiled = false
 }
 
@@ -119,7 +114,7 @@ on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res) {
 // group creates a prefixed route group view. Odin lacks generic type aliases,
 // so the view has type App(State) with _root pointing at the owning App.
 // A group of a host view keeps the host.
-group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> App(S) {
+group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S) {
 	root := app_root(a)
 	if root == nil {
 		return {}
@@ -146,25 +141,18 @@ group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> Ap
 	group_check_prefix(root, prefix_copy)
 	parent_count := 0
 	if parent_id >= 0 && parent_id < len(root.groups) {
-		parent_count = len(root.groups[parent_id].mws)
+		parent_count = len(root.groups[parent_id].mw_ids)
 	}
 	record := Group_Record(S){
 		prefix = prefix_copy,
-		mws = make([dynamic]proc(c: ^Ctx(S)) -> Res, 0, max(parent_count + len(mws), 1), root.allocator),
+		mw_ids = make([dynamic]int, 0, max(parent_count + len(mws), 1), root.allocator),
 		host = a._host,
 	}
 	if parent_id >= 0 && parent_id < len(root.groups) {
-		for mw in root.groups[parent_id].mws {
-			if mw != nil {
-				append(&record.mws, mw)
-			}
-		}
+		// A group shares the registered middleware of its parent, so each is one instance.
+		append(&record.mw_ids, ..root.groups[parent_id].mw_ids[:])
 	}
-	for mw in mws {
-		if mw != nil {
-			append(&record.mws, mw)
-		}
-	}
+	mw_register_all(root, &record.mw_ids, mws)
 	id := len(root.groups)
 	append(&root.groups, record)
 	view: App(S)
@@ -178,7 +166,7 @@ group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> Ap
 }
 
 // group_use appends middleware to a group for routes compiled after the call.
-group_use :: proc(g: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res) {
+group_use :: proc(g: ^App($S), mws: ..Middleware(S)) {
 	use(g, ..mws)
 }
 

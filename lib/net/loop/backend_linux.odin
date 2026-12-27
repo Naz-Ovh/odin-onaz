@@ -343,6 +343,26 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 	return int(addr.port), .None
 }
 
+// backend_peer reads the remote address of a socket: 4 or 16 bytes in network order, or no bytes for Unix.
+@(private = "package", require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	addr: linux.Sock_Addr_Any
+	if linux.getpeername(fd, &addr) != .NONE {
+		return .Other, .System
+	}
+	#partial switch addr.family {
+	case .INET:
+		copy(raw[:], addr.sin_addr[:])
+		return .Ip4, .None
+	case .INET6:
+		raw^ = addr.sin6_addr
+		return .Ip6, .None
+	case .UNIX:
+		return .Unix, .None
+	}
+	return .Other, .None
+}
+
 @(private = "package", require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	value: i32

@@ -540,7 +540,7 @@ test_e2e_middleware_onion_cors_timing_zstd :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(app.state.log[:app.state.log_len]), "ABSba")
 
 	app.state.log_len = 0
-	res = raw_request(rs.port, "OPTIONS /g/onion HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+	res = raw_request(rs.port, "OPTIONS /g/onion HTTP/1.1\r\nHost: x\r\nAccess-Control-Request-Method: GET\r\nConnection: close\r\n\r\n")
 	testing.expectf(t, res.ok && res.status == 204, "preflight status %d", res.status)
 	allow_methods, has_methods := resp_header(&res, "Access-Control-Allow-Methods")
 	testing.expect(t, has_methods && contains_sub(allow_methods, "GET"), "CORS methods header")

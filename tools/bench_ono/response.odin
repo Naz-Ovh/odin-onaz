@@ -95,6 +95,10 @@ parse_response :: proc(data: string, out: ^Response) -> (used: int, status: Read
 			if value == "*" {
 				out.checks += {.Cors}
 			}
+		case "X-Content-Type-Options":
+			if value == "nosniff" {
+				out.checks += {.Static}
+			}
 		case "X-Response-Time-Us":
 			if len(value) > 0 && all_digits(value) {
 				out.checks += {.Timing}

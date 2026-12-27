@@ -60,6 +60,44 @@ ono_bind_user :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 	return ono.text(200, v.name)
 }
 
+// pass_through is an empty plain middleware.
+pass_through :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	return ono.next(c)
+}
+
+// STATIC_HEADER_LINES are the six fixed headers of the static-headers case.
+STATIC_HEADER_LINES :: [6][2]string{
+	{"X-Content-Type-Options", "nosniff"},
+	{"X-Frame-Options", "DENY"},
+	{"Referrer-Policy", "no-referrer"},
+	{"X-DNS-Prefetch-Control", "off"},
+	{"Cross-Origin-Opener-Policy", "same-origin"},
+	{"X-Download-Options", "noopen"},
+}
+
+// static_headers holds the six headers, prepared once before the server starts.
+static_headers: [6]ono.Static_Header
+
+// send_static_headers sets the six prepared headers.
+send_static_headers :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	for h in static_headers {
+		_ = ono.header_static(c, h)
+	}
+	return ono.next(c)
+}
+
+// prepare_static_headers builds the six headers; it returns false if one is refused.
+prepare_static_headers :: proc() -> bool {
+	lines := STATIC_HEADER_LINES
+	for line, i in lines {
+		ok: bool
+		if static_headers[i], ok = ono.static_header(line[0], line[1], context.allocator); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 raw_health :: proc(srv: ^server.Server, req: ^server.Request) {
 	_ = srv
 	// A failed send reaches the client as a missing answer, which fails the run.
@@ -147,6 +185,16 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Zstd:
 		ono.use(&app, ono.zstd)
 		ono.get(&app, "/users/:id", ono_user_large)
+	case .Static_Headers:
+		if !prepare_static_headers() {
+			fmt.eprintln("static header setup failed")
+			return false
+		}
+		ono.use(&app, send_static_headers)
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Three_Mw:
+		ono.use(&app, pass_through, pass_through, pass_through)
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false
 	}

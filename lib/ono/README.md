@@ -73,13 +73,22 @@ ono.group_use(&g, mw_log)
 ono.get(&g, "/users/:id", echo_id)
 ```
 
-Built-in middlewares (ship with zero-config defaults, configurable via `App_Options` or `*_with`):
+Built-in middleware works with zero settings. Each one has a settings struct
+(`Cors_Config`, `Timing_Config`, `Zstd_Config`), and the struct goes straight
+into `use`, `group` or a route call. See [Middleware pattern](#middleware-pattern).
 
-| Middleware | Effect |
-| --- | --- |
-| `cors` / `cors_middleware` / `cors_with` | CORS headers using `App_Options.cors` (`*` default) or an explicit `Cors_Config`; OPTIONS preflight returns 204. |
-| `timing` / `timing_middleware` | Adds `X-Response-Time-Us` in microseconds. |
-| `zstd` / `zstd_middleware` / `zstd_with` | Compresses `Body` responses using `App_Options.zstd` (`ZSTD_MIN_BYTES` / `DEFAULT_LEVEL` defaults) or an explicit `Zstd_Config`, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
+| Middleware | Settings | Effect |
+| --- | --- | --- |
+| `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
+| `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
+| `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
+
+`cors`, `timing` and `zstd` are constants of their settings types.
+`cors` and `zstd` take their settings from `App_Options.cors` and
+`App_Options.zstd`, so older code keeps working. To set them for one place,
+pass a struct: `ono.use(&app, ono.Cors_Config{allow_origins = origins[:]})`.
+The procedures `cors_middleware`, `timing_middleware` and `zstd_middleware`
+still work when you call them yourself, but they cannot be passed to `use`.
 
 ```odin
 origins := [2]string{"https://app.example", "https://admin.example"}
@@ -98,10 +107,13 @@ app := ono.app_init(App_State, App_State{}, ono.App_Options{
 ono.use(&app, ono.cors, ono.zstd)
 ```
 
-For per-group overrides, wrap `ono.cors_with(c, cfg)` or `ono.zstd_with(c, cfg)`
-in a regular middleware proc. When scoping CORS to a group instead of global
-`ono.use`, add `ono.options(&g, "/*path", ...)` so preflight requests enter the
-group's middleware chain.
+For a group, pass the settings struct to `group` or `group_use`. When you scope
+CORS to a group instead of global `ono.use`, add `ono.options(&g, "/*path", ...)`
+so preflight requests enter the group's middleware chain.
+
+The old calls `cors_with(c, cfg)`, `timing_with(c, cfg)` and `zstd_with(c, cfg)`
+still work inside your own middleware procedure. They check the settings on every
+request, so a settings struct passed to `use` is faster.
 
 ### Modular routes
 
@@ -139,6 +151,109 @@ carrying `_root`, `prefix` and `_group_id`; `ono.get(&g, ...)` works on the
 same route registration procs. Route functions take the typed proc signature
 directly, and `Body` carries an extra `location` field so `redirect` needs no
 context pointer.
+
+## Middleware pattern
+
+`use`, `group`, `group_use`, `route` and every route call (`get`, `post`, `on`,
+`all`, …) take `..Middleware(State)`. One value is either a procedure
+`proc(c: ^Ctx(State)) -> Res` or the settings struct of a built-in middleware.
+Both can stand in the same call:
+
+```odin
+ono.use(&app, mw_log, ono.Timing_Config{no_server_timing = true}, ono.Cors_Config{
+	allow_origins = []string{"https://app.example", "https://*.example.com"},
+	allow_credentials = true,
+})
+```
+
+**Settings.** A settings struct has `skip: Skip` and its own fields. The zero
+value is safe and does the usual thing. A wrong setting (such as an origin with
+a path) is not an error at the call. It becomes an `app_error` text, and
+`start` returns `.Invalid`. The settings are checked and turned into prepared
+data once, in `app_compile`. At request time the middleware only reads that
+data, so a request pays no check for them.
+
+**Skip.** `Skip :: proc(r: ^Request) -> bool`. When it returns true, the
+middleware is passed over. `Ctx(State)` converts to `^Request`, so
+`req_header`, `cookie`, `header`, `header_static`, `add_vary`, `arena`,
+`set_value`, `value`, `route_pattern` and `client_address` take either one.
+
+**Combinations.** They return a `Middleware(State)`, so they nest:
+
+| Call | Meaning |
+| --- | --- |
+| `except(&app, skip, a, b)` | Run `a` and `b` unless `skip(r)` is true. |
+| `every(&app, a, b)` | Run `a` and `b` in order, as one value. |
+| `some(&app, a, b)` | Try `a`, then `b`. The first one that calls `next` lets the request pass. When none does, the answer of the last one is the answer. Headers of a failed part are dropped. |
+
+```odin
+is_health :: proc(r: ^ono.Request) -> bool { return r.path == "/health" }
+
+ono.use(&app, ono.except(&app, is_health, auth, ono.Cors_Config{}))
+ono.use(&app, ono.some(&app, basic_auth, bearer_auth))
+```
+
+The app keeps the parts and frees them in `app_destroy`, so a combination can be
+stored and used in more than one place. `&app` may also be a group of the app.
+
+**Your own middleware** is a plain procedure. Code after `next(c)` keeps working
+as it always did:
+
+```odin
+mw_log :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	res := ono.next(c)   // The rest of the chain and the handler run here.
+	log.infof("%s %s", c.method, c.path) // Runs after them.
+	return res
+}
+```
+
+That code sees the answer of the chain only. It does not see an answer that the
+error handler makes from an `Http_Error`, and it runs before the bytes are sent.
+When you need the final answer, or the size sent, register a hook:
+
+```odin
+_ = ono.on_answer(c, proc(r: ^ono.Request, res: ^ono.Res, data: rawptr) {
+	// The final answer, also one made by the error handler. Change it here.
+	// It does not run when the handler started a stream.
+})
+_ = ono.on_finish(c, proc(r: ^ono.Request, status: u16, body_bytes: int, data: rawptr) {
+	// Runs after the answer went to the engine.
+})
+```
+
+Hooks run in reverse order of registration. A request with no hooks pays one
+check. The built-in middleware that reads or changes an answer (`timing`,
+`zstd`) uses `on_answer` for this reason. The hook data and anything else a
+middleware keeps per request must live in `arena(c)`, which is reset after the
+answer. `Ctx` holds no pointer into itself.
+
+**Headers.** `header(c, name, value)` sets or replaces one and checks the bytes.
+A built-in whose value never changes builds a `Static_Header` once with
+`static_header(name, value, allocator)` in its prepare procedure, and sends it
+with `header_static(c, h)`. The bytes were checked at startup, and the header is
+copied as one piece. More than 16 headers work: the list grows in the request
+arena and never drops one. `add_vary(c, "Origin")` merges a `Vary` token.
+
+**Adding a built-in** takes one file, `mw_<name>.odin`, with three parts:
+
+1. `<Name>_Config`, with `skip` and a safe zero value.
+2. `<name>_prepare(cfg, env: ^Prepare_Env) -> Prepared`. It checks the settings,
+   allocates its data with `prepared_new(env, Data)` and returns a problem text
+   for a wrong setting.
+3. `<name>_run(c: ^Ctx($S), data: rawptr) -> Res`. It reads its data, does its
+   work and calls `next(c)`.
+
+Then add the config type to the `Middleware` union and one line to the `switch`
+in `mw_registry.odin`. Look at `mw_timing.odin` for the smallest example, and
+at `mw_cors.odin` for one with static headers.
+
+**Client address.** `client_address(r) -> (net.Address, bool)` returns the peer
+address. When the peer is a trusted proxy, it reads `App_Options.proxy_header`
+(`X-Forwarded-For` by default) from the right and stops at the first address
+that is not trusted. `App_Options.trusted_proxies` takes addresses, networks
+(`10.0.0.0/8`) and `unix` for a Unix socket peer. An IPv4-mapped IPv6 address
+counts as IPv4. The default is no trusted proxy, so a forged header is ignored.
+`start` returns `.Invalid` for an entry that is not an address.
 
 ## Responses, extractors and streaming
 
@@ -559,7 +674,12 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
 | `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
-| `middleware.odin` | CORS, timing and Zstd compression middlewares. |
+| `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |
+| `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
+| `mw_cors.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
+| `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing and Zstd. |
+| `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
 | `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |

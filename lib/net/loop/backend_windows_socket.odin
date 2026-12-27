@@ -135,6 +135,26 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 	return 0, .System
 }
 
+// backend_peer reads the remote address of a socket: 4 or 16 bytes in network order.
+@(require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	addr: Win_Address
+	n: i32 = size_of(addr)
+	if win.getpeername(fd.sock, &addr.storage, &n) != 0 {
+		return .Other, .System
+	}
+	switch addr.storage.ss_family {
+	case u16(win.AF_INET):
+		s_addr := transmute([4]u8)addr.v4.sin_addr.s_addr
+		copy(raw[:], s_addr[:])
+		return .Ip4, .None
+	case u16(win.AF_INET6):
+		raw^ = addr.v6.sin6_addr.s6_addr
+		return .Ip6, .None
+	}
+	return .Other, .None
+}
+
 @(require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	return win_socket_error(fd.sock)

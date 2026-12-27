@@ -26,6 +26,13 @@ Rate_Limit_Config :: struct($S: typeid) {
 }
 
 @(private)
+JWT_MIN_BUFFER :: 1024
+
+// RATE_NUMBER_BYTES is the room for one number of a rate-limit header.
+@(private)
+RATE_NUMBER_BYTES :: 24
+
+@(private)
 trim_ows :: proc(s: string) -> string {
 	start := 0
 	end := len(s)
@@ -80,25 +87,18 @@ jwt_auth_middleware :: proc(c: ^Ctx($S), cfg: Jwt_Config) -> Res {
 	if opts == (jwt.Verify_Options{}) {
 		opts = jwt.DEFAULT_VERIFY_OPTIONS
 	}
+	// The claims and the payload point into this buffer, so it lives in the request arena.
+	buf, aerr := make([]u8, max(JWT_MIN_BUFFER, len(token) * 2 + 512), c.arena)
+	if aerr != nil {
+		return Http_Error{status = 500, message = "out of memory"}
+	}
 	hdr, claims, payload_json, verr := jwt.verify_into(
 		token,
 		cfg.algorithm,
 		cfg.key,
-		c._jwt_buf[:],
+		buf,
 		opts,
 	)
-	if verr == .Buffer_Too_Small {
-		buf, aerr := make([]u8, len(token) * 2 + 512, c.arena)
-		if aerr == nil {
-			hdr, claims, payload_json, verr = jwt.verify_into(
-				token,
-				cfg.algorithm,
-				cfg.key,
-				buf,
-				opts,
-			)
-		}
-	}
 	if verr != .None {
 		return jwt_reject(c, cfg.scheme)
 	}
@@ -144,7 +144,12 @@ ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res {
 		now_ns = default_now_ns()
 	}
 	dec := keyed_allow(cfg.limiter, key, now_ns)
-	remaining := format_int_buf(c._rate_rem_buf[:], i64(dec.remaining))
+	// The header values stay in this block until the answer is sent.
+	block, aerr := make([]u8, 2 * RATE_NUMBER_BYTES, c.arena)
+	if aerr != nil {
+		return Http_Error{status = 500, message = "out of memory"}
+	}
+	remaining := format_int_buf(block[:RATE_NUMBER_BYTES], i64(dec.remaining))
 	_ = header(c, "X-RateLimit-Remaining", remaining)
 	if !dec.allowed {
 		retry_sec: i64 = 1
@@ -154,7 +159,7 @@ ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res {
 				retry_sec = 1
 			}
 		}
-		retry := format_int_buf(c._rate_rty_buf[:], retry_sec)
+		retry := format_int_buf(block[RATE_NUMBER_BYTES:], retry_sec)
 		_ = header(c, "Retry-After", retry)
 		return Http_Error{status = 429, message = "Too Many Requests"}
 	}

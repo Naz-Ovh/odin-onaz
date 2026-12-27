@@ -403,7 +403,7 @@ test_public_routes_events_timing_and_not_found :: proc(t: ^testing.T) {
 	res = raw_request(rs.port, get_req(buf[:], "/missing"))
 	expect_json_error(t, &res, 404, "not found")
 
-	preflight := "OPTIONS /api/v1/notes HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+	preflight := "OPTIONS /api/v1/notes HTTP/1.1\r\nHost: x\r\nOrigin: https://x.example\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
 	res = raw_request(rs.port, preflight)
 	expect_status(t, &res, 204)
 	allow_methods, has_methods := resp_header(&res, "Access-Control-Allow-Methods")

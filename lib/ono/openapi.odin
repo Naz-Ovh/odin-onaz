@@ -7,7 +7,7 @@ import "core:strings"
 // openapi serves the OpenAPI 3.1 document at path with GET. The document is built once when the app
 // starts (app_compile), kept in memory and sent with an ETag, so it costs other requests nothing.
 // It is made from the routes and from the text given to `describe`. mws run before the document is sent.
-openapi :: proc(a: ^App($S), path: string, info: Openapi_Info, mws: ..proc(c: ^Ctx(S)) -> Res) -> bool {
+openapi :: proc(a: ^App($S), path: string, info: Openapi_Info, mws: ..Middleware(S)) -> bool {
 	root := app_root(a)
 	if root == nil || a._bad {
 		return false

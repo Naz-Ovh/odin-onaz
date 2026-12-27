@@ -46,11 +46,11 @@ value_find :: proc "contextless" (head: ^Value_Node, id: typeid) -> (data: rawpt
 
 // set_value stores a copy of value for this request. It returns false if a value of this type is
 // already set (the first one stays) or if the request arena has no memory.
-set_value :: proc(c: ^Ctx($S), value: $T) -> bool {
-	if c == nil {
+set_value :: proc(r: ^Request, value: $T) -> bool {
+	if r == nil {
 		return false
 	}
-	data, ok := value_slot(&c._values, c.arena, typeid_of(T), size_of(T), align_of(T))
+	data, ok := value_slot(&r._values, r.arena, typeid_of(T), size_of(T), align_of(T))
 	when size_of(T) > 0 {
 		if ok {
 			(^T)(data)^ = value
@@ -60,12 +60,12 @@ set_value :: proc(c: ^Ctx($S), value: $T) -> bool {
 }
 
 // value returns the value of type T that set_value stored for this request, or false if there is none.
-value :: proc(c: ^Ctx($S), $T: typeid) -> (result: T, ok: bool) {
-	if c == nil {
+value :: proc(r: ^Request, $T: typeid) -> (result: T, ok: bool) {
+	if r == nil {
 		return {}, false
 	}
 	data: rawptr
-	if data, ok = value_find(c._values, T); ok && data != nil {
+	if data, ok = value_find(r._values, T); ok && data != nil {
 		result = (^T)(data)^
 	}
 	return result, ok
