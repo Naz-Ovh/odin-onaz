@@ -1,0 +1,22 @@
+packages:
+  - onaz:chain/evm/indexer
+  - onaz:clio
+  - onaz:crypto/bcrypt_pbkdf
+  - onaz:crypto/keccak256
+  - onaz:crypto/ripemd160
+  - onaz:crypto/slip10
+  - onaz:db
+  - onaz:download/detect/youtube/jsdecipher
+  - onaz:encoding/bcs
+  - onaz:encoding/protobuf
+  - onaz:encoding/rlp
+  - onaz:gfx/display_list
+  - onaz:net/sse
+  - onaz:ono/middleware/redis_store
+  - onaz:ono/realtime
+  - onaz:ono/upload
+  - onaz:ratelimit
+  - onaz:sdk/discord
+  - onaz:term
+  - onaz:term/widget
+  - onaz:ui/text_bridge

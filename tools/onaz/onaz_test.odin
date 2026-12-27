@@ -97,6 +97,30 @@ test_cli_helpers :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_symbol_arg_parsing :: proc(t: ^testing.T) {
+	parsed, ok := parse_symbol_args([]string{"ono.param", "--lib", "lib", "--content-dir=docs/content"}, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, len(parsed.positionals), 1)
+	if len(parsed.positionals) == 1 {
+		testing.expect_value(t, parsed.positionals[0], "ono.param")
+	}
+	testing.expect_value(t, parsed.lib_root, "lib")
+	testing.expect_value(t, parsed.content_dir, "docs/content")
+	testing.expect(t, !parsed.missing)
+	destroy_symbol_args(&parsed)
+
+	missing_args, missing_ok := parse_symbol_args([]string{"ono", "--missing"}, true)
+	testing.expect(t, missing_ok)
+	testing.expect(t, missing_args.missing)
+	destroy_symbol_args(&missing_args)
+
+	_, bad_ok := parse_symbol_args([]string{"--lib"}, false)
+	testing.expect(t, !bad_ok)
+	_, bad_flag_ok := parse_symbol_args([]string{"ono.param", "--missing"}, false)
+	testing.expect(t, !bad_flag_ok)
+}
+
+@(test)
 test_ai_example_run_reports_leak :: proc(t: ^testing.T) {
 	ai := docs_ir.Ai_Guide{
 		example = "package main\n\nmain :: proc() {\n\tp := new(int)\n\t_ = p\n}\n",

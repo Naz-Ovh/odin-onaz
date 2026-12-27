@@ -25,6 +25,9 @@ Docs commands (also available under man):
   export [--content-dir <dir>] [--json <path>]
          [--llms-dir <dir>]
   codegen [--content-dir <dir>] [--out <path>]
+  symbol <package>.<name>      Print one symbol entry read from lib/
+  symbols <package> [--missing]
+  check-symbols                Fail when checked packages lack comments
 
 Read commands accept --content-dir <dir> to load live YAML instead of the
 embedded catalog. Without it, the CLI reads no files from disk.

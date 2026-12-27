@@ -33,3 +33,7 @@
 
 /.agents/skills
 /.claude/skills
+
+# generated symbol docs (onaz docs export)
+/docs/website/static/data/symbols/
+/docs/website/static/*/symbols.txt

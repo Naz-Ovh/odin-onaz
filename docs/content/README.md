@@ -24,3 +24,51 @@ Every `ai:` block in `docs/content/packages/**/*.yaml` follows these rules:
   `wrong habit -> right way`. Keep every bullet actionable.
 - Run `just docs-validate` after editing; it validates fields, checks
   API names and import paths in `lib/`, and checks every example.
+
+## Symbol comments in code
+
+Reference entries are read from the comment above each public name in
+`lib/`. Names and signatures come from the code, so they cannot be wrong.
+Write at most five comment lines. The text before the first label is
+"Does". A comment without labels is all "Does".
+
+```odin
+// param returns the decoded value of a route parameter.
+// Fails: 400 when the route has no such parameter or its encoding is bad.
+// Memory: valid until the request ends. Copy it to keep it.
+// Use: id := ono.param(c, "id") or_return
+param :: proc(...)
+```
+
+Labels: `Fails:`, `Memory:`, `Thread:`, `Use:`, `See:`. Say what it
+does, then when it fails, then who owns the memory. A leading
+`<name> returns` becomes "Returns" in the entry.
+
+Run `onaz docs symbol ono.param` to see one entry and
+`onaz docs symbols ono --missing` to list names without a comment.
+
+## Extra facts in reference.yaml
+
+`docs/content/<library>/reference.yaml` adds groups, order and traps
+that the code comment cannot say:
+
+```yaml
+package: onaz:clio
+groups:
+  - title: Main
+    names: [parse_command]
+advanced: [lexer_init]
+internal: [helper_name]
+symbols:
+  parse_command:
+    use: "res, perr := clio.parse_command(&cmd, args)"
+    trap:
+      wrong: "..."
+      right: "..."
+      why: "..."
+```
+
+A name that is not in the code is an error. Names in no list belong to
+the "main" group. `docs/content/symbols-checked.yaml` lists the
+packages where every public name needs a comment; `just docs-validate`
+runs `onaz docs check-symbols` and fails when one is missing.

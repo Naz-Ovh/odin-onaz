@@ -511,7 +511,7 @@ cmd_export :: proc(args: []string) -> int {
 		docs_ir.load_error_destroy(&perr)
 		return 1
 	}
-	return 0
+	return export_generated_symbols(opts.content_dir, llms_dir)
 }
 
 @(require_results)
@@ -536,7 +536,7 @@ cmd_check_examples :: proc(args: []string) -> int {
 }
 
 print_docs_help :: proc() {
-	fmt.println("usage: onaz docs [index|details|pkg|packages|search|llms.txt|llms-full.txt|validate|check-examples|export|codegen] [args...]")
+	fmt.println("usage: onaz docs [index|details|pkg|packages|search|llms.txt|llms-full.txt|validate|check-examples|export|codegen|symbol|symbols|check-symbols] [args...]")
 	fmt.println("       onaz man is an alias for onaz docs")
 	fmt.println("Read commands accept --content-dir <dir> to load live YAML instead of the embedded catalog.")
 }
@@ -570,6 +570,12 @@ run_docs :: proc(args: []string) -> int {
 		return cmd_export(rest)
 	case "codegen":
 		return cmd_codegen(rest)
+	case "symbol":
+		return cmd_symbol(rest)
+	case "symbols":
+		return cmd_symbols(rest)
+	case "check-symbols":
+		return cmd_check_symbols(rest)
 	case "help", "--help", "-h":
 		print_docs_help()
 		return 0

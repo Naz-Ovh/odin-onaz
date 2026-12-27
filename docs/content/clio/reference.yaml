@@ -1,0 +1,24 @@
+package: onaz:clio
+groups:
+  - title: Main
+    names:
+      - parse_command
+      - parse_command_into
+      - bind_args
+      - write_help
+      - Command
+      - Flag
+      - Positional
+      - Match_Result
+advanced:
+  - lexer_init
+  - lexer_next
+  - lexer_take_value
+  - write_completions
+symbols:
+  parse_command:
+    use: "res, perr := clio.parse_command(&cmd, args)"
+    trap:
+      wrong: "res := clio.parse_command(&cmd, args)"
+      right: "res, perr := clio.parse_command(&cmd, args)"
+      why: "Parse_Error tells whether parsing failed. An unchecked result is empty."

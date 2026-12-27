@@ -104,6 +104,7 @@ build-onaz:
 docs-validate: build-onaz
     ./{{ onaz_bin }} docs validate
     ./{{ onaz_bin }} docs check-examples
+    ./{{ onaz_bin }} docs check-symbols
 
 # Compile every package's AI guide example
 docs-check-examples: build-onaz
