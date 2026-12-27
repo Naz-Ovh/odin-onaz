@@ -4,6 +4,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import metrics_core "onaz:ono/middleware/metrics"
 
 // METRICS_DEFAULT_PATH is where the metrics middleware answers when path is empty.
 METRICS_DEFAULT_PATH :: "/metrics"
@@ -33,13 +34,13 @@ Metrics_Data :: struct {
 	loop_slot:    int,
 	name_prefix:  string,
 	buckets:      []f64,
-	table:        Metrics_Table, // Made by metrics_label at startup.
+	table:        metrics_core.Table, // Made by metrics_label at startup.
 }
 
 @(private)
 Metrics_Loop_State :: struct {
-	table: ^Metrics_Table,
-	shard: ^Metrics_Shard,
+	table: ^metrics_core.Table,
+	shard: ^metrics_core.Shard,
 }
 
 @(private)
@@ -83,7 +84,7 @@ metrics_prepare :: proc(cfg: Metrics_Config, env: ^Prepare_Env) -> Prepared {
 		local_buckets := METRICS_DEFAULT_BUCKETS
 		buckets = local_buckets[:]
 	}
-	if problem := metrics_validate(1, buckets, cfg.name_prefix); len(problem) > 0 {
+	if problem := metrics_core.validate(1, buckets, cfg.name_prefix); len(problem) > 0 {
 		return Prepared{problem = problem}
 	}
 	prefix, prefix_err := strings.clone(cfg.name_prefix, env.allocator)
@@ -142,7 +143,7 @@ metrics_prepare :: proc(cfg: Metrics_Config, env: ^Prepare_Env) -> Prepared {
 @(private)
 metrics_label :: proc(data: rawptr, patterns: []string, allocator: mem.Allocator) -> (problem: string) {
 	d := (^Metrics_Data)(data)
-	return metrics_table_init(&d.table, patterns, d.buckets, d.name_prefix, allocator)
+	return metrics_core.table_init(&d.table, patterns, d.buckets, d.name_prefix, allocator)
 }
 
 @(private)
@@ -152,7 +153,7 @@ metrics_make :: proc(data: rawptr, allocator: mem.Allocator) -> rawptr {
 	if err != nil {
 		return nil
 	}
-	shard := metrics_open_shard(&d.table, allocator)
+	shard := metrics_core.open_shard(&d.table, allocator)
 	if shard == nil {
 		free(state, allocator)
 		return nil
@@ -166,7 +167,7 @@ metrics_make :: proc(data: rawptr, allocator: mem.Allocator) -> rawptr {
 metrics_destroy_state :: proc(data, state: rawptr, allocator: mem.Allocator) {
 	_ = data
 	s := (^Metrics_Loop_State)(state)
-	metrics_close_shard(s.table, s.shard, allocator)
+	metrics_core.close_shard(s.table, s.shard, allocator)
 	free(s, allocator)
 }
 
@@ -190,7 +191,7 @@ metrics_serve :: proc(c: ^Ctx($S), d: ^Metrics_Data) -> Res {
 		return Http_Error{status = 500, message = "metrics not ready"}
 	}
 	out := make([dynamic]u8, 0, 4096, c.arena)
-	if !metrics_write(&d.table, &out) {
+	if !metrics_core.write(&d.table, &out) {
 		return Http_Error{status = 500, message = "metrics write failed"}
 	}
 	return bytes(200, "text/plain; version=0.0.4; charset=utf-8", out[:])
@@ -221,7 +222,7 @@ metrics_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 	req.hook.finish = metrics_finish
 	req.hook.data = req
 	hook_link(c, &req.hook)
-	metrics_begin_shard(state.shard)
+	metrics_core.begin_shard(state.shard)
 	return next(c)
 }
 
@@ -237,5 +238,5 @@ metrics_finish :: proc(r: ^Request, status: u16, body_bytes: int, data: rawptr) 
 	if r._pattern != nil {
 		route = r._pattern.series
 	}
-	metrics_end_shard(state.table, state.shard, route, r.method, status, duration, i64(body_bytes))
+	metrics_core.end_shard(state.table, state.shard, route, r.method, status, duration, i64(body_bytes))
 }

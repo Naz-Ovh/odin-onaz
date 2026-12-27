@@ -20,7 +20,7 @@ A rule is a small regular expression for one segment: literals, `.`, classes (`[
 `\d \w`, groups `( )` with `|`, and `+ * ? {m} {m,n}`. Any other special byte needs a backslash.
 It has no anchors and no back references.
 Rule text, number of states and repeat counts have limits (`MAX_RULE_LEN` and the others in
-`router_rule.odin`); a rule over a limit is refused when the pattern is added.
+`lib/ono/router/router_rule.odin`); a rule over a limit is refused when the pattern is added.
 
 ## Match rules
 
@@ -121,17 +121,17 @@ it returns. An app with host views has one router and one block for each host.
 - Bounds checks stay on for slices. Turning them off in the search gained under 2%, inside the
   noise of the benchmark, so it was not done. The search also reads through raw pointers (the
   path, the node text, the first bytes of the children, the rule tables). `tables_check`
-  (`router_check.odin`) proves at compile time that every index and offset it follows is in range,
+  (`lib/ono/router/router_check.odin`) proves at compile time that every index and offset it follows is in range,
   that every rule table has whole rows and no move leaves it, and that the padding after the text
   and first-byte tables exists. If it finds one that is not, compile fails and `compiled` stays
   false.
 
 ## Tests and speed
 
-`odin test lib/ono` runs two random comparisons with plain reference matchers: `router_ref_test.odin`
-(static, `:param`, `*`) and `router_ref_ext_test.odin` (rules, middle `*`, optional parameters, a
+`odin test lib/ono/router` runs two random comparisons with plain reference matchers: `lib/ono/router/router_ref_test.odin`
+(static, `:param`, `*`) and `lib/ono/router/router_ref_ext_test.odin` (rules, middle `*`, optional parameters, a
 trailing slash that is ignored, custom methods and `all`). A failing seed is printed with the
-table. `router_check_test.odin` damages tables and expects `tables_check` to refuse them. The app
+table. `lib/ono/router/router_check_test.odin` damages tables and expects `tables_check` to refuse them. The app
 tests (`app_routing_test.odin`, `app_host_test.odin`) send real requests.
 
 `tools/bench_ono` has the `router-` cases, among them `router-github-130-*` and the cases for a

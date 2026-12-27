@@ -91,3 +91,5 @@ All are noted for `app_error` with the method and pattern, and `start` returns `
 | unknown security name | start (or `openapi_json`) |
 | route described twice, id used twice, bad method or pattern, parameter not in the pattern, rule with a target, two answers of one status | `describe` |
 | `openapi` called twice, path with parameters, bad security name | `openapi` |
+
+The document builder lives in `lib/ono/middleware/openapi/`. App registration and serving stay in `lib/ono/openapi.odin` and `lib/ono/openapi_describe.odin`.

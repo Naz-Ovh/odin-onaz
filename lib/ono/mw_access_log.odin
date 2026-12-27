@@ -4,6 +4,7 @@ import "core:mem"
 import "core:net"
 import "core:os"
 import "core:time"
+import log_core "onaz:ono/middleware/access_log"
 
 // ACCESS_LOG_DEFAULT_FIELDS is what an empty fields bit set means: the common request facts.
 ACCESS_LOG_DEFAULT_FIELDS :: Log_Fields{.Time, .Method, .Path, .Status, .Bytes, .Duration, .Address}
@@ -37,7 +38,7 @@ Access_Log_Data :: struct {
 
 @(private)
 Access_Log_State :: struct {
-	buffer: Log_Buffer,
+	buffer: log_core.Log_Buffer,
 }
 
 @(private)
@@ -109,7 +110,7 @@ access_log_make :: proc(data: rawptr, allocator: mem.Allocator) -> rawptr {
 	if err != nil {
 		return nil
 	}
-	if !log_buffer_init(&state.buffer, ACCESS_LOG_BUFFER_BYTES, d.format, d.fields, d.output, allocator) {
+	if !log_core.log_buffer_init(&state.buffer, ACCESS_LOG_BUFFER_BYTES, d.format, d.fields, d.output, allocator) {
 		free(state, allocator)
 		return nil
 	}
@@ -120,14 +121,14 @@ access_log_make :: proc(data: rawptr, allocator: mem.Allocator) -> rawptr {
 access_log_sweep :: proc(data, state: rawptr) {
 	_ = data
 	s := (^Access_Log_State)(state)
-	log_buffer_flush(&s.buffer)
+	log_core.log_buffer_flush(&s.buffer)
 }
 
 @(private)
 access_log_destroy :: proc(data, state: rawptr, allocator: mem.Allocator) {
 	_ = data
 	s := (^Access_Log_State)(state)
-	log_buffer_destroy(&s.buffer)
+	log_core.log_buffer_destroy(&s.buffer)
 	free(s, allocator)
 }
 
@@ -168,7 +169,7 @@ access_log_finish :: proc(r: ^Request, status: u16, body_bytes: int, data: rawpt
 			return
 		}
 	}
-	rec: Log_Record
+	rec: log_core.Log_Record
 	rec.status = status
 	rec.body_bytes = i64(body_bytes)
 	rec.duration_ns = duration
@@ -197,5 +198,5 @@ access_log_finish :: proc(r: ^Request, status: u16, body_bytes: int, data: rawpt
 	if state == nil {
 		return
 	}
-	log_buffer_add(&state.buffer, &rec)
+	log_core.log_buffer_add(&state.buffer, &rec)
 }

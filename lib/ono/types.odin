@@ -38,11 +38,6 @@ Res :: union {
 	Http_Error,
 }
 
-Param :: struct {
-	key:   string,
-	value: string,
-}
-
 Header_Pair :: struct {
 	name:  string,
 	value: string,
@@ -58,8 +53,6 @@ Cookie :: struct {
 	secure:    bool,
 	same_site: string,
 }
-
-MAX_PARAMS :: 8
 
 // INLINE_RESP_HEADERS is how many response headers a request holds in its own context. More go to the arena.
 @(private)

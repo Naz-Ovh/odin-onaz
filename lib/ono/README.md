@@ -1725,15 +1725,15 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | File | Purpose |
 | --- | --- |
 | `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
-| `router.odin` | Router API: add, compile, match, 404/405 Allow, HEAD fallback. |
-| `router_method.odin` | Method bits: standard, custom names and `all`; the `Allow` text. |
-| `router_pattern.odin`, `router_build.odin` | Pattern check and tokens; the prefix tree built at compile time. |
-| `router_rule.odin`, `router_rule_dfa.odin` | Rules: the regular expression parser and the state table that matches a segment. |
+| `router/router.odin` | Router API: add, compile, match, 404/405 Allow, HEAD fallback. |
+| `router/router_method.odin` | Method bits: standard, custom names and `all`; the `Allow` text. |
+| `router/router_pattern.odin`, `router/router_build.odin` | Pattern check and tokens; the prefix tree built at compile time. |
+| `router/router_rule.odin`, `router/router_rule_dfa.odin` | Rules: the regular expression parser and the state table that matches a segment. |
 | `app_routes.odin`, `app_compile.odin` | `get`, `all`, `on` and the others, `app_error`; the compile of the chains and routers. |
 | `host.odin`, `fallback.odin`, `url_for.odin`, `values.odin` | Host views, group middleware for 404 and 405, named routes, request values. |
-| `router_flatten.odin`, `router_static.odin`, `router_compile.odin` | Flat tables of the tree, the whole-path hash table, one block with carved tables. |
-| `router_check.odin` | Compile-time proof that every table index is in range. |
-| `router_search.odin`, `router_search_full.odin`, `router_scan.odin`, `router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
+| `router/router_flatten.odin`, `router/router_static.odin`, `router/router_compile.odin` | Flat tables of the tree, the whole-path hash table, one block with carved tables. |
+| `router/router_check.odin` | Compile-time proof that every table index is in range. |
+| `router/router_search.odin`, `router/router_search_full.odin`, `router/router_scan.odin`, `router/router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
 | `mount.odin`, `mount_compile.odin`, `mount_run.odin` | Mounted apps: setup checks, flattened routes and fallbacks, and the typed request bridge. |
@@ -1754,7 +1754,8 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |
 | `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
 | `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
-| `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
+| `middleware/access_log/`, `middleware/metrics/` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
+| `middleware/openapi/` | OpenAPI document construction; `openapi.odin` and `openapi_describe.odin` register and serve it. |
 | `mw_access_log.odin`, `mw_body_limit.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_rate.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
 | `mw_compress.odin`, `mw_compress_negotiate.odin`, `mw_compress_loop.odin` | Compression settings, negotiation, media types and the compressors of each loop. |
 | `mw_cache.odin`, `mw_cache_store.odin`, `mw_cache_response.odin` | Response cache, per-loop flat store, purge log and saved answers. |
@@ -1769,11 +1770,11 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `batteries.odin` | Rate limiting, multipart form and SSE helpers, bearer token parsing. |
 | `mw_basic_test.odin`, `mw_bearer_test.odin`, `mw_jwt_test.odin` | Login middleware, wrong settings, skip, rotation and stack lifetime tests. |
 | `mw_session_test.odin`, `mw_session_cookie_test.odin`, `mw_session_memory_test.odin`, `mw_session_reset_test.odin` | Session stores, cookie cipher, limits, sweep, mounted apps, multi-loop and reset-after-destroy tests. |
-| `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
-| `router_edge_test.odin`, `router_limits_test.odin`, `router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
-| `router_ref_test.odin`, `router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
-| `router_ref_ext_test.odin`, `router_random_ext_test.odin` | The same for rules, middle `*`, optional parameters, ignored slashes, custom methods and `all`. |
-| `router_methods_test.odin`, `router_rule_test.odin`, `router_routing_test.odin`, `router_check_test.odin` | Methods and `all`, the rule engine, the order of the new pattern kinds, damaged tables. |
+| `router/router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
+| `router/router_edge_test.odin`, `router/router_limits_test.odin`, `router/router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
+| `router/router_ref_test.odin`, `router/router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
+| `router/router_ref_ext_test.odin`, `router/router_random_ext_test.odin` | The same for rules, middle `*`, optional parameters, ignored slashes, custom methods and `all`. |
+| `router/router_methods_test.odin`, `router/router_rule_test.odin`, `router/router_routing_test.odin`, `router/router_check_test.odin` | Methods and `all`, the rule engine, the order of the new pattern kinds, damaged tables. |
 | `app_routing_test.odin`, `app_host_test.odin` | End-to-end: `all`, `on`, optional parameters, rules, names, values, registration problems, host views, group middleware on 404 and 405. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
