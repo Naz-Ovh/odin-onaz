@@ -372,6 +372,66 @@ main :: proc() {
 }
 ```
 
+## OpenAPI document
+
+`describe` adds text to a route, and `openapi` serves an OpenAPI 3.1 document at a path. The
+schemas come from the same `valo` rules the server checks with. The document is built once when the
+app starts, kept in memory and sent with an `ETag` (`304` when the client has it), so it costs other
+requests nothing. Details: [`docs/feature/ono-openapi.md`](../../docs/feature/ono-openapi.md).
+
+```odin
+import "onaz:ono"
+import v "onaz:valo"
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+
+	ono.get(&app, "/users", list_users)
+	ono.post(&app, "/users", create_user)
+	ono.get(&app, "/users/:id{[0-9]+}", get_user)
+
+	// One rule list serves two jobs: the handler checks with it (it may bind targets and live on
+	// the stack), and `describe` copies what it needs. Rules for the document have no targets:
+	// use `v.str("name", ...)`, not `v.field_str("name", &name, ...)`.
+	user_in := []v.Field{
+		v.str("name", .Required, v.min(3), v.max(64)),
+		v.str("email", .Required, .Email),
+	}
+	user_out := []v.Field{v.u64_rule("id", .Required), v.str("name", .Required)}
+
+	ono.describe(&app, "GET", "/users", ono.Route_Doc{
+		summary = "List users", id = "listUsers", tags = {"users"},
+		query = {v.int_rule("page", v.min(1))},
+		answers = {{status = 200, body = user_out, list = true}},
+		security = {"bearer"},
+	})
+	ono.describe(&app, "POST", "/users", ono.Route_Doc{
+		summary = "Create a user", id = "createUser", tags = {"users"},
+		body = user_in,
+		answers = {{status = 201, body = user_out}},
+		security = {"bearer"},
+	})
+	ono.describe(&app, "GET", "/users/:id{[0-9]+}", ono.Route_Doc{
+		summary = "Read a user", id = "getUser", tags = {"users"},
+		params = {v.u64_rule("id", v.min_u64(1))},
+		answers = {{status = 200, body = user_out}, {status = 404}},
+	})
+
+	security := []ono.Security_Doc{{name = "bearer", kind = .Bearer, bearer_format = "JWT"}}
+	ono.openapi(&app, "/openapi.json", {title = "Users", version = "1.0.0", security = security})
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	// A route that does not exist, a route described twice, a repeated id or an unknown
+	// security name makes start return .Invalid; ono.app_error(&app) says why.
+	_ = rs
+	_ = err
+}
+```
+
+`openapi_json(&app, info)` returns the same text for a file or a test. A complete document of an
+example app is made by `test_openapi_example` in `openapi_test.odin`.
+
 ## How route lookup works
 
 `router_compile` turns the routes into flat tables in one memory block.

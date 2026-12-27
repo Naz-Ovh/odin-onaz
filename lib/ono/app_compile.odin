@@ -137,6 +137,7 @@ app_compile :: proc(a: ^App($S)) {
 		host.router.ignore_slash = root.router.ignore_slash
 		router_compile(&host.router)
 	}
+	ok = openapi_compile(root) && ok
 	root.compile_failed = !ok
 	root.compiled = true
 }

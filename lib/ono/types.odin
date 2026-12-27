@@ -203,6 +203,7 @@ App :: struct($State: typeid) {
 	hosts:                      [dynamic]Host_Record(State),
 	fallbacks:                  []Fallback_Group(State),
 	named:                      [dynamic]Named_Route,
+	_docs:                      ^Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
 	_error_len:                 int,
 	compiled:                   bool,
