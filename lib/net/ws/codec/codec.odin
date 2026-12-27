@@ -340,6 +340,16 @@ finish_frame :: proc(c: ^Codec) -> (Event, Error) {
 	return complete_message(c)
 }
 
+// unmask_data removes the mask of a whole data payload; false means a text that is not UTF-8.
+@(private, require_results)
+unmask_data :: #force_inline proc(payload: []u8, key: [4]u8, kind: Message_Kind) -> bool {
+	if kind == .Text {
+		return unmask_validate_text(payload, key)
+	}
+	mask_apply(payload, key, 0)
+	return true
+}
+
 // feed absorbs one chunk of the stream. See the file header for the
 // consumed/Need_More contract. data must be mutable: masked payloads
 // are unmasked in place.
@@ -354,41 +364,10 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 	// fragmented, compressed and partial frames fall through to the
 	// general state machine below.
 	if c.state == .Header && c.hdr_have == 0 && len(data) >= 2 {
-		// Ultra-fast common case: server reading a whole masked,
-		// unfragmented, uncompressed data frame with a 2- or 4-byte
-		// length header already in the receive buffer. Decode the few
-		// header bytes directly, unmask the payload in place and return
-		// the zero-copy Message without building a header struct. Every
-		// other shape falls through to the general decoder below.
+		// Common case: a server reading a frame that arrived whole.
 		if c.role == .Server && !c.frag_active {
-			b0 := data[0]
-			b1 := data[1]
-			op := b0 & 0x0f
-			if (b0 & 0xf0) == 0x80 && (b1 & 0x80) != 0 && (op == 1 || op == 2) {
-				kind := Message_Kind.Text if op == 1 else Message_Kind.Binary
-				len7 := int(b1 & 0x7f)
-				if len7 <= 125 {
-					if len(data) >= 6 + len7 && len7 <= c.max_message {
-						payload := data[6:6 + len7]
-						if len7 > 0 {
-							mask_apply(payload, [4]u8{data[2], data[3], data[4], data[5]}, 0)
-						}
-						if kind == .Text && !utf8_validate(payload) {
-							return 6 + len7, nil, .UTF8
-						}
-						return 6 + len7, Message{kind = kind, data = payload}, .None
-					}
-				} else if len7 == 126 && len(data) >= 4 {
-					plen := (int(data[2]) << 8) | int(data[3])
-					if plen >= 126 && plen <= c.max_message && len(data) >= 8 + plen {
-						payload := data[8:8 + plen]
-						mask_apply(payload, [4]u8{data[4], data[5], data[6], data[7]}, 0)
-						if kind == .Text && !utf8_validate(payload) {
-							return 8 + plen, nil, .UTF8
-						}
-						return 8 + plen, Message{kind = kind, data = payload}, .None
-					}
-				}
+			if n, wev, werr := decode_whole(data, c.max_message); n > 0 {
+				return n, wev, werr
 			}
 		}
 		hdr, hlen, herr := frame_header_decode(data)
@@ -401,11 +380,12 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 			is_data := hdr.opcode == .Text || hdr.opcode == .Binary
 			if is_data && hdr.fin && !hdr.rsv1 && !c.frag_active && fits {
 				payload := data[hlen:hlen + plen]
-				if hdr.masked && plen > 0 {
-					mask_apply(payload, hdr.mask_key, 0)
-				}
 				kind := Message_Kind.Text if hdr.opcode == .Text else Message_Kind.Binary
-				if kind == .Text && !utf8_validate(payload) {
+				if hdr.masked {
+					if !unmask_data(payload, hdr.mask_key, kind) {
+						return hlen + plen, nil, .UTF8
+					}
+				} else if kind == .Text && !utf8_validate(payload) {
 					return hlen + plen, nil, .UTF8
 				}
 				return hlen + plen, Message{kind = kind, data = payload}, .None
@@ -453,12 +433,15 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 	// Zero-copy fast path: whole unfragmented plain data frame here.
 	if is_data && c.hdr.fin && !c.hdr.rsv1 && !c.frag_active && plen > 0 && len(data) >= plen {
 		payload := data[:plen]
-		if c.hdr.masked {
-			mask_apply(payload, c.hdr.mask_key, 0)
-		}
 		kind := Message_Kind.Text if c.hdr.opcode == .Text else Message_Kind.Binary
+		valid := true
+		if c.hdr.masked {
+			valid = unmask_data(payload, c.hdr.mask_key, kind)
+		} else if kind == .Text {
+			valid = utf8_validate(payload)
+		}
 		reset_header(c)
-		if kind == .Text && !utf8_validate(payload) {
+		if !valid {
 			return consumed + plen, nil, .UTF8
 		}
 		return consumed + plen, Message{kind = kind, data = payload}, .None

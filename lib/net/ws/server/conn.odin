@@ -46,8 +46,8 @@ conn_handshake_max :: #force_inline proc(c: ^Conn) -> int {
 	if c.server != nil {
 		return c.server.opts.handshake_max_bytes
 	}
-	if c.ext != nil {
-		return c.ext.handshake_max
+	if c.ext != nil && c.ext.client != nil {
+		return c.ext.client.handshake_max
 	}
 	return DEFAULT_HANDSHAKE_MAX
 }
@@ -56,8 +56,8 @@ conn_close_timeout :: #force_inline proc(c: ^Conn) -> int {
 	if c.server != nil {
 		return c.server.opts.close_timeout_secs
 	}
-	if c.ext != nil {
-		return c.ext.close_timeout_secs
+	if c.ext != nil && c.ext.client != nil {
+		return c.ext.client.close_timeout_secs
 	}
 	return DEFAULT_CLOSE_TIMEOUT_SECS
 }
@@ -94,30 +94,6 @@ ensure_ext :: proc(c: ^Conn) -> bool {
 	return true
 }
 
-// ensure_codec lazily initializes the codec inside c.ext (no heap work
-// for a plain codec_init). Server connections without a negotiated
-// extension initialize it on their first received chunk.
-@(require_results)
-ensure_codec :: proc(c: ^Conn) -> bool {
-	if !ensure_ext(c) {
-		return false
-	}
-	e := c.ext
-	if e.codec_initialized {
-		return true
-	}
-	max_message := c.ext.max_payload
-	if c.server != nil {
-		max_message = c.max_payload
-	}
-	copts := wc.Options{max_message = max_message}
-	if cerr := wc.codec_init(&e.codec, c.role, copts, e.allocator); cerr != .None {
-		return false
-	}
-	e.codec_initialized = true
-	return true
-}
-
 // release_ext frees every resource in c.ext and the extension itself.
 release_ext :: proc(c: ^Conn) {
 	e := c.ext
@@ -125,53 +101,59 @@ release_ext :: proc(c: ^Conn) {
 		return
 	}
 	a := e.allocator
-	if c.handlers == &e.handlers {
-		c.handlers = nil
-	}
-	if e.codec_initialized {
-		wc.codec_destroy(&e.codec)
-	}
+	codec_free(e.codec)
 	delete(e.hs_buf, a)
 	delete(e.pending, a)
-	delete(e.enc_scratch, a)
-	delete(e.send_batch, a)
 	delete(e.pub_queue, a)
-	free_string(e.host, a)
-	free_string(e.path, a)
 	free_string(e.selected_sp, a)
-	for sp in e.offered_sp {
-		free_string(sp, a)
-	}
-	delete(e.offered_sp, a)
-	for h in e.offered_hdr {
-		free_string(h.name, a)
-		free_string(h.value, a)
-	}
-	delete(e.offered_hdr, a)
 	for sub in e.subs {
 		free_string(sub, a)
 	}
 	delete(e.subs, a)
+	release_client_state(c)
 	free(e, a)
 	c.ext = nil
 }
 
-// maybe_release_idle_ext drops a server connection's extension after
-// its handshake when nothing in it is still live: no negotiated
-// deflate/subprotocol, no leftover codec, send buffer, subscription or
-// queued publication. The Conn core stays valid and re-allocates the
-// extension lazily on the next data/send/subscribe.
+// release_client_state frees what connect cloned.
+release_client_state :: proc(c: ^Conn) {
+	e := c.ext
+	s := e.client
+	if s == nil {
+		return
+	}
+	a := e.allocator
+	if c.handlers == &s.handlers {
+		c.handlers = nil
+	}
+	free_string(s.host, a)
+	free_string(s.path, a)
+	for sp in s.offered_sp {
+		free_string(sp, a)
+	}
+	delete(s.offered_sp, a)
+	for h in s.offered_hdr {
+		free_string(h.name, a)
+		free_string(h.value, a)
+	}
+	delete(s.offered_hdr, a)
+	free(s, a)
+	e.client = nil
+}
+
+// maybe_release_idle_ext drops a server connection's extension when nothing in it is in use:
+// no codec, subprotocol, waiting bytes, subscription or queued publication. The next use
+// allocates it again.
 maybe_release_idle_ext :: proc(c: ^Conn) {
-	if c.role != .Server || c.deflate_on {
+	if c.role != .Server || c.deflate_on || c.cleaned {
 		return
 	}
 	e := c.ext
 	if e == nil {
 		return
 	}
-	if e.codec_initialized || e.pending != nil || e.enc_scratch != nil ||
-	   e.send_batch != nil || e.pub_queue != nil || len(e.subs) > 0 ||
-	   len(e.selected_sp) > 0 || e.batch_active || len(e.hs_key) > 0 {
+	if e.codec != nil || e.pending != nil || e.pub_queue != nil || e.pub_queue_len > 0 || len(e.subs) > 0 ||
+	   len(e.selected_sp) > 0 || e.frag_send_active {
 		return
 	}
 	release_ext(c)
@@ -269,36 +251,65 @@ fail_with_code :: proc(c: ^Conn, code: u16) {
 	}
 }
 
-// process_feed runs the codec over one received chunk, in place.
+// process_feed handles one received chunk. The answers it produces (echoes, pongs, close
+// replies) are gathered in the batch of the loop and written when the chunk is done.
 process_feed :: proc(c: ^Conn, data: []u8) {
-	if !ensure_codec(c) {
-		fail_with_code(c, 1011)
-		return
+	hub := conn_hub(c)
+	outer: ^Conn
+	if hub != nil {
+		// A handler may adopt a connection, which reads that one inside this chunk.
+		outer = hub.buffers.batch_owner
+		if outer != nil && outer != c {
+			_ = flush_batch(outer)
+		}
+		hub.buffers.batch_owner = c
+		hub.buffers.batch_queued = -1
 	}
-	// Batch all writes produced while consuming this receive chunk
-	// (echo responses, pongs, close replies) into one buffer and hand
-	// it to the loop once at the chunk boundary; a large backlog
-	// flushes earlier at BATCH_FLUSH_LIMIT.
-	e := c.ext
-	h := conn_handlers(c)
-	e.batch_active = true
-	e.batch_wrote_loop = false
-	defer {
-		e.batch_active = false
-		if e.send_batch_len > 0 {
-			if !c.cleaned {
-				_ = flush_batch(c)
-			} else {
-				e.send_batch_len = 0
-			}
+	feed_frames(c, data)
+	if hub != nil {
+		if !c.cleaned {
+			_ = flush_batch(c)
+		} else {
+			hub.buffers.batch_len = 0
+		}
+		hub.buffers.batch_owner = outer
+		hub.buffers.batch_queued = -1
+	}
+	if !c.cleaned {
+		release_idle_codec(c)
+	}
+}
+
+// next_event decodes the next frame of data. A server connection between messages needs no
+// codec for a frame that arrived whole.
+@(require_results)
+next_event :: #force_inline proc(c: ^Conn, data: []u8) -> (consumed: int, ev: wc.Event, err: wc.Error) {
+	codec := conn_codec(c)
+	if c.role == .Server && !c.deflate_on && (codec == nil || wc.codec_idle(codec)) {
+		consumed, ev, err = wc.decode_whole(data, c.max_payload)
+		if consumed > 0 {
+			return
 		}
 	}
+	if codec == nil {
+		made, ok := ensure_codec(c)
+		if !ok {
+			return 0, nil, .Out_Of_Memory
+		}
+		codec = made
+	}
+	return wc.feed(codec, data)
+}
+
+// feed_frames runs the frames of one chunk, unmasking them in place.
+feed_frames :: proc(c: ^Conn, data: []u8) {
+	h := conn_handlers(c)
 	off := 0
 	for off < len(data) {
 		if c.cleaned || c.dead {
 			return
 		}
-		consumed, ev, err := wc.feed(&e.codec, data[off:])
+		consumed, ev, err := next_event(c, data[off:])
 		off += consumed
 		if err != .None && err != .Need_More {
 			fail_with_code(c, codec_fail_code(err))
@@ -342,9 +353,12 @@ process_feed :: proc(c: ^Conn, data: []u8) {
 			}
 			_ = flush_batch(c)
 			notify_close(c, e.code, e.reason)
-			if c.ext != nil && len(c.ext.pending) - c.ext.pending_start == 0 && !c.cleaned {
+			if c.cleaned {
+				return
+			}
+			if c.ext == nil || len(c.ext.pending) - c.ext.pending_start == 0 {
 				_ = loop.shutdown(c.loop_ptr, c.sock)
-			} else if !c.cleaned {
+			} else {
 				arm_timer(c, .Close, conn_close_timeout(c))
 			}
 			return
@@ -407,6 +421,9 @@ hook_data :: proc(l: ^loop.Loop, s: loop.Socket, data: []u8) {
 	if c.state == .Open || c.state == .Closing {
 		if c.codec_ready {
 			process_feed(c, data)
+			if c.ext != nil {
+				maybe_release_idle_ext(c)
+			}
 		}
 		return
 	}
@@ -566,9 +583,9 @@ cleanup_conn :: proc(c: ^Conn, notify_code: u16, reason: []u8) {
 		}
 	}
 	if c.codec_ready {
-		if c.ext != nil && c.ext.codec_initialized {
-			wc.codec_destroy(&c.ext.codec)
-			c.ext.codec_initialized = false
+		if c.ext != nil {
+			codec_free(c.ext.codec)
+			c.ext.codec = nil
 		}
 		c.codec_ready = false
 	}

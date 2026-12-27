@@ -1,8 +1,7 @@
 package ws_server
 
-// Send path shared by both roles: codec encoding into a reusable
-// scratch buffer, loop writes, overflow buffering past loop
-// backpressure, and the public send/end API.
+// Send path shared by both roles: frame encoding, loop writes, the batch of the chunk being
+// read (see buffers.odin), overflow buffering past loop backpressure, and the send/end API.
 //
 // Backpressure model: buffered_amount is exact — net/loop's
 // queued_bytes (bounded queue plus cork) plus this package's
@@ -16,139 +15,29 @@ import "base:intrinsics"
 import loop "onaz:net/loop"
 import wc "onaz:net/ws/codec"
 
-// SMALL_SEND_FRAME is the largest payload assembled with its header in
-// one stack buffer; larger uncompressed server frames write the header
-// separately so the loop can scatter to the payload without copying.
-SMALL_SEND_FRAME :: 2048
-
-// BATCH_FLUSH_LIMIT bounds the per-connection output batch buffer: a
-// single received chunk that would accumulate more response bytes than
-// this flushes mid-chunk (still preserving frame order) until the next
-// loop write. Kept below 16 KiB (including the largest small-frame
-// overshoot) so batched flushes take the loop's single-syscall send
-// path rather than its >=16 KiB writev/SIGPIPE-guard path.
-BATCH_FLUSH_LIMIT :: 12 * 1024
+pending_bytes :: #force_inline proc(c: ^Conn) -> int {
+	if c.ext == nil {
+		return 0
+	}
+	return len(c.ext.pending) - c.ext.pending_start
+}
 
 // buffered_amount returns the exact bytes accepted for sending but
 // not yet reached the kernel: net/loop queued bytes (queue plus
-// cork) plus this package's overflow buffer. If a receive-chunk batch
-// is pending it is flushed to the loop first so the amount includes it
-// and the loop view stays in sync.
+// cork) plus this package's overflow buffer. A pending batch of the
+// chunk being read is written first, so the amount includes it.
 buffered_amount :: proc(c: ^Conn) -> int {
 	if c == nil {
 		return 0
 	}
-	n := 0
-	if e := c.ext; e != nil {
-		if e.batch_active && e.send_batch_len > 0 {
-			_ = flush_batch(c)
-		}
-		n = len(e.pending) - e.pending_start
-		if n < 0 {
-			n = 0
-		}
-	}
-	return loop.queued_bytes(c.loop_ptr, c.sock) + n
+	_ = flush_batch(c)
+	return loop.queued_bytes(c.loop_ptr, c.sock) + pending_bytes(c)
 }
 
-// grow_send_batch ensures c.ext.send_batch holds at least need bytes.
-@(require_results)
-grow_send_batch_slow :: proc(c: ^Conn, need: int) -> bool {
-	e := c.ext
-	new_cap := max(4096, len(e.send_batch) * 2)
-	for new_cap < need {
-		if new_cap > max(int) / 2 {
-			new_cap = need
-			break
-		}
-		new_cap *= 2
-	}
-	grown, aerr := make([]u8, new_cap, conn_allocator(c))
-	if aerr != nil {
-		return false
-	}
-	if e.send_batch_len > 0 {
-		copy(grown[:e.send_batch_len], e.send_batch[:e.send_batch_len])
-	}
-	delete(e.send_batch, conn_allocator(c))
-	e.send_batch = grown
-	return true
-}
-
-@(require_results)
-grow_send_batch :: #force_inline proc(c: ^Conn, need: int) -> bool {
-	if len(c.ext.send_batch) >= need {
-		return true
-	}
-	return grow_send_batch_slow(c, need)
-}
-
-// flush_batch hands the bytes accumulated by the current receive-chunk
-// batch to the loop. write_hint was already updated when they were
-// appended, so it is not touched here.
-@(require_results)
-flush_batch :: proc(c: ^Conn) -> Error {
-	if c.ext == nil {
-		return .None
-	}
-	e := c.ext
-	n := e.send_batch_len
-	if n <= 0 {
-		return .None
-	}
-	e.send_batch_len = 0
-	if c.cleaned {
-		return .Closed
-	}
-	data := e.send_batch[:n]
-	if len(e.pending) - e.pending_start > 0 {
-		if err := raw_write_append(c, data); err != .None {
-			return err
-		}
-		return .None
-	}
-	e.pending_start = 0
-	e.batch_wrote_loop = true
-	written, lerr := loop.write(c.loop_ptr, c.sock, data)
-	if lerr == .Backpressure {
-		if written < n {
-			if err := raw_write_append(c, data[written:]); err != .None {
-				return err
-			}
-			e.pending_start = 0
-		}
-		return .None
-	}
-	if lerr != .None {
-		return .Closed
-	}
-	return .None
-}
-
-// raw_write_batch appends data to the active receive-chunk batch.
-@(require_results)
-raw_write_batch :: #force_inline proc(c: ^Conn, data: []u8) -> Error {
-	e := c.ext
-	need := e.send_batch_len + len(data)
-	if !grow_send_batch(c, need) {
+raw_write_append :: proc(c: ^Conn, data: []u8) -> Error {
+	if !ensure_ext(c) {
 		return .Out_Of_Memory
 	}
-	if len(data) > 0 {
-		copy(e.send_batch[e.send_batch_len:need], data)
-	}
-	e.send_batch_len = need
-	e.write_hint += len(data)
-	if e.send_batch_len >= BATCH_FLUSH_LIMIT {
-		return flush_batch(c)
-	}
-	return .None
-}
-
-// raw_write hands data to the loop, buffering any suffix the loop
-// could not take. It must not touch c after a loop call that closed
-// the socket (cleanup frees c); error paths return immediately.
-@(require_results)
-raw_write_append :: proc(c: ^Conn, data: []u8) -> Error {
 	e := c.ext
 	grown, ok := buf_append(e.pending, data, conn_allocator(c))
 	e.pending = grown
@@ -158,50 +47,77 @@ raw_write_append :: proc(c: ^Conn, data: []u8) -> Error {
 	return .None
 }
 
+// write_now hands data to the loop and keeps the suffix the loop could not take. It must not
+// touch c after a loop call that closed the socket; error paths return at once.
 @(require_results)
-raw_write_direct :: #force_inline proc(c: ^Conn, data: []u8) -> Error {
-	e := c.ext
-	if len(e.pending) - e.pending_start > 0 {
-		if err := raw_write_append(c, data); err != .None {
-			return err
-		}
-		e.write_hint += len(data)
-		return .None
+write_now :: #force_inline proc(c: ^Conn, data: []u8) -> Error {
+	if pending_bytes(c) > 0 {
+		return raw_write_append(c, data)
 	}
-	e.pending_start = 0
-	e.batch_wrote_loop = true
 	n, lerr := loop.write(c.loop_ptr, c.sock, data)
 	if lerr == .Backpressure {
 		if n < len(data) {
 			if err := raw_write_append(c, data[n:]); err != .None {
 				return err
 			}
-			e.pending_start = 0
+			c.ext.pending_start = 0
 		}
-		e.write_hint += len(data)
 		return .None
 	}
 	if lerr != .None {
 		return .Closed
 	}
-	e.write_hint += len(data)
 	return .None
 }
 
+// raw_write sends encoded bytes: into the batch while the chunk of c is read, else at once.
 @(require_results)
-raw_write :: #force_inline proc(c: ^Conn, data: []u8) -> Error {
+raw_write :: proc(c: ^Conn, data: []u8) -> Error {
 	if c.cleaned {
 		return .Closed
 	}
-	if c.ext == nil {
-		if !ensure_ext(c) {
-			return .Out_Of_Memory
+	hub := conn_hub(c)
+	if hub != nil && hub.buffers.batch_owner == c {
+		if dst, ok := batch_space(c, &hub.buffers, len(data)); ok {
+			copy(dst, data)
+			return .None
 		}
+		if err := flush_batch(c); err != .None {
+			return err
+		}
+		if c.cleaned {
+			return .Closed
+		}
+		// This write passes the batch, so the limit must ask the loop again.
+		hub.buffers.batch_queued = -1
 	}
-	if c.ext.batch_active {
-		return raw_write_batch(c, data)
+	return write_now(c, data)
+}
+
+// write_scattered writes a header and a large payload in one send, without copying the
+// payload: the header goes into the cork of the loop and the payload follows it.
+@(require_results)
+write_scattered :: proc(c: ^Conn, head, data: []u8) -> Error {
+	if err := flush_batch(c); err != .None {
+		return err
 	}
-	return raw_write_direct(c, data)
+	if c.cleaned {
+		return .Closed
+	}
+	l := c.loop_ptr
+	s := c.sock
+	if hub := conn_hub(c); hub != nil {
+		hub.buffers.batch_queued = -1
+	}
+	corked := loop.cork(l, s) == .None
+	err := write_now(c, head)
+	if err == .None && !c.cleaned {
+		err = write_now(c, data)
+	}
+	if corked && !c.cleaned {
+		_ = loop.uncork(l, s)
+	}
+	return err
 }
 
 // flush_pending retries overflow bytes after a drain. Called from
@@ -230,7 +146,8 @@ flush_pending :: proc(c: ^Conn) {
 	if len(e.pending) - e.pending_start > 0 {
 		return
 	}
-	e.pending = e.pending[:0]
+	delete(e.pending, conn_allocator(c))
+	e.pending = nil
 	e.pending_start = 0
 	if c.close_received || c.dead {
 		_ = loop.shutdown(c.loop_ptr, c.sock)
@@ -240,28 +157,7 @@ flush_pending :: proc(c: ^Conn) {
 	if had && !c.cleaned && h.on_drain != nil {
 		h.on_drain(h.user_data, c)
 	}
-}
-
-// grow_scratch_slow allocates c.ext.enc_scratch to at least need bytes.
-@(require_results)
-grow_scratch_slow :: proc(c: ^Conn, need: int) -> bool {
-	e := c.ext
-	grown, aerr := make([]u8, need, conn_allocator(c))
-	if aerr != nil {
-		return false
-	}
-	delete(e.enc_scratch, conn_allocator(c))
-	e.enc_scratch = grown
-	return true
-}
-
-// grow_scratch ensures c.ext.enc_scratch holds at least need bytes.
-@(require_results)
-grow_scratch :: #force_inline proc(c: ^Conn, need: int) -> bool {
-	if len(c.ext.enc_scratch) >= need {
-		return true
-	}
-	return grow_scratch_slow(c, need)
+	maybe_release_idle_ext(c)
 }
 
 mask_for :: proc(c: ^Conn) -> ([4]u8, bool) {
@@ -271,23 +167,26 @@ mask_for :: proc(c: ^Conn) -> ([4]u8, bool) {
 	return {}, false
 }
 
-// backpressure_check reports whether a data send must be refused
-// before encoding. On the close path it initiates end(1013).
+// over_limit reports whether a data send must be refused before
+// encoding. On the close path it initiates end(1013).
 over_limit :: #force_inline proc(c: ^Conn) -> bool {
 	if c.bp_limit <= 0 {
 		return false
 	}
-	// write_hint is an upper bound of buffered_amount (loop queued
-	// bytes plus pending), so a hint at or below the limit needs no
-	// socket lookup. Only when the bound crosses the limit do we ask
-	// the loop for the exact amount and resync the bound.
-	e := c.ext
-	if e.write_hint <= c.bp_limit {
+	queued: int
+	if hub := conn_hub(c); hub != nil && hub.buffers.batch_owner == c {
+		if hub.buffers.batch_queued < 0 {
+			hub.buffers.batch_queued = loop.queued_bytes(c.loop_ptr, c.sock) + pending_bytes(c)
+		}
+		queued = hub.buffers.batch_queued + hub.buffers.batch_len
+	} else {
+		queued = loop.queued_bytes(c.loop_ptr, c.sock) + pending_bytes(c)
+	}
+	if queued <= c.bp_limit {
 		return false
 	}
-	actual := buffered_amount(c)
-	e.write_hint = actual
-	if actual <= c.bp_limit {
+	// The batch is not yet with the kernel, which may take all of it.
+	if buffered_amount(c) <= c.bp_limit {
 		return false
 	}
 	if c.close_on_bp {
@@ -306,9 +205,6 @@ send_pub_frame :: proc(c: ^Conn, job: Pending_Publish) {
 		return
 	}
 	if c.ext != nil && c.ext.frag_send_active {
-		return
-	}
-	if !ensure_ext(c) {
 		return
 	}
 	hlen := 2
@@ -395,12 +291,9 @@ write_data_header :: #force_inline proc(dst: []u8, n: int, is_text: bool) -> int
 	return 10
 }
 
-// send_server_plain encodes and writes an uncompressed server data
-// frame. While a receive-chunk batch is active the header and payload
-// are appended straight to the batch buffer (one copy); otherwise
-// small payloads are framed into the reusable encode scratch in one
-// loop write, and payloads over SMALL_SEND_FRAME write a stack header
-// then the payload slice so the loop scatters without copying it.
+// send_server_plain writes an uncompressed server data frame. While the chunk of c is read,
+// the frame is built in the batch (one copy). Outside that it is built in the loop's scratch
+// for one write. A payload from LARGE_SEND on is written without being copied.
 @(require_results)
 send_server_plain :: #force_inline proc(c: ^Conn, kind: Message_Kind, data: []u8) -> (Send_Result, Error) {
 	if kind == .Text && !wc.utf8_validate(data) {
@@ -409,105 +302,81 @@ send_server_plain :: #force_inline proc(c: ^Conn, kind: Message_Kind, data: []u8
 	n := len(data)
 	is_text := kind == .Text
 	hn := header_len_for(n)
-	e := c.ext
-	if e.batch_active {
-		if n <= SMALL_SEND_FRAME {
-			need := e.send_batch_len + hn + n
-			if !grow_send_batch(c, need) {
-				return .Closed, .Out_Of_Memory
-			}
-			dst := e.send_batch[e.send_batch_len:need]
-			_ = write_data_header(dst, n, is_text)
-			if n > 0 {
-				if n <= 32 {
-					copy_small_bytes(dst[hn:hn + n], data)
-				} else {
-					copy(dst[hn:hn + n], data)
-				}
-			}
-			e.send_batch_len = need
-			e.write_hint += hn + n
-			if e.send_batch_len >= BATCH_FLUSH_LIMIT {
-				if ferr := flush_batch(c); ferr != .None {
-					return .Closed, ferr
-				}
-			}
+	total := hn + n
+	if total >= LARGE_SEND {
+		hdr: [10]u8
+		_ = write_data_header(hdr[:], n, is_text)
+		if werr := write_scattered(c, hdr[:hn], data); werr != .None {
+			return .Closed, werr
+		}
+		return .Sent, .None
+	}
+	if c.cleaned {
+		return .Closed, .Closed
+	}
+	if hub := conn_hub(c); hub != nil && hub.buffers.batch_owner == c {
+		if dst, ok := batch_space(c, &hub.buffers, total); ok {
+			write_frame(dst, data, hn, is_text)
 			return .Sent, .None
 		}
-		// Large frames bypass the batch buffer: flush earlier frames,
-		// then write the stack header and the payload slice so the
-		// loop's cork scatter sends both without copying the payload.
-		// Consume the loop's auto-cork first-write direct-send slot with
-		// an empty write, so even the first header goes into the cork
-		// buffer and the payload scatters behind it in one send.
-		if ferr := flush_batch(c); ferr != .None {
-			return .Closed, ferr
-		}
-		if !e.batch_wrote_loop {
-			if _, lerr := loop.write(c.loop_ptr, c.sock, nil); lerr != .None {
-				return .Closed, .Closed
-			}
-			e.batch_wrote_loop = true
-		}
-		large_hdr: [10]u8
-		_ = write_data_header(large_hdr[:], n, is_text)
-		if werr := raw_write_direct(c, large_hdr[:hn]); werr != .None {
-			return .Closed, werr
-		}
-		if werr := raw_write_direct(c, data); werr != .None {
-			return .Closed, werr
-		}
-		return .Sent, .None
+		return .Closed, c.cleaned ? .Closed : .Out_Of_Memory
 	}
-	if n <= SMALL_SEND_FRAME {
-		need := hn + n
-		if !grow_scratch(c, need) {
-			return .Closed, .Out_Of_Memory
-		}
-		dst := e.enc_scratch[:need]
-		_ = write_data_header(dst, n, is_text)
-		if n > 0 {
-			if n <= 32 {
-				copy_small_bytes(dst[hn:need], data)
-			} else {
-				copy(dst[hn:need], data)
-			}
-		}
-		if werr := raw_write(c, dst); werr != .None {
-			return .Closed, werr
-		}
-		return .Sent, .None
+	dst, own, ok := scratch_take(c, total)
+	if !ok {
+		return .Closed, .Out_Of_Memory
 	}
-	hdr: [10]u8
-	_ = write_data_header(hdr[:], n, is_text)
-	if werr := raw_write(c, hdr[:hn]); werr != .None {
-		return .Closed, werr
+	write_frame(dst, data, hn, is_text)
+	allocator := conn_allocator(c)
+	werr := raw_write(c, dst)
+	if own {
+		delete(dst, allocator)
 	}
-	if werr := raw_write(c, data); werr != .None {
+	if werr != .None {
 		return .Closed, werr
 	}
 	return .Sent, .None
 }
 
+// write_frame writes header and payload into dst, which has hn + len(data) bytes.
+write_frame :: #force_inline proc(dst, data: []u8, hn: int, is_text: bool) {
+	n := len(data)
+	_ = write_data_header(dst, n, is_text)
+	if n > 32 {
+		copy(dst[hn:], data)
+	} else if n > 0 {
+		copy_small_bytes(dst[hn:], data)
+	}
+}
+
 // send_message_encoded is the compressed/client send path: codec
-// encoding into the reusable scratch, growing it if needed.
+// encoding into the loop's scratch, growing it if needed.
 @(require_results)
 send_message_encoded :: proc(c: ^Conn, kind: Message_Kind, data: []u8) -> (Send_Result, Error) {
-	if !ensure_codec(c) {
-		return .Closed, .Out_Of_Memory
-	}
-	e := c.ext
 	wkind := wc.Message_Kind.Text if kind == .Text else wc.Message_Kind.Binary
 	compress := c.deflate_on && len(data) > 0
+	codec, made := encoder_for(c, compress)
+	if !made {
+		return .Closed, .Out_Of_Memory
+	}
 	need := len(data) + len(data) / 8 + 1024
 	mask_key, _ := mask_for(c)
+	allocator := conn_allocator(c)
 	for _ in 0 ..< 8 {
-		if !grow_scratch(c, need) {
+		dst, own, ok := scratch_take(c, need)
+		if !ok {
 			return .Closed, .Out_Of_Memory
 		}
-		n, cerr := wc.encode_message(&e.codec, e.enc_scratch[:need], wkind, data, mask_key, compress)
+		n, cerr := wc.encode_message(codec, dst, wkind, data, mask_key, compress)
+		werr := Error.None
 		if cerr == .None {
-			if werr := raw_write(c, e.enc_scratch[:n]); werr != .None {
+			trim_compressor(c, codec)
+			werr = raw_write(c, dst[:n])
+		}
+		if own {
+			delete(dst, allocator)
+		}
+		if cerr == .None {
+			if werr != .None {
 				return .Closed, werr
 			}
 			return .Sent, .None
@@ -525,10 +394,7 @@ send_message :: #force_inline proc(c: ^Conn, kind: Message_Kind, data: []u8) -> 
 	if c == nil || c.cleaned || c.dead || c.close_sent || c.state != .Open || !c.codec_ready {
 		return .Closed, .Closed
 	}
-	if !ensure_ext(c) {
-		return .Closed, .Out_Of_Memory
-	}
-	if c.ext.frag_send_active {
+	if c.ext != nil && c.ext.frag_send_active {
 		return .Closed, .Protocol
 	}
 	if over_limit(c) {
@@ -591,11 +457,15 @@ send_fragment :: proc(c: ^Conn, kind: Message_Kind, data: []u8, fin: bool) -> (S
 			return .Closed, .UTF8
 		}
 	}
-	if !grow_scratch(c, len(data) + 14) {
+	enc, own, ok := scratch_take(c, len(data) + 14)
+	if !ok {
 		return .Closed, .Out_Of_Memory
 	}
+	allocator := conn_allocator(c)
+	defer if own {
+		delete(enc, allocator)
+	}
 	mask_key, masked := mask_for(c)
-	enc := e.enc_scratch
 	n, cerr := wc.encode_frame_ex(enc, opcode, data, fin, false, mask_key, masked)
 	if cerr != .None {
 		return .Closed, map_codec_error(cerr)

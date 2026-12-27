@@ -13,6 +13,11 @@ dedicated deflate state) follow uWebSockets, see Credits.
 
 High-level (one call does the common job):
 
+- `decode_whole(data, max_message) -> (consumed, ev, err)` — a server's
+  fast path without a codec: one masked frame that is complete in `data`
+  (unfragmented and uncompressed data, or a control frame). `consumed == 0`
+  means that a codec must take the bytes. Do not call it while a
+  fragmented message is open.
 - `codec_init(c, role, opts, allocator) -> Error` / `codec_destroy(c)`
   — `Role.Client` rejects masked frames, `Role.Server` rejects
   unmasked ones. `Options{max_message, permessage_deflate, deflate}`;
@@ -51,7 +56,13 @@ Low-level building blocks (compose your own path):
 - `mask_apply(data, key, offset)`, `generate_mask_key()`,
   `encode_close_payload(dst, code, reason)`.
 - `utf8_validate`, `utf8_validate_stream`, `utf8_validate_finish`,
-  `close_code_valid`, `UTF8_State`.
+  `close_code_valid`, `UTF8_State`. Validation uses SIMD, 32 bytes a
+  step, with a byte by byte path for CPUs without it.
+  `unmask_validate_text(data, key)` unmasks and validates in one pass.
+- `codec_idle(c)`, `codec_reuse(c, role, max_message)`,
+  `codec_trim(c, keep)` — for a server that keeps few codecs.
+- `Inflate_Scratch`, `codec.shared_inflate`, `inflate_scratch_destroy` —
+  codecs that are never fed at the same time share the inflate buffers.
 - Permessage-deflate negotiation: `Permessage_Deflate`,
   `Deflate_Caps`, `deflate_params_parse`, `deflate_params_format` /
   `deflate_params_write`, `deflate_negotiate_server`,
@@ -107,10 +118,15 @@ if msg, ok := ev.(wc.Message); ok {
 - `types.odin` — public types, options, codec state.
 - `frame.odin` — frame header codec, whole-frame encode, mask_apply.
 - `utf8.odin` — incremental UTF-8 validation, close-code ranges.
+- `utf8_simd.odin` — the SIMD validator and the one-pass unmask.
+- `whole.odin` — `decode_whole` and the codec reuse calls.
+- `scratch.odin` — shared inflate buffers and `codec_trim`.
 - `codec.odin` — init/destroy and the feed state machine.
 - `deflate.odin` — negotiation parse/format, compress/inflate state,
   stateless helpers, `encode_message`.
 - `handshake.odin` — accept key, client/server writers and validators.
+- `utf8_simd_test.odin`, `whole_test.odin` — each fast path against the
+  plain path on random input.
 - `codec_test.odin`, `deflate_test.odin` — RFC vectors, split-point
   equivalence, rejections, zip-bomb cap, negotiation, handshake checks.
 - `example/main.odin` — offline in-memory loopback demo.

@@ -146,6 +146,8 @@ server_destroy :: proc(srv: ^Server) {
 	}
 	delete(srv.topics, srv.allocator)
 	delete(srv.pub_dirty, srv.allocator)
+	delete(srv.spare_dirty, srv.allocator)
+	delete(srv.spare_frames, srv.allocator)
 	for table in srv.route_handlers {
 		free(table, srv.allocator)
 	}
@@ -283,27 +285,16 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8, 
 	e := c.ext
 	selected := select_protocol(c.server, req, route)
 	params, ext_owned, negotiated := negotiate_deflate(c, req, route)
-	// A negotiated permessage-deflate connection keeps its codec
-	// initialized (and its extension alive). Plain connections skip
-	// codec_init here and create the codec lazily on their first
-	// received chunk, so an idle plain server connection can release
-	// Conn_Ext right after the handshake.
-	if negotiated {
-		copts := wc.Options{max_message = c.max_payload, permessage_deflate = true, deflate = params}
-		if cerr := wc.codec_init(&e.codec, .Server, copts, a); cerr != .None {
-			free_string(ext_owned, a)
-			handshake_reject(c)
-			return .Handshake
-		}
-		e.codec_initialized = true
+	// No connection gets a codec here: it is made for the first message that needs one.
+	e.deflate = {
+		server_no_context_takeover = params.server_no_context_takeover,
+		client_no_context_takeover = params.client_no_context_takeover,
+		server_max_window_bits = i8(params.server_max_window_bits),
+		client_max_window_bits = i8(params.client_max_window_bits),
 	}
 	accept_buf: [wc.ACCEPT_KEY_LEN]u8
 	an, aerr := wc.accept_key(transmute(string)req.key, accept_buf[:])
 	if aerr != .None || an != wc.ACCEPT_KEY_LEN {
-		if e.codec_initialized {
-			wc.codec_destroy(&e.codec)
-			e.codec_initialized = false
-		}
 		free_string(ext_owned, a)
 		handshake_reject(c)
 		return .Handshake
@@ -319,10 +310,6 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8, 
 		werr = append_extra_headers(&b, route.extra_headers)
 	}
 	if werr != .None {
-		if e.codec_initialized {
-			wc.codec_destroy(&e.codec)
-			e.codec_initialized = false
-		}
 		handshake_reject(c)
 		return .Handshake
 	}
@@ -347,11 +334,13 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8, 
 	if c.cleaned {
 		return .Closed
 	}
-	e.hs_buf = e.hs_buf[:0]
+	// leftover may point into hs_buf, so the buffer goes after it.
 	if len(leftover) > 0 {
 		process_feed(c, leftover)
 	}
 	if !c.cleaned {
+		delete(e.hs_buf, a)
+		e.hs_buf = nil
 		maybe_release_idle_ext(c)
 	}
 	return .None

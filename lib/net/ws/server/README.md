@@ -138,16 +138,39 @@ Message data for whole unfragmented frames slices the loop receive
 buffer (unmasked in place, zero-copy); fragmented/compressed
 messages slice codec-owned assembly storage. Copy to retain.
 
-Writes produced while one received chunk is processed (echo replies,
-pongs, close replies) are accumulated in a per-connection send batch
-and handed to the loop once at the chunk boundary (or at a 16 KiB
-threshold), with large payloads scattered from the receive buffer
-without copying the payload. A server connection's larger optional
-state (codec, handshake/client buffers, send buffers, subscriptions)
-lives in `Conn_Ext` and is released after the handshake when nothing
-in it is live, so idle plain server connections keep only the small
-`Conn` core and allocate the extension and codec lazily on the next
-data or send.
+Answers produced while one received chunk is processed (echo replies,
+pongs, close replies) are gathered in one 32 KiB batch per loop and
+written once when the chunk is done. A frame of 16 KiB or more is not
+copied: its header goes into the loop's cork and the payload follows in
+the same send.
+
+## What a connection holds
+
+A frame that arrived whole is unmasked, checked and delivered from the
+loop's receive buffer. It needs no codec. A connection gets a codec only
+for a frame that is split, fragmented or compressed, and gives it back
+when the message is complete (the loop keeps one spare). `Conn_Ext`
+exists only while something in it is in use, so a quiet connection is the
+`Conn` alone, before and after traffic.
+
+The batch, the encode scratch and the spare codec belong to the loop.
+
+Heap bytes for one quiet connection, 10,000 open
+(`tools/bench_ws_server`, `mem:` cases):
+
+| Connection | Heap bytes |
+| --- | --- |
+| plain, new or after traffic | 104 |
+| with one subscription | about 310 |
+| permessage-deflate, new | about 280 |
+| permessage-deflate, used, `shared_compressor` | about 1,500 |
+| permessage-deflate, used, its own compressor | about 730,000 |
+
+The last line is the price of context takeover: the compressor of
+`core:compress/deflate` keeps that much for each connection. Use
+`shared_compressor` when memory matters. It makes the loop compress
+every message with one compressor, and the inflate buffers are shared by
+all connections in both modes.
 
 ## Sharing a loop with the HTTP server
 
@@ -210,7 +233,7 @@ server leaves both free, so the two do not collide.
 Memory of a quiet adopted connection (10,000 measured): the `Conn` core of 96
 bytes plus 8 bytes in the connection list, so 104 bytes of heap, and the loop
 slot of 128 bytes (the same slot an HTTP connection has). The HTTP state is
-gone and the WebSocket extension is released after the handshake.
+gone and there is no `Conn_Ext`.
 
 ## Files
 
@@ -218,17 +241,22 @@ gone and the WebSocket extension is released after the handshake.
 - `adopt.odin` — `request_check`, `adopt`, `close_all`: WebSocket routes on the loop of an HTTP server.
 - `conn.odin` — shared loop hooks, feed processing, timers, cleanup.
 - `send.odin` — encoding, overflow buffering, send/end API.
+- `buffers.odin` — what the loop shares: the batch, the scratch, the spare codec,
+  the compressor and the inflate buffers.
 - `server.odin` — listener, upgrade handshake, upgrade_socket.
 - `pubsub.odin` — flat topics, shared-frame publish queueing, post-hook drain.
 - `client.odin` — async connect/connect_url, client handshake.
 - `hub.odin` — per-loop post-hook hub and connection reaping.
+- `buffers_test.odin` — frames cut at every byte, batch overflow and large frames,
+  shared and dedicated compressor.
 - `server_test.odin`, `blocking_test.odin` — loopback tests incl.
   the blocking `onaz:net/ws` client against this server.
 - `adopt_test.odin`, `adopt_edge_test.odin`, `adopt_support_test.odin`,
   `adopt_memory_linux_test.odin` — HTTP and WebSocket on one loop and one port
   over real sockets (the HTTP server is a test-only import).
 - `example/main.odin` — loopback echo plus an in-memory codec round trip.
-- `tools/bench_ws_server/main.odin` (repo root) — echo/pub-sub/RSS bench.
+- `tools/bench_ws_server` (repo root) — echo, compressed echo, publish and
+  memory bench, one case for each line of output.
 
 ## Tests
 
@@ -238,7 +266,7 @@ odin test net/ws/server -collection:onaz=. -vet -vet-style -vet-semicolon \
   -vet-atomic-access -disallow-do -warnings-as-errors \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 odin run net/ws/server/example -collection:onaz=.
-odin run tools/bench_ws_server -collection:onaz=. -o:speed
+odin run tools/bench_ws_server -collection:onaz=. -o:speed -lto:thin -min-link-libs
 ```
 
 Covered over real loopback TCP: server↔async-client echo text and

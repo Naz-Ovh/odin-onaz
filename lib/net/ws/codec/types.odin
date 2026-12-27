@@ -184,6 +184,8 @@ Codec :: struct {
 	inf_backing: []u8,        // retained field; slice-context inflation needs no backing
 	rdr_window:  []u8,        // inflater history window (lazy)
 	rdr:         ^deflate.Reader,
+	// Working memory lent by the owner for the inflate calls; nil = rdr_window and rdr.
+	shared_inflate: ^Inflate_Scratch,
 	src:         Source,
 
 	// Permessage-deflate send side.

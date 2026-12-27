@@ -439,22 +439,11 @@ dyn_with :: proc(allocator: runtime.Allocator) -> [dynamic]u8 {
 INFLATE_TAIL :: [9]u8{0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff}
 
 ensure_inflate_buffers :: proc(c: ^Codec) -> Error {
-	if c.rdr_window == nil {
-		// 32 KiB history plus a 128 KiB decode chunk plus slack.
-		w, werr := make([]u8, 32768 + 131072 + 1024, c.allocator)
-		if werr != nil {
-			return .Out_Of_Memory
-		}
-		c.rdr_window = w
+	if c.shared_inflate != nil {
+		s := c.shared_inflate
+		return inflate_buffers_make(&s.window, &s.reader, s.allocator)
 	}
-	if c.rdr == nil {
-		r, rerr := new(deflate.Reader, c.allocator)
-		if rerr != nil {
-			return .Out_Of_Memory
-		}
-		c.rdr = r
-	}
-	return .None
+	return inflate_buffers_make(&c.rdr_window, &c.rdr, c.allocator)
 }
 
 // prepare_inflate_input stages compressed bytes plus the restored
@@ -489,27 +478,31 @@ inflate_prepared :: proc(c: ^Codec, out: ^[dynamic]u8) -> Error {
 	if err := ensure_inflate_buffers(c); err != .None {
 		return err
 	}
+	window, reader := c.rdr_window, c.rdr
+	if c.shared_inflate != nil {
+		window, reader = c.shared_inflate.window, c.shared_inflate.reader
+	}
 	input := c.inf_in[:]
 	ctx := compress.init_context_from_slice(&input)
 	defer compress.destroy_context(&ctx)
-	iopts := compress.Options{buffer = c.rdr_window}
-	if rerr := deflate.reader_init(c.rdr, (^compress.Context)(rawptr(&ctx)), .Raw, -1, iopts, c.allocator); rerr != nil {
+	iopts := compress.Options{buffer = window}
+	if rerr := deflate.reader_init(reader, (^compress.Context)(rawptr(&ctx)), .Raw, -1, iopts, c.allocator); rerr != nil {
 		return map_deflate_error(rerr)
 	}
-	defer deflate.reader_destroy(c.rdr)
+	defer deflate.reader_destroy(reader)
 	takeover := !codec_recv_no_takeover(c)
 	if takeover && len(c.history) > 0 {
 		hist := c.history[:]
-		if len(hist) > len(c.rdr.window) {
-			hist = hist[len(hist) - len(c.rdr.window):]
+		if len(hist) > len(reader.window) {
+			hist = hist[len(hist) - len(reader.window):]
 		}
-		copy(c.rdr.window, hist)
-		c.rdr.written = len(hist)
-		c.rdr.flushed = len(hist)
+		copy(reader.window, hist)
+		reader.written = len(hist)
+		reader.flushed = len(hist)
 	}
 	tmp: [8192]u8
 	for {
-		n, rerr := deflate.reader_read(c.rdr, tmp[:])
+		n, rerr := deflate.reader_read(reader, tmp[:])
 		if n > 0 {
 			if len(out) > c.max_message - n {
 				return .Too_Large

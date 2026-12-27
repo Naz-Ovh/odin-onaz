@@ -1,329 +1,148 @@
 #+build linux
 package main
 
-// Benchmarks for onaz:net/ws/server on Linux loopback:
-//   echo msgs/s at 64 B and 4 KiB with 1, 100 and 1000 connections
-//   pub/sub fan-out msgs/s with 1000 subscribers
-//   RSS per idle WebSocket connection (1000 pairs held open)
-// Run: odin run tools/bench_ws_server -collection:onaz=. -o:speed
+// Benchmarks for onaz:net/ws/server on Linux loopback. The load generator uses raw sockets
+// on the main thread, and the server runs on its own thread, so the server CPU time is
+// measured alone. Each line is one case; CASES lists them.
+//
+// Run all:  odin run tools/bench_ws_server -collection:onaz=lib -o:speed -lto:thin -min-link-libs
+// Run one:  <program> echo:125:64:text (a fifth part sets the connections, 16 if absent) | deflate:125:shared | pub:1000:125 | mem:plain:rss
+// A "peak:" prefix also prints the largest heap the server had, without the load generator.
+// A "pace:4000:" prefix holds an echo case at 4000 messages a second, so that two builds
+// are compared under the same load.
 
 import "core:fmt"
-import "core:net"
 import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
-import "core:time"
-import loop "onaz:net/loop"
-import wsx "onaz:net/ws/server"
 
-MAX_CONNS :: 1000
-TOTAL_MSGS :: 20000
-PUB_ROUNDS :: 1024
-PUB_BURST :: 64
+ECHO_CONNS :: 16
+MEM_CONNS :: 10000
+WARMUP_MS :: 300
+MEASURE_MS :: 1500
 
-Bench_Client :: struct {
-	st:       ^Bench_State,
-	idx:      int,
-	received: int,
-}
-
-Bench_State :: struct {
-	l:           ^loop.Loop,
-	srv:         ^wsx.Server,
-	clients:     [MAX_CONNS]^wsx.Conn,
-	client_st:   [MAX_CONNS]Bench_Client,
-	n_open:      int,
-	payload:     []u8,
-	target_each: int,
-	received:    int,
-	done:        bool,
+CASES := []string{
+	"echo:16:1:text", "echo:16:64:text", "echo:125:1:text", "echo:125:64:text",
+	"echo:1024:1:text", "echo:1024:64:text", "echo:65536:1:text", "echo:65536:64:text",
+	"echo:16:64:binary", "echo:1024:64:binary", "echo:65536:64:binary",
+	"echo:1024:64:utf8", "echo:65536:64:utf8", "echo:125:64:text:1", "echo:1024:64:text:1",
+	"deflate:125:dedicated", "deflate:125:shared", "deflate:65536:dedicated", "deflate:65536:shared",
+	"pub:1000:125", "pub:10000:125",
+	"mem:plain:rss", "mem:used:rss", "mem:sub:rss", "mem:sub_used:rss",
+	"mem:deflate:rss", "mem:deflate_used:rss", "mem:deflate_shared_used:rss",
+	"mem:plain:heap", "mem:used:heap", "mem:sub:heap", "mem:sub_used:heap",
+	"mem:deflate:heap", "mem:deflate_used:heap", "mem:deflate_shared_used:heap",
 }
 
 @(require_results)
-raise_limit :: proc() -> bool {
+raise_limit :: proc(want: uint) -> bool {
 	lim: linux.RLimit
-	if linux.getrlimit(.NOFILE, &lim) != .NONE || lim.max < 20100 {
+	if linux.getrlimit(.NOFILE, &lim) != .NONE || lim.max < want {
 		return false
 	}
-	if lim.cur < 20100 {
-		lim.cur = 20100
+	if lim.cur < want {
+		lim.cur = want
 		return linux.setrlimit(.NOFILE, &lim) == .NONE
 	}
 	return true
 }
 
-@(require_results)
-rss_bytes :: proc() -> (int, bool) {
-	data, err := os.read_entire_file("/proc/self/smaps_rollup", context.allocator)
-	if err != nil {
-		return 0, false
-	}
-	defer delete(data)
-	lines := string(data)
-	for line in strings.split_lines_iterator(&lines) {
-		if strings.has_prefix(line, "Rss:") {
-			fields, e := strings.fields(line)
-			if e != nil {
-				return 0, false
-			}
-			defer delete(fields)
-			if len(fields) != 3 || fields[2] != "kB" {
-				return 0, false
-			}
-			kb, ok := strconv.parse_int(fields[1], 10)
-			if !ok || kb < 0 || kb > max(int) / 1024 {
-				return 0, false
-			}
-			return kb * 1024, true
-		}
-	}
-	return 0, false
+// pin keeps the calling thread on one CPU so that runs are comparable.
+pin :: proc(cpu: int) {
+	set: linux.Cpu_Set
+	set += {cpu}
+	_, _ = linux.sched_setaffinity(0, size_of(set), &set)
 }
 
-median_rss :: proc() -> int {
-	values: [5]int
-	good := 0
-	for _ in 0 ..< 5 {
-		if v, ok := rss_bytes(); ok {
-			values[good] = v
-			good += 1
-		}
-	}
-	if good == 0 {
-		return 0
-	}
-	for i in 0 ..< good {
-		for j in i + 1 ..< good {
-			if values[j] < values[i] {
-				values[i], values[j] = values[j], values[i]
-			}
-		}
-	}
-	return values[good / 2]
-}
-
-srv_echo :: proc(ud: rawptr, c: ^wsx.Conn, kind: wsx.Message_Kind, data: []u8) {
-	_ = ud
-	_ = kind
-	_, _ = wsx.send_binary(c, data)
-}
-
-cli_echo_open :: proc(ud: rawptr, c: ^wsx.Conn) {
-	cs := cast(^Bench_Client)ud
-	st := cs.st
-	if cs.idx >= 0 && cs.idx < MAX_CONNS {
-		st.clients[cs.idx] = c
-	}
-	st.n_open += 1
-	_, _ = wsx.send_binary(c, st.payload)
-}
-
-cli_echo_msg :: proc(ud: rawptr, c: ^wsx.Conn, kind: wsx.Message_Kind, data: []u8) {
-	cs := cast(^Bench_Client)ud
-	st := cs.st
-	_ = kind
-	_ = data
-	cs.received += 1
-	st.received += 1
-	if cs.received < st.target_each {
-		_, _ = wsx.send_binary(c, st.payload)
-	}
-	if st.received >= TOTAL_MSGS {
-		st.done = true
-	}
-}
-
-pub_cli_msg :: proc(ud: rawptr, c: ^wsx.Conn, kind: wsx.Message_Kind, data: []u8) {
-	st := cast(^Bench_State)ud
-	_ = c
-	_ = kind
-	_ = data
-	st.received += 1
-}
-
-pub_srv_open :: proc(ud: rawptr, c: ^wsx.Conn) {
-	st := cast(^Bench_State)ud
-	_ = wsx.subscribe(c, "bench")
-	st.n_open += 1
-}
-
-teardown :: proc(st: ^Bench_State, l: ^loop.Loop) {
-	for i in 0 ..< st.n_open {
-		wsx.terminate(st.clients[i])
-	}
-	for _ in 0 ..< 4 {
-		_ = loop.loop_run_once(l, 1)
-	}
-	wsx.server_destroy(st.srv)
-	loop.loop_destroy(l)
-	free(l)
-}
-
-setup :: proc(st: ^Bench_State, n_conns: int, payload_size: int, echo: bool) -> bool {
-	l, _ := new(loop.Loop)
-	st.l = l
-	if loop.loop_init(l, 4096, size_of(rawptr)) != .None {
-		return false
-	}
-	st.payload = make([]u8, payload_size)
-	for i in 0 ..< payload_size {
-		st.payload[i] = u8(i % 251)
-	}
-	srv_handlers := wsx.Handlers{on_message = srv_echo, user_data = st}
-	if !echo {
-		srv_handlers = wsx.Handlers{on_open = pub_srv_open, user_data = st}
-	}
-	bp := 4096
-	if payload_size == 0 {
-		// Idle measurement: no queue reserve per socket.
-		bp = -1
-	} else if !echo && payload_size >= 64 {
-		// Pub/sub fan-out: queue reserve must cover a burst cork.
-		bp = 65536
-	}
-	srv, serr := wsx.listen(l, net.Endpoint{address = net.IP4_Loopback}, wsx.Server_Options{
-		max_backpressure = bp,
-		handlers = srv_handlers,
-	})
-	if serr != .None {
-		return false
-	}
-	st.srv = srv
-	port, _ := wsx.server_local_port(srv)
-	cli_handlers := wsx.Handlers{on_open = cli_echo_open, on_message = cli_echo_msg, user_data = st}
-	if !echo {
-		cli_handlers = wsx.Handlers{on_message = pub_cli_msg, user_data = st}
-	}
-	cli_opts := wsx.Client_Options{max_backpressure = bp, handlers = cli_handlers}
-	ep := net.Endpoint{address = net.IP4_Loopback, port = port}
-	for i in 0 ..< n_conns {
-		if echo {
-			st.client_st[i] = Bench_Client{st = st, idx = i}
-			cli_opts.handlers.user_data = &st.client_st[i]
-		}
-		if _, cerr := wsx.connect(l, ep, "127.0.0.1", "/bench", cli_opts); cerr != .None {
+run_case :: proc(name: string) -> bool {
+	spec := name
+	pace_rate = 0
+	if strings.has_prefix(spec, "pace:") {
+		rest := spec[len("pace:"):]
+		colon := strings.index_byte(rest, ':')
+		if colon < 0 {
 			return false
 		}
-	}
-	return true
-}
-
-run_echo :: proc(st: ^Bench_State, n_conns: int, size: int) {
-	st.target_each = TOTAL_MSGS / n_conns
-	if st.target_each < 1 {
-		st.target_each = 1
-	}
-	start := time.now()
-	for _ in 0 ..< 200000 {
-		if st.done {
-			break
+		rate, rok := strconv.parse_int(rest[:colon])
+		if !rok || rate < 1 {
+			return false
 		}
-		_ = loop.loop_run_once(st.l, 2)
-		if time.since(start) > 30 * time.Second {
-			break
-		}
+		pace_rate = rate
+		spec = rest[colon + 1:]
 	}
-	elapsed := time.since(start)
-	secs := f64(time.duration_nanoseconds(elapsed)) / 1e9
-	rate := f64(st.received) / secs
-	fmt.printfln("echo conns=%d size=%dB msgs=%d elapsed_ms=%d msgs_s=%.0f", n_conns, size, st.received, int(time.duration_milliseconds(elapsed)), rate)
-}
-
-run_pubsub :: proc(st: ^Bench_State) {
-	for _ in 0 ..< 20000 {
-		if st.n_open >= MAX_CONNS {
-			break
-		}
-		_ = loop.loop_run_once(st.l, 2)
+	peak_heap = strings.has_prefix(spec, "peak:")
+	if peak_heap {
+		spec = spec[len("peak:"):]
 	}
-	fmt.printfln("pubsub subscribers=%d", st.n_open)
-	msg := make([]u8, 64)
-	defer delete(msg)
-	for &b in msg {
-		b = 'b'
+	parts, err := strings.split(spec, ":")
+	if err != nil {
+		return false
 	}
-	// Publish in bursts of PUB_BURST, then drive the loop with a
-	// zero timeout until every subscriber has received every
-	// message of the burst. Each zero-timeout iteration is one
-	// loop iteration; the server post hook drains each
-	// subscriber's backlog as a single corked batch, so a batch
-	// of PUB_BURST messages costs one cork flush per subscriber.
-	start := time.now()
-	iterations := 0
-	published := 0
-	for published < PUB_ROUNDS {
-		for _ in 0 ..< PUB_BURST {
-			_ = wsx.server_publish_binary(st.srv, "bench", msg)
-			published += 1
+	defer delete(parts)
+	switch parts[0] {
+	case "echo":
+		if len(parts) != 4 && len(parts) != 5 {
+			return false
 		}
-		target := published * MAX_CONNS
-		for st.received < target {
-			_ = loop.loop_run_once(st.l, 0)
-			iterations += 1
-			if iterations > 1000000 || time.since(start) > 60 * time.Second {
-				break
+		size, sok := strconv.parse_int(parts[1])
+		depth, dok := strconv.parse_int(parts[2])
+		if !sok || !dok || size < 1 || depth < 1 {
+			return false
+		}
+		conns := ECHO_CONNS
+		if len(parts) == 5 {
+			value, cok := strconv.parse_int(parts[4])
+			if !cok || value < 1 || value > ECHO_CONNS {
+				return false
 			}
+			conns = value
 		}
-	}
-	elapsed := time.since(start)
-	secs := f64(time.duration_nanoseconds(elapsed)) / 1e9
-	fmt.printfln("pubsub rounds=%d burst=%d deliveries=%d elapsed_ms=%d publishes_s=%.0f deliveries_s=%.0f iterations=%d sends_per_sub_per_iteration=1", published, PUB_BURST, st.received, int(time.duration_milliseconds(elapsed)), f64(published) / secs, f64(st.received) / secs, iterations)
-}
-
-run_idle_rss :: proc() {
-	before := median_rss()
-	st: Bench_State
-	ok := setup(&st, MAX_CONNS, 0, false)
-	if !ok {
-		fmt.println("idle setup failed")
-		return
-	}
-	for _ in 0 ..< 200000 {
-		if st.n_open >= MAX_CONNS {
-			break
+		return run_echo(name, size, depth, parts[3], conns)
+	case "deflate":
+		if len(parts) != 3 {
+			return false
 		}
-		_ = loop.loop_run_once(st.l, 2)
+		size, sok := strconv.parse_int(parts[1])
+		if !sok || size < 1 {
+			return false
+		}
+		return run_deflate(name, size, parts[2] == "shared")
+	case "pub":
+		if len(parts) != 3 {
+			return false
+		}
+		receivers, rok := strconv.parse_int(parts[1])
+		size, sok := strconv.parse_int(parts[2])
+		if !rok || !sok || receivers < 1 || size < 1 {
+			return false
+		}
+		return run_publish(name, receivers, size)
+	case "mem":
+		if len(parts) != 3 {
+			return false
+		}
+		return run_memory(name, parts[1], parts[2] == "heap")
 	}
-	// Let the accepted sockets settle through a few iterations.
-	for _ in 0 ..< 4 {
-		_ = loop.loop_run_once(st.l, 1)
-	}
-	during := median_rss()
-	delta := during - before
-	fmt.printfln("idle_rss conns=%d before=%d during=%d delta=%d per_conn_bytes=%d", st.n_open, before, during, delta, delta / max(1, st.n_open))
-	teardown(&st, st.l)
-	delete(st.payload)
+	return false
 }
 
 main :: proc() {
-	if !raise_limit() {
-		fmt.println("warning: could not raise NOFILE limit to 20100")
+	if !raise_limit(2 * MEM_CONNS + 200) {
+		fmt.println("warning: could not raise the NOFILE limit")
 	}
-	// Idle RSS last, on a warm heap (same methodology as
-	// bench_loop): the delta is the new pages 1000 idle pairs fault in.
-	for size in ([2]int{64, 4096}) {
-		for n_conns in ([3]int{1, 100, 1000}) {
-			st: Bench_State
-			if !setup(&st, n_conns, size, true) {
-				fmt.printfln("echo setup failed conns=%d size=%d", n_conns, size)
-				continue
-			}
-			run_echo(&st, n_conns, size)
-			teardown(&st, st.l)
-			delete(st.payload)
+	cases := CASES
+	if len(os.args) > 1 {
+		cases = os.args[1:]
+	}
+	failed := false
+	for name in cases {
+		if !run_case(name) {
+			fmt.printfln("case=%s FAILED", name)
+			failed = true
 		}
 	}
-	{
-		st: Bench_State
-		if setup(&st, MAX_CONNS, 64, false) {
-			run_pubsub(&st)
-			teardown(&st, st.l)
-			delete(st.payload)
-		} else {
-			fmt.println("pubsub setup failed")
-		}
+	if failed {
+		os.exit(1)
 	}
-	run_idle_rss()
-	fmt.println("bench done")
 }

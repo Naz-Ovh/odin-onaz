@@ -1,5 +1,7 @@
 package ws_codec
 
+import "core:simd"
+
 // Incremental UTF-8 validation for text messages whose fragments can split
 // a multi-byte code point. The state rejects overlong encodings, UTF-16
 // surrogates, code points above U+10FFFF, invalid continuation bytes and
@@ -24,6 +26,57 @@ utf8_validate_stream :: proc(state: ^UTF8_State, data: []u8) -> bool {
 	if state == nil {
 		return false
 	}
+	if state.invalid {
+		return false
+	}
+	rest := data
+	when simd.HAS_HARDWARE_SIMD {
+		if len(data) >= 32 + 3 {
+			// The scalar steps finish an open sequence and take the last, unfinished one.
+			// What lies between is whole sequences, checked with SIMD.
+			head := min(int(state.need), len(data))
+			if !utf8_scalar(state, data[:head]) {
+				return false
+			}
+			end := utf8_boundary(data)
+			if state.need == 0 && end > head {
+				if !utf8_valid_blocks(data[head:end]) {
+					state.invalid = true
+					return false
+				}
+				head = end
+			}
+			rest = data[head:]
+		}
+	}
+	return utf8_scalar(state, rest)
+}
+
+// utf8_boundary returns where the unfinished sequence at the end of data starts, or len(data).
+@(private)
+utf8_boundary :: proc "contextless" (data: []u8) -> int {
+	n := len(data)
+	for k in 1 ..= min(3, n) {
+		b := data[n - k]
+		if b < 0x80 {
+			break
+		}
+		if b >= 0xc0 {
+			width := 2
+			if b >= 0xf0 {
+				width = 4
+			} else if b >= 0xe0 {
+				width = 3
+			}
+			return width > k ? n - k : n
+		}
+	}
+	return n
+}
+
+// utf8_scalar is the byte by byte validator behind the stream.
+@(private, require_results)
+utf8_scalar :: proc "contextless" (state: ^UTF8_State, data: []u8) -> bool {
 	if state.invalid {
 		return false
 	}
@@ -80,11 +133,18 @@ utf8_validate_finish :: proc(state: ^UTF8_State) -> bool {
 // utf8_validate reports whether data is one complete valid UTF-8 string.
 @(require_results)
 utf8_validate :: proc(data: []u8) -> bool {
-	state: UTF8_State
-	if !utf8_validate_stream(&state, data) {
-		return false
+	when simd.HAS_HARDWARE_SIMD {
+		if len(data) < 32 {
+			return utf8_valid_short(data)
+		}
+		return utf8_valid_blocks(data)
+	} else {
+		state: UTF8_State
+		if !utf8_scalar(&state, data) {
+			return false
+		}
+		return utf8_validate_finish(&state)
 	}
-	return utf8_validate_finish(&state)
 }
 
 // close_code_valid reports whether code may appear on the wire in a Close

@@ -1,0 +1,263 @@
+package ws_server
+
+// The shared batch, the codec that exists only while a frame is not whole, and the shared
+// compressor, over real sockets: the client writes raw bytes in chosen pieces.
+
+import "core:math/rand"
+import "core:net"
+import "core:testing"
+import loop "onaz:net/loop"
+import wc "onaz:net/ws/codec"
+
+@(private = "file")
+Flow :: struct {
+	l:        loop.Loop,
+	srv:      ^Server,
+	cli:      ^Conn,
+	srv_conn: ^Conn,
+	open:     bool,
+	got:      [dynamic]u8, // payloads of the echoes, each after its length and kind
+	count:    int,
+	burst:    []u8, // sent BURST_SENDS times inside one on_message instead of the echo
+	most:     int, // the largest buffered_amount seen after a send of the burst
+	dropped:  int,
+}
+
+@(private = "file")
+BURST_SENDS :: 200
+
+@(private = "file")
+record :: proc(out: ^[dynamic]u8, kind: Message_Kind, data: []u8) {
+	n := len(data)
+	append(out, u8(kind), u8(n >> 16), u8(n >> 8), u8(n))
+	append(out, ..data)
+}
+
+@(private = "file")
+flow_srv_open :: proc(ud: rawptr, c: ^Conn) {
+	(cast(^Flow)ud).srv_conn = c
+}
+
+@(private = "file")
+flow_srv_msg :: proc(ud: rawptr, c: ^Conn, kind: Message_Kind, data: []u8) {
+	f := cast(^Flow)ud
+	if f.burst != nil {
+		for _ in 0 ..< BURST_SENDS {
+			result, _ := send_binary(c, f.burst)
+			f.dropped += int(result == .Dropped)
+		}
+		f.most = buffered_amount(c)
+		return
+	}
+	switch kind {
+	case .Text:
+		_, _ = send_text(c, string(data))
+	case .Binary:
+		_, _ = send_binary(c, data)
+	}
+}
+
+@(private = "file")
+flow_cli_open :: proc(ud: rawptr, c: ^Conn) {
+	(cast(^Flow)ud).open = true
+}
+
+@(private = "file")
+flow_cli_msg :: proc(ud: rawptr, c: ^Conn, kind: Message_Kind, data: []u8) {
+	f := cast(^Flow)ud
+	record(&f.got, kind, data)
+	f.count += 1
+}
+
+@(private = "file")
+flow_start :: proc(t: ^testing.T, f: ^Flow, deflate, shared: bool) -> bool {
+	testing.expect(t, loop.loop_init(&f.l, 64, size_of(rawptr)) == .None, "loop_init")
+	srv, serr := listen(&f.l, net.Endpoint{address = net.IP4_Loopback}, Server_Options{
+		max_backpressure = -1,
+		permessage_deflate = deflate,
+		shared_compressor = shared,
+		handlers = {on_open = flow_srv_open, on_message = flow_srv_msg, user_data = f},
+	})
+	testing.expect_value(t, serr, Error.None)
+	f.srv = srv
+	port, _ := server_local_port(srv)
+	cli, cerr := connect(&f.l, {address = net.IP4_Loopback, port = port}, "127.0.0.1", "/", Client_Options{
+		max_backpressure = 8 * 1024 * 1024,
+		permessage_deflate = deflate,
+		handlers = {on_open = flow_cli_open, on_message = flow_cli_msg, user_data = f},
+	})
+	testing.expect_value(t, cerr, Error.None)
+	f.cli = cli
+	for _ in 0 ..< 400 {
+		if f.open && f.srv_conn != nil {
+			return true
+		}
+		_ = loop.loop_run_once(&f.l, 5)
+	}
+	return false
+}
+
+@(private = "file")
+flow_wait :: proc(f: ^Flow, count: int) {
+	for _ in 0 ..< 4000 {
+		if f.count >= count {
+			break
+		}
+		_ = loop.loop_run_once(&f.l, 1)
+	}
+}
+
+@(private = "file")
+flow_stop :: proc(f: ^Flow) {
+	terminate(f.cli)
+	server_destroy(f.srv)
+	loop.loop_destroy(&f.l)
+	delete(f.got)
+}
+
+@(private = "file")
+add_frame :: proc(stream: ^[dynamic]u8, opcode: wc.Opcode, payload: []u8, fin: bool) {
+	buf := make([]u8, len(payload) + 14)
+	defer delete(buf)
+	n, err := wc.encode_frame_ex(buf, opcode, payload, fin, false, {0x11, 0x22, 0x33, 0x44}, true)
+	assert(err == .None)
+	append(stream, ..buf[:n])
+}
+
+@(private = "file")
+letters :: proc(n: int) -> []u8 {
+	out := make([]u8, n)
+	for i in 0 ..< n {
+		out[i] = u8('a' + rand.int_max(26))
+	}
+	return out
+}
+
+@(test)
+test_frames_cut_at_every_byte_echo_and_leave_no_extension :: proc(t: ^testing.T) {
+	f: Flow
+	if !flow_start(t, &f, false, false) {
+		testing.fail_now(t, "no connection")
+	}
+	defer flow_stop(&f)
+	stream, want: [dynamic]u8
+	defer delete(stream)
+	defer delete(want)
+	text := "h\u00e9llo \u4e16\u754c \U0001F600"
+	long := letters(300)
+	defer delete(long)
+	add_frame(&stream, .Text, transmute([]u8)text, true)
+	record(&want, .Text, transmute([]u8)text)
+	// A fragmented text cut inside a code point, with a ping between the parts.
+	add_frame(&stream, .Text, transmute([]u8)text[:2], false)
+	add_frame(&stream, .Ping, {'p'}, true)
+	add_frame(&stream, .Continuation, transmute([]u8)text[2:], true)
+	record(&want, .Text, transmute([]u8)text)
+	add_frame(&stream, .Binary, long, true)
+	record(&want, .Binary, long)
+	add_frame(&stream, .Text, nil, true)
+	record(&want, .Text, nil)
+	for cut in 0 ..= len(stream) {
+		clear(&f.got)
+		f.count = 0
+		testing.expect_value(t, raw_write(f.cli, stream[:cut]), Error.None)
+		for _ in 0 ..< 3 {
+			_ = loop.loop_run_once(&f.l, 1)
+		}
+		testing.expect_value(t, raw_write(f.cli, stream[cut:]), Error.None)
+		flow_wait(&f, 4)
+		if !testing.expect_value(t, f.count, 4) || !testing.expect(t, string(f.got[:]) == string(want[:]), "echoes differ") {
+			testing.expectf(t, false, "cut at %d of %d", cut, len(stream))
+			return
+		}
+		testing.expect(t, f.srv_conn.ext == nil, "a quiet connection keeps an extension")
+	}
+}
+
+@(test)
+test_batch_overflow_and_large_frames_keep_order :: proc(t: ^testing.T) {
+	f: Flow
+	if !flow_start(t, &f, false, false) {
+		testing.fail_now(t, "no connection")
+	}
+	defer flow_stop(&f)
+	stream, want: [dynamic]u8
+	defer delete(stream)
+	defer delete(want)
+	sizes := [?]int{1, 125, 126, 2000, 16 * 1024 - 5, 16 * 1024 - 4, 16 * 1024, 70000, 7, 200000, 3}
+	count := 0
+	for _ in 0 ..< 3 {
+		for size in sizes {
+			data := letters(size)
+			defer delete(data)
+			add_frame(&stream, .Binary, data, true)
+			record(&want, .Binary, data)
+			count += 1
+		}
+		// Enough small ones to fill the batch more than once.
+		for _ in 0 ..< 200 {
+			data := letters(900)
+			defer delete(data)
+			add_frame(&stream, .Text, data, true)
+			record(&want, .Text, data)
+			count += 1
+		}
+	}
+	testing.expect_value(t, raw_write(f.cli, stream[:]), Error.None)
+	flow_wait(&f, count)
+	testing.expect_value(t, f.count, count)
+	testing.expect(t, string(f.got[:]) == string(want[:]), "echoes differ")
+}
+
+@(test)
+test_compression_with_shared_and_dedicated_compressor :: proc(t: ^testing.T) {
+	for shared in ([?]bool{false, true}) {
+		f: Flow
+		if !flow_start(t, &f, true, shared) {
+			testing.fail_now(t, "no connection")
+		}
+		testing.expect(t, f.srv_conn.ext != nil && f.srv_conn.ext.codec == nil, "a codec before the first message")
+		want: [dynamic]u8
+		big := letters(100_000)
+		for i in 0 ..< 6 {
+			data := i % 3 == 2 ? big : big[:200 + i]
+			result, err := send_binary(f.cli, data)
+			testing.expect(t, result == .Sent && err == .None, "send")
+			record(&want, .Binary, data)
+			flow_wait(&f, i + 1)
+		}
+		testing.expect_value(t, f.count, 6)
+		testing.expect(t, string(f.got[:]) == string(want[:]), "echoes differ")
+		codec := f.srv_conn.ext.codec
+		if testing.expect(t, codec != nil, "no codec") {
+			testing.expect(t, codec.comp_ready == !shared, "which compressor")
+			testing.expect(t, cap(codec.frag) <= DEFLATE_KEEP && cap(codec.inf_in) <= DEFLATE_KEEP, "large buffers stay")
+		}
+		delete(want)
+		delete(big)
+		flow_stop(&f)
+	}
+}
+
+@(test)
+test_backpressure_limit_holds_for_large_compressed_burst :: proc(t: ^testing.T) {
+	f: Flow
+	if !flow_start(t, &f, true, true) {
+		testing.fail_now(t, "no connection")
+	}
+	defer flow_stop(&f)
+	// Compressed it is still larger than the batch, so it never goes through the batch.
+	f.burst = letters(100_000)
+	defer delete(f.burst)
+	f.srv_conn.bp_limit = 64 * 1024
+	result, err := send_binary(f.cli, {1})
+	testing.expect(t, result == .Sent && err == .None, "send")
+	for _ in 0 ..< 400 {
+		if f.dropped > 0 {
+			break
+		}
+		_ = loop.loop_run_once(&f.l, 1)
+	}
+	testing.expect(t, f.dropped > 0, "the limit was not noticed inside one chunk")
+	testing.expect(t, f.most <= f.srv_conn.bp_limit + len(f.burst) + 1024, "more waits than the limit allows")
+}

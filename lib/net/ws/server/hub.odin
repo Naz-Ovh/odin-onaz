@@ -28,6 +28,7 @@ Loop_Hub :: struct {
 	prev_user: rawptr,
 	server:    ^Server,
 	graveyard: []^Conn,
+	buffers:   Loop_Buffers,
 }
 
 // find_hub returns the hub installed on l, or nil. It reads the
@@ -122,5 +123,6 @@ destroy_hub :: proc(l: ^loop.Loop) {
 	}
 	a := hub.allocator
 	delete(hub.graveyard, a)
+	release_buffers(&hub.buffers, a)
 	free(hub, a)
 }

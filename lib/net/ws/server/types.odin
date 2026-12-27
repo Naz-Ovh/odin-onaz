@@ -164,66 +164,61 @@ Timer_Purpose :: enum u8 {
 	Close,
 }
 
-// Conn_Ext holds the larger, mostly optional per-connection state:
-// the codec, client handshake state, send/overflow/batch buffers,
-// pub/sub subscriptions and queues, and the client copy of handlers.
-// A server connection frees this extension once its handshake finishes
-// if nothing in it is still live (no deflate, subprotocol, on_open
-// sends/subscriptions or leftover frames), so idle server connections
-// keep only the small Conn core. Every field is zero-valid and lazily
-// allocated through ensure_ext.
+// Conn_Ext holds the optional state of a connection: a codec for a frame that did not arrive
+// whole, bytes waiting for the socket, subscriptions and what only a client needs. A server
+// connection has one only while something in it is in use. Every field is zero-valid.
 Conn_Ext :: struct {
-	allocator:          runtime.Allocator,
-	max_payload:        int,
-	handshake_max:      int,
-	close_timeout_secs: int,
-	handlers:          Handlers,
-	codec:             wc.Codec,
-	codec_initialized: bool,
-	client_deflate:    bool,
-	frag_send_active:  bool,
-	frag_text:         bool,
-	send_utf8:         wc.UTF8_State,
+	allocator:        runtime.Allocator,
+	codec:            ^wc.Codec,
+	// The negotiated permessage-deflate parameters, for the codec of a server connection.
+	deflate:          Deflate_Params,
+	frag_send_active: bool,
+	frag_text:        bool,
+	send_utf8:        wc.UTF8_State,
+	selected_sp:      string,
 
-	// Client-only owned handshake state.
-	client_ctx:  loop.Context,
-	host:        string,
-	path:        string,
-	hs_key_buf:  [24]u8,
-	hs_key_len:  int,
-	hs_key:      string,
-	offer:       wc.Permessage_Deflate,
-	offered_sp:  []string,
-	offered_hdr: []Header,
-	selected_sp: string,
-
-	// Handshake receive buffer (bounded by handshake_max).
+	// Handshake receive buffer (bounded by handshake_max), freed after the handshake.
 	hs_buf: []u8,
 
-	// Send path: overflow bytes the loop queue could not take, plus
-	// the reusable encode scratch (owned with allocator).
+	// Bytes the loop queue could not take, owned with allocator.
 	pending:       []u8,
 	pending_start: int,
-	// Upper bound on buffered_amount derived from bytes handed to
-	// raw_write since the last exact queued_bytes query; lets the
-	// per-message backpressure check skip socket lookups while below
-	// the limit.
-	write_hint: int,
-	enc_scratch: []u8,
-	// Per-receive-chunk output batch: while batch_active, raw_write
-	// appends encoded bytes here and process_feed flushes them in one
-	// loop write at the end of the chunk (or at the size threshold).
-	send_batch:       []u8,
-	send_batch_len:   int,
-	batch_active:     bool,
-	batch_wrote_loop: bool,
-	// pub_queue is allocated with len == capacity; pub_queue_len is
-	// the number of live entries. Entries hold shared frames owned by
-	// Server.pending_frames, never freed per connection.
+
+	// The queued deliveries: the first one here, so that one publication costs no allocation,
+	// the rest in pub_queue (len == capacity). pub_queue_len counts both. They point at shared
+	// frames owned by Server.pending_frames.
+	pub_first:     Pending_Publish,
 	pub_queue:     []Pending_Publish,
 	pub_queue_len: int,
 
 	subs: []string,
+
+	client: ^Client_State,
+}
+
+// Deflate_Params is wc.Permessage_Deflate as negotiated, in four bytes.
+Deflate_Params :: struct {
+	server_no_context_takeover: bool,
+	client_no_context_takeover: bool,
+	server_max_window_bits:     i8, // 0, -1 or 8..15
+	client_max_window_bits:     i8,
+}
+
+// Client_State is what only a connection made by connect has.
+Client_State :: struct {
+	handlers:           Handlers,
+	handshake_max:      int,
+	close_timeout_secs: int,
+	client_deflate:     bool,
+	client_ctx:         loop.Context, // the socket points at it
+	host:               string,
+	path:               string,
+	hs_key_buf:         [24]u8,
+	hs_key_len:         int,
+	hs_key:             string,
+	offer:              wc.Permessage_Deflate,
+	offered_sp:         []string,
+	offered_hdr:        []Header,
 }
 
 // Conn is one async WebSocket connection (either role). It is owned
@@ -240,7 +235,7 @@ Conn :: struct {
 	handlers:    ^Handlers,
 	// user_data is the application's pointer for this connection. The library never reads it.
 	user_data:   rawptr,
-	// max_payload is the message limit of a server connection (the server's unless adopt set one).
+	// max_payload is the message limit (of a server connection the server's unless adopt set one).
 	max_payload: int,
 
 	// Tuning copied from the options at creation.
@@ -300,6 +295,9 @@ Server :: struct {
 	pub_dirty_len:      int,
 	pending_frames:     []Pending_Frame,
 	pending_frames_len: int,
+	// The arrays of the last batch, kept for the next one.
+	spare_dirty:        []^Conn,
+	spare_frames:       []Pending_Frame,
 	hub:                ^Loop_Hub,
 	// route_handlers holds the distinct handler tables adopt was given (see adopt.odin).
 	route_handlers:     []^Handlers,

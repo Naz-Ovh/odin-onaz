@@ -164,26 +164,31 @@ dirty_append :: proc(srv: ^Server, c: ^Conn) -> bool {
 	return true
 }
 
-// pub_queue_append appends one delivery reference to c's queue,
-// growing the backing array geometrically (len(c.pub_queue) is its
-// allocated capacity; pub_queue_len is the live count).
+// pub_queue_append adds one delivery reference to c's queue. The first one is stored in the
+// extension; the array for the others grows geometrically.
 @(require_results)
 pub_queue_append :: proc(c: ^Conn, job: Pending_Publish, allocator: runtime.Allocator) -> bool {
 	if !ensure_ext(c) {
 		return false
 	}
 	e := c.ext
-	if e.pub_queue_len == len(e.pub_queue) {
-		new_cap := max(16, len(e.pub_queue) * 2)
+	if e.pub_queue_len == 0 {
+		e.pub_first = job
+		e.pub_queue_len = 1
+		return true
+	}
+	at := e.pub_queue_len - 1
+	if at == len(e.pub_queue) {
+		new_cap := max(8, len(e.pub_queue) * 2)
 		grown, aerr := make([]Pending_Publish, new_cap, allocator)
 		if aerr != nil {
 			return false
 		}
-		copy(grown[:e.pub_queue_len], e.pub_queue[:e.pub_queue_len])
+		copy(grown, e.pub_queue)
 		delete(e.pub_queue, allocator)
 		e.pub_queue = grown
 	}
-	e.pub_queue[e.pub_queue_len] = job
+	e.pub_queue[at] = job
 	e.pub_queue_len += 1
 	return true
 }
@@ -252,43 +257,44 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 	if len(subs) == 0 {
 		return 0
 	}
-	live := 0
-	deflate_live := 0
-	for sub in subs {
-		if sub != nil && !sub.cleaned && !sub.dead {
-			live += 1
-			if sub.deflate_on {
-				deflate_live += 1
-			}
-		}
-	}
-	if live == 0 {
-		return 0
-	}
 	// Invalid text used to be queued per subscriber and dropped at
 	// send time; validate once here and report the same queued count.
 	if kind == .Text && !wc.utf8_validate(data) {
+		live := 0
+		for sub in subs {
+			if sub != nil && !sub.cleaned && !sub.dead {
+				live += 1
+			}
+		}
 		return live
 	}
-	frame, frame_ok := make_published_frame(srv, kind, data, false)
-	if !frame_ok {
-		return 0
-	}
-	compressed: []u8
-	if deflate_live > 0 && len(data) > 0 && srv.opts.permessage_deflate && srv.opts.shared_compressor {
-		if payload, cerr := wc.compress_permessage(data, srv.allocator); cerr == .None {
-			compressed, _ = make_published_frame(srv, kind, payload, true)
-			delete(payload, srv.allocator)
-		}
-	}
+	// One pass over the subscribers: each frame is built when the first one needs it.
+	frame, compressed: []u8
+	share := len(data) > 0 && srv.opts.permessage_deflate && srv.opts.shared_compressor
 	queued := 0
 	for sub in subs {
 		if sub == nil || sub.cleaned || sub.dead {
 			continue
 		}
+		if frame == nil {
+			made, ok := make_published_frame(srv, kind, data, false)
+			if !ok {
+				return 0
+			}
+			frame = made
+		}
 		chosen := frame
-		if compressed != nil && sub.deflate_on {
-			chosen = compressed
+		if share && sub.deflate_on {
+			if compressed == nil {
+				if payload, cerr := wc.compress_permessage(data, srv.allocator); cerr == .None {
+					compressed, _ = make_published_frame(srv, kind, payload, true)
+					delete(payload, srv.allocator)
+				}
+				share = compressed != nil
+			}
+			if compressed != nil {
+				chosen = compressed
+			}
 		}
 		first := sub.ext == nil || sub.ext.pub_queue_len == 0
 		if !pub_queue_append(sub, Pending_Publish{kind = kind, data = chosen}, srv.allocator) {
@@ -348,58 +354,77 @@ server_publish_binary :: proc(srv: ^Server, topic: string, msg: []u8) -> int {
 	return publish_from(srv, topic, .Binary, msg)
 }
 
-// drain_pending sends every subscriber's queued publications as
-// one corked batch per subscriber. Runs only from the server post
-// hook, so a burst of publishes inside one iteration is delivered
-// together at its boundary: cork, write all shared frames, one flush
-// (plus any cork-overflow flushes for very large backlogs) per
-// subscriber. The batch lists are detached first so a publish from a
-// close callback during the drain starts a fresh batch.
+// drain_pending sends every subscriber's queued publications. Runs only from the server post
+// hook, so a burst of publishes inside one iteration is delivered together at its boundary:
+// one delivery is written straight from the shared frame, more are corked into one write (plus
+// any cork-overflow flushes). The batch lists are detached first so a publish from a close
+// callback during the drain starts a fresh batch.
 drain_pending :: proc(srv: ^Server) {
 	dirty_len := srv.pub_dirty_len
-	dirty := srv.pub_dirty
-	srv.pub_dirty = nil
-	srv.pub_dirty_len = 0
 	frame_len := srv.pending_frames_len
+	if dirty_len == 0 && frame_len == 0 {
+		return
+	}
+	dirty := srv.pub_dirty
+	srv.pub_dirty = srv.spare_dirty
+	srv.spare_dirty = nil
+	srv.pub_dirty_len = 0
 	frames := srv.pending_frames
-	srv.pending_frames = nil
+	srv.pending_frames = srv.spare_frames
+	srv.spare_frames = nil
 	srv.pending_frames_len = 0
 	for i in 0 ..< dirty_len {
 		c := dirty[i]
-		if c == nil {
+		if c == nil || c.ext == nil {
 			continue
 		}
-		if c.ext == nil {
-			continue
-		}
-		e := c.ext
-		backing := e.pub_queue
-		qlen := e.pub_queue_len
-		e.pub_queue = nil
-		e.pub_queue_len = 0
-		if qlen > 0 && backing != nil && !c.cleaned && !c.dead {
-			corked := loop.cork(srv.loop_ptr, c.sock) == .None
-			queue := backing[:qlen]
-			for job in queue {
-				if !c.cleaned && !c.dead && !c.close_sent && c.state == .Open {
-					send_pub_frame(c, job)
-				}
-			}
-			if corked && !c.cleaned {
-				_ = loop.uncork(srv.loop_ptr, c.sock)
-			}
-		}
-		if backing != nil {
-			delete(backing, srv.allocator)
-		}
+		drain_conn(srv, c)
 	}
-	if dirty != nil {
+	for i in 0 ..< frame_len {
+		delete(frames[i].frame, srv.allocator)
+	}
+	keep_arrays(srv, dirty, frames)
+}
+
+// keep_arrays gives the arrays of a drained batch to the next one. A callback that published
+// during the drain has arrays of its own, so one pair is freed then.
+keep_arrays :: proc(srv: ^Server, dirty: []^Conn, frames: []Pending_Frame) {
+	if srv.spare_dirty == nil {
+		srv.spare_dirty = dirty
+	} else {
 		delete(dirty, srv.allocator)
 	}
-	if frames != nil {
-		for i in 0 ..< frame_len {
-			delete(frames[i].frame, srv.allocator)
-		}
+	if srv.spare_frames == nil {
+		srv.spare_frames = frames
+	} else {
 		delete(frames, srv.allocator)
+	}
+}
+
+// drain_conn sends the queue of one subscriber and empties it.
+drain_conn :: proc(srv: ^Server, c: ^Conn) {
+	e := c.ext
+	first := e.pub_first
+	backing := e.pub_queue
+	qlen := e.pub_queue_len
+	e.pub_queue = nil
+	e.pub_queue_len = 0
+	if qlen > 0 && !c.cleaned && !c.dead {
+		// A single frame needs no cork: it goes to the socket without a copy.
+		corked := qlen > 1 && loop.cork(srv.loop_ptr, c.sock) == .None
+		if !c.close_sent && c.state == .Open {
+			send_pub_frame(c, first)
+		}
+		for job in backing[:max(0, qlen - 1)] {
+			if !c.cleaned && !c.dead && !c.close_sent && c.state == .Open {
+				send_pub_frame(c, job)
+			}
+		}
+		if corked && !c.cleaned {
+			_ = loop.uncork(srv.loop_ptr, c.sock)
+		}
+	}
+	if backing != nil {
+		delete(backing, srv.allocator)
 	}
 }
