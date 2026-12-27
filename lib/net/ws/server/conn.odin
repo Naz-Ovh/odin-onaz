@@ -106,10 +106,14 @@ release_ext :: proc(c: ^Conn) {
 	delete(e.pending, a)
 	delete(e.pub_queue, a)
 	free_string(e.selected_sp, a)
-	for sub in e.subs {
-		free_string(sub, a)
+	for i in 0 ..< e.subs_len {
+		free(e.subs[i], a)
 	}
 	delete(e.subs, a)
+	if e.sub_map != nil {
+		delete(e.sub_map.slots, a)
+		free(e.sub_map, a)
+	}
 	release_client_state(c)
 	free(e, a)
 	c.ext = nil
@@ -152,7 +156,7 @@ maybe_release_idle_ext :: proc(c: ^Conn) {
 	if e == nil {
 		return
 	}
-	if e.codec != nil || e.pending != nil || e.pub_queue != nil || e.pub_queue_len > 0 || len(e.subs) > 0 ||
+	if e.codec != nil || e.pending != nil || e.pub_queue != nil || e.pub_queue_len > 0 || e.subs_len > 0 ||
 	   len(e.selected_sp) > 0 || e.frag_send_active {
 		return
 	}
@@ -391,12 +395,19 @@ hook_open_server :: proc(l: ^loop.Loop, s: loop.Socket) {
 		loop.close(l, s)
 		return
 	}
-	if !store_conn(l, s, nc) {
+	// Register before storing: a failed registration refuses the
+	// connection while its socket extension is still empty.
+	if !append_client(srv, nc) {
 		free_conn(nc)
 		loop.close(l, s)
 		return
 	}
-	append_client(srv, nc)
+	if !store_conn(l, s, nc) {
+		remove_client(srv, nc)
+		free_conn(nc)
+		loop.close(l, s)
+		return
+	}
 }
 
 hook_data :: proc(l: ^loop.Loop, s: loop.Socket, data: []u8) {
@@ -506,7 +517,7 @@ new_conn :: proc(l: ^loop.Loop, s: loop.Socket, allocator: runtime.Allocator) ->
 	if aerr != nil || c == nil {
 		return nil
 	}
-	c^ = Conn{loop_ptr = l, sock = s, state = .Handshake}
+	c^ = Conn{loop_ptr = l, sock = s, state = .Handshake, client_pos = NO_POS, dirty_pos = NO_POS}
 	return c
 }
 
@@ -558,8 +569,10 @@ cleanup_conn :: proc(c: ^Conn, notify_code: u16, reason: []u8) {
 	srv := c.server
 	if srv != nil {
 		if c.ext != nil {
-			for topic_name in c.ext.subs {
-				topic_remove_sub(srv, topic_name, c)
+			// Backwards: each record swaps the last one into its place,
+			// and that one was already visited in this direction.
+			for i := c.ext.subs_len - 1; i >= 0; i -= 1 {
+				sub_unlink(srv, c.ext.subs[i])
 			}
 		}
 		remove_client(srv, c)
@@ -582,36 +595,4 @@ cleanup_conn :: proc(c: ^Conn, notify_code: u16, reason: []u8) {
 	}
 	notify_close(c, notify_code, reason)
 	defer_or_free(c)
-}
-
-// append_client registers a server connection (manual slice growth
-// with the server allocator; uses context append primitives on a
-// dynamic-free slice via reserve+resize through make+copy).
-append_client :: proc(srv: ^Server, c: ^Conn) {
-	grown, ok := buf_append_conn(srv.clients, c, srv.allocator)
-	if ok {
-		srv.clients = grown
-	}
-}
-
-buf_append_conn :: proc(buf: []^Conn, c: ^Conn, allocator: runtime.Allocator) -> ([]^Conn, bool) {
-	need := len(buf) + 1
-	grown, aerr := make([]^Conn, need, allocator)
-	if aerr != nil {
-		return buf, false
-	}
-	copy(grown, buf)
-	grown[len(buf)] = c
-	delete(buf, allocator)
-	return grown, true
-}
-
-remove_client :: proc(srv: ^Server, c: ^Conn) {
-	for ci in 0 ..< len(srv.clients) {
-		if srv.clients[ci] == c {
-			srv.clients[ci] = srv.clients[len(srv.clients) - 1]
-			srv.clients = srv.clients[:len(srv.clients) - 1]
-			return
-		}
-	}
 }

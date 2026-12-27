@@ -82,7 +82,15 @@ adopt :: proc(srv: ^Server, s: loop.Socket, headers: []hp.Header, rest: []u8, op
 		loop.close(l, s)
 		return nil, .Out_Of_Memory
 	}
-	if !store_conn(l, s, c) || !register_conn(srv, c) {
+	// Register before storing, so a failed registration never leaves
+	// the socket pointing at a freed connection.
+	if !append_client(srv, c) {
+		free_conn(c)
+		loop.close(l, s)
+		return nil, .Out_Of_Memory
+	}
+	if !store_conn(l, s, c) {
+		remove_client(srv, c)
 		free_conn(c)
 		loop.close(l, s)
 		return nil, .Out_Of_Memory
@@ -194,15 +202,6 @@ apply_adopt_options :: proc(c: ^Conn, table: ^Handlers, opts: Adopt_Options) {
 	}
 }
 
-@(private)
-register_conn :: proc(srv: ^Server, c: ^Conn) -> bool {
-	grown, ok := buf_append_conn(srv.clients, c, srv.allocator)
-	if ok {
-		srv.clients = grown
-	}
-	return ok
-}
-
 // route_handlers_for returns the table for h. The server's table is used for an empty h. Other
 // tables are kept once per distinct value, so a connection costs one pointer.
 @(private)
@@ -210,9 +209,9 @@ route_handlers_for :: proc(srv: ^Server, h: Handlers) -> (^Handlers, bool) {
 	if h == (Handlers{}) {
 		return &srv.opts.handlers, true
 	}
-	for known in srv.route_handlers {
-		if known^ == h {
-			return known, true
+	for i in 0 ..< srv.route_handlers_len {
+		if srv.route_handlers[i]^ == h {
+			return srv.route_handlers[i], true
 		}
 	}
 	table, aerr := new(Handlers, srv.allocator)
@@ -220,15 +219,14 @@ route_handlers_for :: proc(srv: ^Server, h: Handlers) -> (^Handlers, bool) {
 		return nil, false
 	}
 	table^ = h
-	grown, gerr := make([]^Handlers, len(srv.route_handlers) + 1, srv.allocator)
-	if gerr != nil {
+	grown, ok := vec_reserve(srv.route_handlers, srv.route_handlers_len, 8, srv.allocator)
+	if !ok {
 		free(table, srv.allocator)
 		return nil, false
 	}
-	copy(grown, srv.route_handlers)
-	grown[len(srv.route_handlers)] = table
-	delete(srv.route_handlers, srv.allocator)
 	srv.route_handlers = grown
+	srv.route_handlers[srv.route_handlers_len] = table
+	srv.route_handlers_len += 1
 	return table, true
 }
 

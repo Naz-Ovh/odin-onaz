@@ -27,7 +27,9 @@ Loop_Hub :: struct {
 	prev_post: loop.Hook,
 	prev_user: rawptr,
 	server:    ^Server,
+	// graveyard has len == capacity; graveyard_len entries are live.
 	graveyard: []^Conn,
+	graveyard_len: int,
 	buffers:   Loop_Buffers,
 }
 
@@ -85,10 +87,11 @@ hub_post :: proc(l: ^loop.Loop, data: rawptr) {
 }
 
 reap_graveyard :: proc(hub: ^Loop_Hub) {
-	for c in hub.graveyard {
-		free_conn(c)
+	for i in 0 ..< hub.graveyard_len {
+		free_conn(hub.graveyard[i])
+		hub.graveyard[i] = nil
 	}
-	hub.graveyard = hub.graveyard[:0]
+	hub.graveyard_len = 0
 }
 
 // defer_or_free either graveyards a cleaned Conn for the next post
@@ -101,12 +104,14 @@ defer_or_free :: proc(c: ^Conn) {
 		free_conn(c)
 		return
 	}
-	grown, ok := buf_append_conn(hub.graveyard, c, hub.allocator)
+	grown, ok := vec_reserve(hub.graveyard, hub.graveyard_len, 64, hub.allocator)
 	if !ok {
 		free_conn(c)
 		return
 	}
 	hub.graveyard = grown
+	hub.graveyard[hub.graveyard_len] = c
+	hub.graveyard_len += 1
 }
 
 // destroy_hub reaps the graveyard, restores the pre-hub post hook

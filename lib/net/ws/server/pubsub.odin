@@ -10,58 +10,8 @@ import loop "onaz:net/loop"
 import wc "onaz:net/ws/codec"
 
 // ---------------- pub/sub (flat store) ----------------
-
-topic_index :: proc(srv: ^Server, name: string) -> int {
-	for t, i in srv.topics {
-		if t.name == name {
-			return i
-		}
-	}
-	return -1
-}
-
-ensure_topic :: proc(srv: ^Server, name: string) -> int {
-	idx := topic_index(srv, name)
-	if idx >= 0 {
-		return idx
-	}
-	cloned, ok := clone_string(name, srv.allocator)
-	if !ok {
-		return -1
-	}
-	grown, aerr := make([]Topic, len(srv.topics) + 1, srv.allocator)
-	if aerr != nil {
-		free_string(cloned, srv.allocator)
-		return -1
-	}
-	copy(grown, srv.topics)
-	grown[len(srv.topics)] = Topic{name = cloned}
-	delete(srv.topics, srv.allocator)
-	srv.topics = grown
-	return len(grown) - 1
-}
-
-topic_remove_sub :: proc(srv: ^Server, name: string, c: ^Conn) {
-	idx := topic_index(srv, name)
-	if idx < 0 {
-		return
-	}
-	subs := &srv.topics[idx].subs
-	for i in 0 ..< len(subs^) {
-		if subs^[i] == c {
-			subs^[i] = subs^[len(subs^) - 1]
-			subs^ = subs^[:len(subs^) - 1]
-			break
-		}
-	}
-	if len(subs^) == 0 {
-		free_string(srv.topics[idx].name, srv.allocator)
-		delete(subs^, srv.allocator)
-		last := len(srv.topics) - 1
-		srv.topics[idx] = srv.topics[last]
-		srv.topics = srv.topics[:last]
-	}
-}
+// The topic hash table, the topic list and the subscription records
+// live in lists.odin; subscribe/unsubscribe below are constant time.
 
 // subscribe adds c to topic (idempotent) [high].
 @(require_results)
@@ -69,41 +19,49 @@ subscribe :: proc(c: ^Conn, topic: string) -> Error {
 	if c == nil || c.server == nil || c.cleaned {
 		return .Closed
 	}
-	if c.ext != nil {
-		for existing in c.ext.subs {
-			if existing == topic {
-				return .None
-			}
-		}
+	srv := c.server
+	t := topic_find(srv, topic)
+	if t != nil && conn_sub_find(c, t) != nil {
+		return .None
 	}
 	if !ensure_ext(c) {
 		return .Out_Of_Memory
 	}
-	e := c.ext
-	srv := c.server
-	idx := ensure_topic(srv, topic)
-	if idx < 0 {
+	made := false
+	if t == nil {
+		t = ensure_topic(srv, topic)
+		if t == nil {
+			return .Out_Of_Memory
+		}
+		made = true
+	}
+	a := srv.allocator
+	sub, aerr := new(Sub, a)
+	if aerr != nil || sub == nil {
+		if made {
+			topic_unlink(srv, t)
+		}
 		return .Out_Of_Memory
 	}
-	grown_subs, ok := buf_append_conn(srv.topics[idx].subs, c, srv.allocator)
-	if !ok {
+	sub^ = Sub{topic = t, conn = c, conn_hash_slot = -1}
+	// Every allocation happens before the record is linked on both
+	// sides, so a failure leaves no half subscription behind.
+	if !conn_sub_prepare(c, a) || !topic_sub_append(t, sub, a) {
+		free(sub, a)
+		if made {
+			topic_unlink(srv, t)
+		}
 		return .Out_Of_Memory
 	}
-	srv.topics[idx].subs = grown_subs
-	cloned, cok := clone_string(topic, conn_allocator(c))
-	if !cok {
+	if !conn_sub_append(c, sub, a) {
+		topic_sub_remove(t, sub)
+		free(sub, a)
+		if made && t.subs_len == 0 {
+			topic_unlink(srv, t)
+		}
 		return .Out_Of_Memory
 	}
-	need := len(e.subs) + 1
-	grown_names, aerr := make([]string, need, conn_allocator(c))
-	if aerr != nil {
-		free_string(cloned, conn_allocator(c))
-		return .Out_Of_Memory
-	}
-	copy(grown_names, e.subs)
-	grown_names[len(e.subs)] = cloned
-	delete(e.subs, conn_allocator(c))
-	e.subs = grown_names
+	conn_sub_insert(c, sub)
 	return .None
 }
 
@@ -116,20 +74,16 @@ unsubscribe :: proc(c: ^Conn, topic: string) -> Error {
 	if c.ext == nil {
 		return .None
 	}
-	e := c.ext
-	found := false
-	for i in 0 ..< len(e.subs) {
-		if e.subs[i] == topic {
-			free_string(e.subs[i], conn_allocator(c))
-			e.subs[i] = e.subs[len(e.subs) - 1]
-			e.subs = e.subs[:len(e.subs) - 1]
-			found = true
-			break
-		}
+	srv := c.server
+	t := topic_find(srv, topic)
+	if t == nil {
+		return .None
 	}
-	if found {
-		topic_remove_sub(c.server, topic, c)
+	sub := conn_sub_find(c, t)
+	if sub == nil {
+		return .None
 	}
+	sub_unlink(srv, sub)
 	return .None
 }
 
@@ -138,27 +92,23 @@ subscriber_count :: proc(srv: ^Server, topic: string) -> int {
 	if srv == nil {
 		return 0
 	}
-	idx := topic_index(srv, topic)
-	if idx < 0 {
+	t := topic_find(srv, topic)
+	if t == nil {
 		return 0
 	}
-	return len(srv.topics[idx].subs)
+	return t.subs_len
 }
 
 // dirty_append registers c in the dirty-subscriber batch list,
 // growing the backing array geometrically.
 @(require_results)
 dirty_append :: proc(srv: ^Server, c: ^Conn) -> bool {
-	if srv.pub_dirty_len == len(srv.pub_dirty) {
-		new_cap := max(64, len(srv.pub_dirty) * 2)
-		grown, aerr := make([]^Conn, new_cap, srv.allocator)
-		if aerr != nil {
-			return false
-		}
-		copy(grown[:srv.pub_dirty_len], srv.pub_dirty[:srv.pub_dirty_len])
-		delete(srv.pub_dirty, srv.allocator)
-		srv.pub_dirty = grown
+	grown, ok := vec_reserve(srv.pub_dirty, srv.pub_dirty_len, 64, srv.allocator)
+	if !ok {
+		return false
 	}
+	srv.pub_dirty = grown
+	c.dirty_pos = u32(srv.pub_dirty_len)
 	srv.pub_dirty[srv.pub_dirty_len] = c
 	srv.pub_dirty_len += 1
 	return true
@@ -274,19 +224,15 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 	if srv == nil {
 		return 0
 	}
-	idx := topic_index(srv, topic)
-	if idx < 0 {
-		return 0
-	}
-	subs := srv.topics[idx].subs
-	if len(subs) == 0 {
+	t := topic_find(srv, topic)
+	if t == nil || t.subs_len == 0 {
 		return 0
 	}
 	// Invalid text used to be queued per subscriber and dropped at
 	// send time; validate once here and report the same queued count.
 	if kind == .Text && !wc.utf8_validate(data) {
 		live := 0
-		for sub in subs {
+		for sub in t.members[:t.subs_len] {
 			if sub != nil && !sub.cleaned && !sub.dead {
 				live += 1
 			}
@@ -294,10 +240,11 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 		return live
 	}
 	// One pass over the subscribers: each frame is built when the first one needs it.
+	// No callback runs in this loop, so the member list cannot change under it.
 	frame, compressed: []u8
 	share := len(data) > 0 && srv.opts.permessage_deflate && srv.opts.shared_compressor
 	queued := 0
-	for sub in subs {
+	for sub in t.members[:t.subs_len] {
 		if sub == nil || sub.cleaned || sub.dead {
 			continue
 		}
@@ -334,11 +281,47 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 	return queued
 }
 
+// publish_snapshot_begin copies the members of t into a snapshot list.
+// The reused server buffer serves the outermost publish; a nested one
+// (a skip callback that publishes again) gets a temporary array.
+@(require_results)
+publish_snapshot_begin :: proc(srv: ^Server, t: ^Topic) -> (snap: []^Conn, owned: []^Conn) {
+	if srv.pub_snapshot_depth == 0 {
+		for len(srv.pub_snapshot) < t.subs_len {
+			grown, ok := vec_reserve(srv.pub_snapshot, len(srv.pub_snapshot), 64, srv.allocator)
+			if !ok {
+				return nil, nil
+			}
+			srv.pub_snapshot = grown
+		}
+		copy(srv.pub_snapshot, t.members[:t.subs_len])
+		srv.pub_snapshot_depth = 1
+		return srv.pub_snapshot[:t.subs_len], nil
+	}
+	temp, aerr := make([]^Conn, t.subs_len, srv.allocator)
+	if aerr != nil {
+		return nil, nil
+	}
+	copy(temp, t.members[:t.subs_len])
+	return temp, temp
+}
+
+// publish_snapshot_end finishes a snapshot from publish_snapshot_begin.
+publish_snapshot_end :: proc(srv: ^Server, owned: []^Conn) {
+	if owned != nil {
+		delete(owned, srv.allocator)
+	} else {
+		srv.pub_snapshot_depth = 0
+	}
+}
+
 // server_publish_shared queues deliveries of an already encoded frame that is shared with other
 // servers. plain goes to plain subscribers and compressed, when non-empty, to deflated ones.
 // Subscribers equal to skip are left out, and skip_extra (when set) can leave out more. When
 // taken is true the server keeps one reference until its next drain or destroy, then calls
 // release(release_data) once. With no eligible subscriber nothing is queued and taken is false.
+// The members are snapshotted first: skip_extra may unsubscribe or close
+// members, or end the topic, and the snapshot keeps both passes safe.
 @(require_results)
 server_publish_shared :: proc(
 	srv: ^Server,
@@ -355,13 +338,24 @@ server_publish_shared :: proc(
 	if srv == nil || len(plain) < 2 {
 		return 0, false
 	}
-	idx := topic_index(srv, topic)
-	if idx < 0 {
+	t := topic_find(srv, topic)
+	if t == nil || t.subs_len == 0 {
 		return 0, false
 	}
-	subs := srv.topics[idx].subs
+	// Without a callback nothing can change the members during the publish.
+	snap := t.members[:t.subs_len]
+	owned: []^Conn
+	if skip_extra != nil {
+		snap, owned = publish_snapshot_begin(srv, t)
+		if snap == nil {
+			return 0, false
+		}
+	}
+	defer if skip_extra != nil {
+		publish_snapshot_end(srv, owned)
+	}
 	eligible := 0
-	for sub in subs {
+	for sub in snap {
 		if sub == nil || sub == skip || sub.cleaned || sub.dead {
 			continue
 		}
@@ -377,7 +371,7 @@ server_publish_shared :: proc(
 	if !pending_frame_add_full(srv, entry) {
 		return 0, false
 	}
-	for sub in subs {
+	for sub in snap {
 		if sub == nil || sub == skip || sub.cleaned || sub.dead {
 			continue
 		}
@@ -401,15 +395,23 @@ server_publish_shared :: proc(
 	return queued, true
 }
 
-// remove_dirty unregisters c from the dirty-subscriber list.
+// remove_dirty unregisters c from the dirty-subscriber list by its stored place.
+// A place left over from a drained batch is harmless: the entry must be c itself.
 remove_dirty :: proc(srv: ^Server, c: ^Conn) {
-	for i in 0 ..< srv.pub_dirty_len {
-		if srv.pub_dirty[i] == c {
-			srv.pub_dirty[i] = srv.pub_dirty[srv.pub_dirty_len - 1]
-			srv.pub_dirty_len -= 1
-			return
-		}
+	pos := c.dirty_pos
+	if pos == NO_POS {
+		return
 	}
+	c.dirty_pos = NO_POS
+	i := int(pos)
+	if i >= srv.pub_dirty_len || srv.pub_dirty[i] != c {
+		return
+	}
+	last := srv.pub_dirty[srv.pub_dirty_len - 1]
+	srv.pub_dirty[i] = last
+	last.dirty_pos = pos
+	srv.pub_dirty[srv.pub_dirty_len - 1] = nil
+	srv.pub_dirty_len -= 1
 }
 
 // publish queues a Text delivery to every subscriber of topic

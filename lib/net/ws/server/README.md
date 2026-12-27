@@ -160,10 +160,10 @@ Heap bytes for one quiet connection, 10,000 open
 
 | Connection | Heap bytes |
 | --- | --- |
-| plain, new or after traffic | 104 |
-| with one subscription | about 310 |
-| permessage-deflate, new | about 280 |
-| permessage-deflate, used, `shared_compressor` | about 1,500 |
+| plain, new or after traffic | 117 |
+| with one subscription | about 362 |
+| permessage-deflate, new | about 309 |
+| permessage-deflate, used, `shared_compressor` | about 1,508 |
 | permessage-deflate, used, its own compressor | about 730,000 |
 
 The last line is the price of context takeover: the compressor of
@@ -230,10 +230,10 @@ Who waits for whom:
 The hub of this package lives in `Loop.user_data` and uses `Loop.post`. The HTTP
 server leaves both free, so the two do not collide.
 
-Memory of a quiet adopted connection (10,000 measured): the `Conn` core of 96
-bytes plus 8 bytes in the connection list, so 104 bytes of heap, and the loop
-slot of 128 bytes (the same slot an HTTP connection has). The HTTP state is
-gone and there is no `Conn_Ext`.
+Memory of a quiet adopted connection (10,000 measured): the `Conn` core of 104
+bytes plus its (amortised) entry in the connection list, about 117 bytes of
+heap, and the loop slot of 128 bytes (the same slot an HTTP connection has).
+The HTTP state is gone and there is no `Conn_Ext`.
 
 ## Files
 
@@ -245,6 +245,9 @@ gone and there is no `Conn_Ext`.
   the compressor and the inflate buffers.
 - `server.odin` — listener, upgrade handshake, upgrade_socket.
 - `pubsub.odin` — flat topics, shared-frame publish queueing, post-hook drain.
+- `lists.odin` — the indexed lists behind them: clients, the topic hash
+  table, subscription records and geometric growth, all constant-time
+  to join and leave.
 - `client.odin` — async connect/connect_url, client handshake.
 - `hub.odin` — per-loop post-hook hub and connection reaping.
 - `buffers_test.odin` — frames cut at every byte, batch overflow and large frames,

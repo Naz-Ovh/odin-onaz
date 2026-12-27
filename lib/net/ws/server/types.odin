@@ -172,6 +172,9 @@ Timer_Purpose :: enum u8 {
 	Close,
 }
 
+// NO_POS marks a connection that is not in an indexed list (its client or dirty position).
+NO_POS :: max(u32)
+
 // Conn_Ext holds the optional state of a connection: a codec for a frame that did not arrive
 // whole, bytes waiting for the socket, subscriptions and what only a client needs. A server
 // connection has one only while something in it is in use. Every field is zero-valid.
@@ -199,7 +202,11 @@ Conn_Ext :: struct {
 	pub_queue:     []Pending_Publish,
 	pub_queue_len: int,
 
-	subs: []string,
+	// Subscriptions: subs has len == capacity and subs_len live entries. sub_map (built
+	// once a connection joins more than a few topics) maps a topic to its Sub by pointer.
+	subs:            []^Sub,
+	subs_len:        int,
+	sub_map:         ^Sub_Map,
 
 	client: ^Client_State,
 }
@@ -263,13 +270,44 @@ Conn :: struct {
 	close_received: bool,
 	notified:      bool,
 	ping_pending:  bool,
+	// Positions in the server clients list and the dirty batch list; NO_POS when absent.
+	// Two u32s keep a quiet Conn within 8 bytes of its former size.
+	client_pos: u32,
+	dirty_pos:  u32,
 }
 
 // Topic is one flat pub/sub topic: an owned name plus its current
-// subscribers (server role only).
+// subscribers (server role only). members holds the connections a publish walks and subs, in the
+// same order, their records; both have len == capacity and subs_len
+// live entries; pos is the index in Server.topics and hash_slot the
+// index in the server topic hash table, so removal is constant time.
 Topic :: struct {
-	name: string,
-	subs: []^Conn,
+	name:      string,
+	members:   []^Conn,
+	subs:      []^Sub,
+	subs_len:  int,
+	pos:       int,
+	hash:      u64,
+	hash_slot: int,
+}
+
+// Sub_Map is the lazily built topic-to-subscription hash table of a
+// connection with many topics: slots has len == capacity (power of
+// two), used counts live entries plus tombstones.
+Sub_Map :: struct {
+	slots: []^Sub,
+	used:  int,
+}
+
+// Sub is one subscription: the record joining a connection and a topic.
+// topic_pos and conn_pos are its places in the two lists, so leaving
+// either side swaps the last record in and stays constant time.
+Sub :: struct {
+	topic:          ^Topic,
+	conn:           ^Conn,
+	conn_hash_slot: int,
+	topic_pos:      u32,
+	conn_pos:       u32,
 }
 
 // Pending_Publish is one queued pub/sub delivery in a subscriber's
@@ -300,8 +338,17 @@ Server :: struct {
 	opts:               Server_Options,
 	listener:           loop.Socket,
 	conn_ctx:           loop.Context,
-	clients:            []^Conn,
-	topics:             []Topic,
+	// clients and topics are dynamic arrays (len == live count, spare
+	// capacity inside); their allocators are set in server_init.
+	clients:            [dynamic]^Conn,
+	topics:             [dynamic]^Topic,
+	// Topic hash table: 0 = empty, -1 = tombstone, else topic index + 1.
+	topic_slots:        []i32,
+	topic_slots_used:   int,
+	topic_seed:         u64, // Random, so a client cannot pick topic names that collide.
+	// Reused member snapshot of one shared publish; depth guards nesting.
+	pub_snapshot:       []^Conn,
+	pub_snapshot_depth: int,
 	// pub_dirty and pending_frames are allocated with len == capacity;
 	// their _len fields are the live counts of the current batch.
 	pub_dirty:          []^Conn,
@@ -314,6 +361,7 @@ Server :: struct {
 	hub:                ^Loop_Hub,
 	// route_handlers holds the distinct handler tables adopt was given (see adopt.odin).
 	route_handlers:     []^Handlers,
+	route_handlers_len: int,
 	destroyed:          bool,
 }
 

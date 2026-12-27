@@ -225,6 +225,8 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 		loop_ptr = l,
 		role = .Client,
 		state = .Handshake,
+		client_pos = NO_POS,
+		dirty_pos = NO_POS,
 		bp_limit = norm.max_backpressure,
 		close_on_bp = norm.close_on_backpressure_limit,
 		idle_secs = norm.idle_timeout_secs,

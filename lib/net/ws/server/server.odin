@@ -47,6 +47,8 @@ server_init :: proc(l: ^loop.Loop, opts := SERVER_DEFAULT, allocator := context.
 		return nil, .Out_Of_Memory
 	}
 	srv^ = Server{loop_ptr = l, allocator = allocator, opts = norm}
+	srv.clients.allocator = allocator
+	srv.topics.allocator = allocator
 	srv.conn_ctx = loop.Context{
 		ext_size = size_of(rawptr),
 		max_backpressure = norm.max_backpressure,
@@ -124,17 +126,27 @@ server_destroy :: proc(srv: ^Server) {
 	}
 	srv.destroyed = true
 	l := srv.loop_ptr
-	// Copy the client list: closing a socket mutates srv.clients
-	// from its on_close cleanup.
-	clients, aerr := make([]^Conn, len(srv.clients), srv.allocator)
-	if aerr == nil {
-		copy(clients, srv.clients)
-		for c in clients {
-			if !c.cleaned {
-				loop.close(l, c.sock)
-			}
+	// Backwards over the live list: closing a socket cleans its
+	// connection up synchronously, which swaps the last one into
+	// its place, and that one was already visited in this direction.
+	for i := len(srv.clients) - 1; i >= 0; i -= 1 {
+		if i >= len(srv.clients) {
+			continue
 		}
-		delete(clients, srv.allocator)
+		c := srv.clients[i]
+		if !c.cleaned {
+			loop.close(l, c.sock)
+		}
+	}
+	// Any connection whose socket did not close synchronously is
+	// cleaned up here, so no subscription outlives its topic below.
+	for len(srv.clients) > 0 {
+		c := srv.clients[len(srv.clients) - 1]
+		if c.cleaned {
+			remove_client(srv, c)
+		} else {
+			cleanup_conn(c, 1006, nil)
+		}
 	}
 	if srv.listener != 0 {
 		loop.close(l, srv.listener)
@@ -142,14 +154,18 @@ server_destroy :: proc(srv: ^Server) {
 	}
 	for topic in srv.topics {
 		free_string(topic.name, srv.allocator)
+		delete(topic.members, srv.allocator)
 		delete(topic.subs, srv.allocator)
+		free(topic, srv.allocator)
 	}
-	delete(srv.topics, srv.allocator)
+	delete(srv.topics)
+	delete(srv.topic_slots, srv.allocator)
+	delete(srv.pub_snapshot, srv.allocator)
 	delete(srv.pub_dirty, srv.allocator)
 	delete(srv.spare_dirty, srv.allocator)
 	delete(srv.spare_frames, srv.allocator)
-	for table in srv.route_handlers {
-		free(table, srv.allocator)
+	for i in 0 ..< srv.route_handlers_len {
+		free(srv.route_handlers[i], srv.allocator)
 	}
 	delete(srv.route_handlers, srv.allocator)
 	if srv.pending_frames != nil {
@@ -158,7 +174,7 @@ server_destroy :: proc(srv: ^Server) {
 		}
 		delete(srv.pending_frames, srv.allocator)
 	}
-	delete(srv.clients, srv.allocator)
+	delete(srv.clients)
 	if srv.hub != nil {
 		srv.hub.server = nil
 		destroy_hub(l)
