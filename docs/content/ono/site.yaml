@@ -1,0 +1,36 @@
+id: ono
+name: ono
+tagline: "Web framework for Odin."
+accent: orange
+packages: [onaz:ono, onaz:ono/middleware, onaz:ono/realtime, onaz:ono/middleware/redis_store]
+landing:
+  headline: "HTTP apps with routing and middleware."
+  text: "ono sits on net/http/server. You register routes and middleware on an app. A handler receives the context and returns a response, or nil for success."
+  code: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ono"
+
+    hello :: proc(c: ^ono.Ctx(ono.Empty)) -> ono.Res {
+    	return ono.text(200, "hello")
+    }
+
+    main :: proc() {
+    	app := ono.app_init(ono.Empty, ono.Empty{})
+    	defer ono.app_destroy(&app)
+    	ono.get(&app, "/hello", hello)
+    	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+    		fmt.eprintln("cannot serve:", err)
+    	}
+    }
+  does:
+    - "Routes a request to a handler and reads path parameters and query values."
+    - "Runs middleware before the handler and after it."
+    - "Answers with text, JSON, HTML or a redirect."
+  does_not:
+    - "It does not render a user interface. Use onaz:ui for that."
+    - "It does not validate fields. Use onaz:valo in a handler."
+menu:
+  - title: Guides
+    pages: [guides/web-ono, guides/build-web]

@@ -1,0 +1,154 @@
+key: ui-data
+slug: ui/data
+title: "Data Views & Media"
+brief: "Virtualized list, table and tree, images, app-drawn canvases, progress, spinner, separator and spacer."
+see:
+  - ui
+  - ui-frame
+  - ui-layout
+  - ui-a11y
+  - ui-overlays
+blocks:
+  - h2: "list and table"
+  - p: >-
+      list and table keep one node for any number of rows and call your row
+      callback only for the visible rows. user, the columns slice and the
+      callbacks must stay valid until frame_end paints. See ui for the call shape.
+  - code:
+      lang: odin
+      title: "List and table"
+      code: |
+        Model :: struct { names, sizes: []string }
+
+        row :: proc(user: rawptr, row: int, buf: []u8) -> string {
+          return (cast(^Model)user).names[row]
+        }
+        cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
+          m := cast(^Model)user
+          return m.names[row] if col == 0 else m.sizes[row]
+        }
+        model: Model
+        @(static) columns := [2]ui.Table_Column{
+          {title = "Name", width = 240, sortable = true, stretch = true},
+          {title = "Size", width = 96, align = .Right},
+        }
+
+        ui.list(c, len(model.names), &a.list_sel, &model, row)
+
+        res := ui.table(c, columns[:], len(model.names), &a.table_sel, &model, cell,
+          {sort_col = a.sort_col, sort_desc = a.sort_desc, flat = true, grow = 1})
+        if res.sort_changed { a.sort_col, a.sort_desc = res.sort_col, res.sort_desc }
+        if res.col_resized >= 0 { columns[res.col_resized].width = res.new_col_width }
+  - bullets:
+      - "The selected int is -1 for none. changed means it was written. activated fires on Enter or Space. button and clicks describe the press behind the change."
+      - "Options: row_height (default 28 logical px), selection, sel_marker_w and the shared ones. table adds sort_col, sort_desc, rich_cell and flat."
+      - "Table_Column: title, width, min_width (default 48), align, sortable, stretch and grow. Stretch columns share the leftover width by grow and never go below min_width."
+      - "A header click sorts, and the same column flips the direction. Dragging a header divider resizes the column on its left. sort_col is a Maybe(int): leave it out, or pass -1, for unsorted."
+      - "The wheel and the slim scrollbar scroll, Up, Down, Home and End move the selection, and wide content scrolls sideways."
+      - "Selected rows: style.bg replaces the theme tint, style.ink the text ink, and style.border adds a left marker sel_marker_w px wide."
+  - h2: "Multi-select"
+  - p: >-
+      Set opts.selection to a ui.Selection_Iface. Ctrl+click toggles, Shift+click
+      selects a range, Ctrl+A selects all and results report sel_changed. A right
+      click on a selected row keeps the selection; on another row it selects
+      that row. ui.Bitset_Sel is a ready-made one over your own bits.
+  - code:
+      lang: odin
+      title: "Bitset selection"
+      code: |
+        @(static) bits: [1250]u8 // 10,000 rows
+        @(static) sel: ui.Bitset_Sel
+        ui.bitset_sel_init(&sel, bits[:], 10_000)
+
+        row :: proc(user: rawptr, row: int, buf: []u8) -> string { return "row" }
+        ui.list(c, 10_000, &a.list_sel, nil, row, {selection = ui.bitset_sel_iface(&sel)})
+  - h2: "Rich cells"
+  - p: >-
+      opts.rich_cell returns a ui.Table_Cell instead of text. Kinds are Text,
+      Icon_Text, Tile (a coloured type tile or an image), Two_Line, Progress and
+      Check (a tri-state box with an optional tree chevron). A click reports
+      cell_clicked_row, cell_clicked_col, cell_part and check_state. You change
+      your own model.
+  - h2: "tree_view"
+  - p: >-
+      tree_view takes a flat list of the visible rows. Your callback returns
+      ui.Tree_Row{label, level, has_children, expanded, checkable, check}.
+      Config.tree_cbs must be a non-empty []ui.Tree_Entry, or rows paint blank.
+  - code:
+      lang: odin
+      title: "Tree view"
+      code: |
+        Flat :: struct { label: string, level: i32, children, expanded: bool }
+
+        get :: proc(user: rawptr, row: int, buf: []u8) -> ui.Tree_Row {
+          r := (cast(^[]Flat)user)^[row]
+          return {label = r.label, level = r.level, has_children = r.children, expanded = r.expanded}
+        }
+        rows: []Flat
+        res := ui.tree_view(c, len(rows), &a.tree_sel, &rows, get, {checks = true})
+        if res.toggle_row >= 0 { a.expand_row, a.expand_to = res.toggle_row, res.toggle_to }
+        if res.check_row >= 0 { a.check_row, a.check_to = res.check_row, res.check_state }
+  - bullets:
+      - "The result is {changed, activated, activated_row, toggle_row, toggle_to, check_row, check_state, button, clicks}. Unused rows are -1. You own the expanded and check state."
+      - "Left and Right collapse and expand; Up, Down, Home, End, Page Up and Page Down move."
+  - h2: "image and canvas_view"
+  - p: >-
+      image(c, view) paints a premultiplied ARGB32 buffer that you own, borrowed
+      until frame_end. Image_View is {pixels, width, height, stride}; stride 0
+      means width. An invalid view paints a placeholder.
+  - code:
+      lang: odin
+      title: "Image"
+      code: |
+        view := ui.Image_View{pixels = a.pixels, width = 64, height = 64}
+        ui.image(c, view)
+        ui.image(c, view, {width = 48, height = 48, rounding = .Full, bordered = true, name = "Profile photo"})
+  - bullets:
+      - "fit is Contain (default), Cover, Fill or None. sample is Bilinear or Nearest. Changing pixels in place needs context_damage_all."
+  - p: >-
+      canvas_view(c, opts) is a box that your code draws. opts.user points to a
+      ui.Canvas_Cbs{draw, event, user} that must stay alive. Draw gets the
+      canvas clipped to the damage and the device-pixel rect. Events arrive node
+      relative; focusable = true also gives keyboard input. Call
+      canvas_view_damage to repaint a part.
+  - code:
+      lang: odin
+      title: "Canvas view"
+      code: |
+        spark_draw :: proc(user: rawptr, cv: ^canvas.Canvas, rect: canvas.Rect, damage: []canvas.Rect) {
+          canvas.fill_rect(cv, rect, canvas.rgba(20, 40, 60, 255))
+        }
+        spark_event :: proc(user: rawptr, c: ^ui.Context, h: ui.Node_Handle, ev: ui.Canvas_Event) {
+          if ev.kind == .Pointer_Down { _ = ui.canvas_view_damage(c, h, {0, 0, 64, 32}) }
+        }
+        @(static) cbs := ui.Canvas_Cbs{draw = spark_draw, event = spark_event}
+        ui.canvas_view(c, {user = &cbs, width = 240, height = 96, focusable = true})
+  - h2: "progress, spinner, separator, spacer"
+  - code:
+      lang: odin
+      title: "Feedback and spacing"
+      code: |
+        ui.progress(c, a.fraction)
+        ui.progress(c, 0, {indeterminate = true, phase = a.phase, thickness = 6, grow = 1})
+        ui.spinner(c, a.phase)
+        ui.spinner(c, a.phase, {kind = .Dots, label = "Loading", size = 16})
+        ui.separator(c)
+        ui.separator(c, {vertical = true})
+        ui.spacer(c, {size = 12})
+        ui.spacer(c, {grow = 1})
+  - bullets:
+      - "progress clamps the fraction to 0..1. spinner kinds are Spinner, Dots and Pulse. You supply phase each frame."
+      - "label(c, text) also takes muted, wrap, max_lines, ellipsis and text_align."
+  - h2: "Data view traps: do and don't"
+  - do_dont:
+      - title: "Keep borrowed data alive"
+        lang: odin
+        do: |
+          @(static) columns := [1]ui.Table_Column{{title = "Name", width = 200}}
+          ui.table(c, columns[:], len(a.files), &a.table_sel, a, a.file_cell)
+        dont: |
+          columns := make([]ui.Table_Column, 1)
+          ui.table(c, columns, len(a.files), &a.table_sel, a, a.file_cell)
+          delete(columns) // freed before frame_end paints
+        note: "Columns, user data and callbacks are borrowed until frame_end."
+legacy_path: /docs/guides/ui/data

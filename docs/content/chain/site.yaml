@@ -1,0 +1,28 @@
+id: chain
+name: chain
+tagline: "Blockchain packages for EVM, Solana, Sui and Hedera."
+accent: teal
+packages: [onaz:chain/evm/types, onaz:chain/evm/tx, onaz:chain/evm/frame_tx, onaz:chain/evm/abi, onaz:chain/evm/eip712, onaz:chain/evm/signer, onaz:chain/evm/ens, onaz:chain/evm/rpc, onaz:chain/evm/rpc/browser, onaz:chain/evm/indexer, onaz:chain/evm/client, onaz:chain/evm/eip5792, onaz:chain/evm/wallet_calls, onaz:chain/evm/siwe, onaz:chain/solana/core, onaz:chain/solana/rpc, onaz:chain/sui/core, onaz:chain/sui/rpc, onaz:chain/hedera/core, onaz:chain/hedera/mirror, onaz:chain/wallet, onaz:chain/wallet/browser]
+landing:
+  headline: "Types, signing and RPC clients per chain family."
+  text: "Packages are grouped by family: chain/evm, chain/solana, chain/sui and chain/hedera. The wallet package signs for all four families."
+  code: |
+    package main
+
+    import "core:fmt"
+    import types "onaz:chain/evm/types"
+
+    main :: proc() {
+    	src := "abc"
+    	h := types.keccak256(transmute([]u8)src)
+    	fmt.println(h[0])
+    }
+  does:
+    - "Encodes and decodes EVM transactions and ABI data."
+    - "Signs messages and transactions with local, HD or external signers."
+    - "Calls chain RPC endpoints with typed clients."
+  does_not:
+    - "It is not one client for every chain. Each family has its own packages."
+menu:
+  - title: Guides
+    pages: [guides/chain, guides/chain-evm, guides/chain-solana, guides/chain-sui, guides/chain-hedera, guides/chain-wallet]

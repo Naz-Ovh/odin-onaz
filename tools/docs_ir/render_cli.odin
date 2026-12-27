@@ -280,6 +280,17 @@ render_index :: proc(cat: ^Catalog, allocator := context.allocator) -> string {
 		write_index_pages(&b, section.pages, 0, 0)
 		strings.write_byte(&b, '\n')
 	}
+	if len(cat.libraries) > 0 {
+		strings.write_string(&b, "## Libraries\n\n")
+		for lib in cat.libraries {
+			fmt.sbprintf(&b, "### %s (%s) /%s: %s\n", lib.name, lib.id, lib.id, lib.tagline)
+			for section in lib.sections {
+				fmt.sbprintf(&b, "#### %s\n", section.title)
+				write_index_pages(&b, section.pages, 0, 0)
+			}
+			strings.write_byte(&b, '\n')
+		}
+	}
 	strings.write_string(&b, "## Package Groups\n\n")
 	for group in cat.package_groups {
 		fmt.sbprintf(&b, "### %s (%s)\n", group.title, group.id)
@@ -516,6 +527,13 @@ render_search :: proc(cat: ^Catalog, query: string, allocator := context.allocat
 		section := &cat.sections[si]
 		write_search_pages(&b, cat, section.pages, query_low, &matches, allocator, 0)
 	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		for si in 0 ..< len(lib.sections) {
+			section := &lib.sections[si]
+			write_search_pages(&b, cat, section.pages, query_low, &matches, allocator, 0)
+		}
+	}
 	for gi in 0 ..< len(cat.package_groups) {
 		group := &cat.package_groups[gi]
 		for pi in 0 ..< len(group.packages) {
@@ -604,10 +622,21 @@ write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runti
 		}
 		strings.write_byte(b, '\n')
 	}
+	tops := top_folders_of_catalog(cat, allocator)
+	for top in tops {
+		fmt.sbprintf(b, "- %s: /%s/symbols.txt\n", top, top)
+	}
+	free_string_list(tops, allocator)
 	strings.write_string(b, "\n## Docs\n\n")
 	for si in 0 ..< len(cat.sections) {
 		section := &cat.sections[si]
 		write_llms_page_links(b, cat, section.pages, 0, allocator, 0, "agents")
+	}
+	for lib in cat.libraries {
+		fmt.sbprintf(b, "\n### %s\n\n", lib.name)
+		for section in lib.sections {
+			write_llms_page_links(b, cat, section.pages, 0, allocator, 0)
+		}
 	}
 }
 
@@ -702,6 +731,12 @@ write_llms_full_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runt
 	for section in cat.sections {
 		fmt.sbprintf(b, "# %s\n\n", section.title)
 		write_llms_full_pages(b, cat, section.pages, 0, allocator)
+	}
+	for lib in cat.libraries {
+		for section in lib.sections {
+			fmt.sbprintf(b, "# %s\n\n", section.title)
+			write_llms_full_pages(b, cat, section.pages, 0, allocator)
+		}
 	}
 	strings.write_string(b, "# Package Reference\n\n")
 	for group in cat.package_groups {

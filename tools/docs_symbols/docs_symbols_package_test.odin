@@ -282,14 +282,11 @@ test_export_writes_json_and_text :: proc(t: ^testing.T) {
 	json_path, jerr2 := filepath.join({static_dir, "data", "symbols", "pkg.json"}, context.allocator)
 	testing.expect(t, jerr2 == nil)
 	defer delete(json_path, context.allocator)
-	raw, rerr := os.read_entire_file(json_path, context.allocator)
-	testing.expect(t, rerr == nil)
-	if rerr == nil {
-		defer delete(raw, context.allocator)
-		text := string(raw)
-		testing.expect(t, strings.contains(text, "\"name\":\"main_proc\""))
-		testing.expect(t, strings.contains(text, "\"group\":\"advanced\""))
-	}
+	testing.expect(t, !os.exists(json_path))
+	groups_text := render_package_groups_json(&pkg, alloc)
+	testing.expect(t, strings.contains(groups_text, "\"name\":\"main_proc\""))
+	testing.expect(t, strings.contains(groups_text, "\"group\":\"advanced\""))
+	testing.expect(t, !strings.contains(groups_text, "\"name\":\"helper\""))
 	txt_path, jerr3 := filepath.join({static_dir, "pkg", "symbols.txt"}, context.allocator)
 	testing.expect(t, jerr3 == nil)
 	defer delete(txt_path, context.allocator)
@@ -298,8 +295,20 @@ test_export_writes_json_and_text :: proc(t: ^testing.T) {
 	if rerr2 == nil {
 		defer delete(raw2, context.allocator)
 		text2 := string(raw2)
+		testing.expect(t, strings.contains(text2, "### pkg.main_proc"))
 		testing.expect(t, strings.contains(text2, "main_proc :: proc"))
-		testing.expect(t, strings.contains(text2, "internal: helper"))
+		testing.expect(t, strings.contains(text2, "symbols-internal.txt"))
 		testing.expect(t, !strings.contains(text2, "helper :: proc"))
+	}
+	internal_path, jerr4 := filepath.join({static_dir, "pkg", "symbols-internal.txt"}, context.allocator)
+	testing.expect(t, jerr4 == nil)
+	defer delete(internal_path, context.allocator)
+	raw3, rerr3 := os.read_entire_file(internal_path, context.allocator)
+	testing.expect(t, rerr3 == nil)
+	if rerr3 == nil {
+		defer delete(raw3, context.allocator)
+		text3 := string(raw3)
+		testing.expect(t, strings.contains(text3, "### pkg.helper"))
+		testing.expect(t, strings.contains(text3, "helper :: proc"))
 	}
 }

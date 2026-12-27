@@ -114,7 +114,7 @@ docs-check-examples: build-onaz
 docs-gen: build-onaz
     ./{{ onaz_bin }} docs codegen
     just build-onaz
-    ./{{ onaz_bin }} docs export
+    ./{{ onaz_bin }} docs export --site-dir docs/website/static
 
 # Run the documentation website dev server
 docs-dev:

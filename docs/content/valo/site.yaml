@@ -1,0 +1,36 @@
+id: valo
+name: valo
+tagline: "Validation and parsing for Odin data."
+accent: blue
+packages: [onaz:valo]
+landing:
+  headline: "Bind fields, run a pipe, read the issues."
+  text: "You bind target fields with v.field. A pipe runs left to right. parse_json binds and validates in one pass and returns a report."
+  code: |
+    package main
+
+    import "core:fmt"
+    import v "onaz:valo"
+
+    main :: proc() {
+    	name: string
+    	age: i32
+    	fields := [2]v.Field{
+    		v.field("name", &name, .Required, .Trim, v.min(1)),
+    		v.field("age", &age, .Required, v.range(0, 120)),
+    	}
+    	src := `{"name":" Ada ","age":30}`
+    	r := v.parse_json(transmute([]u8)src, fields[:])
+    	defer v.report_destroy(&r)
+    	fmt.println(r.ok, name, age)
+    }
+  does:
+    - "Validates bound struct fields with a pipe of steps."
+    - "Parses JSON or key-value input into bound fields."
+    - "Writes the same rules as a JSON Schema with valo/schema_export."
+  does_not:
+    - "It uses no reflection and no struct tags."
+    - "It does not write an HTTP answer. Return the report in a handler."
+menu:
+  - title: Guides
+    pages: [guides/web-valo]

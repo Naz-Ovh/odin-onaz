@@ -34,6 +34,10 @@
 /.agents/skills
 /.claude/skills
 
-# generated symbol docs (onaz docs export)
-/docs/website/static/data/symbols/
+# generated site export (onaz docs export)
+/docs/website/static/data/
+/docs/website/static/llms.txt
+/docs/website/static/llms-full.txt
+/docs/website/static/*/llms.txt
 /docs/website/static/*/symbols.txt
+/docs/website/static/*/symbols-internal.txt

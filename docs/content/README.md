@@ -1,3 +1,25 @@
+# Content folders
+
+`index.yaml` holds the site data, the list of key libraries, and the menu
+of the general part. The general pages live in `pages/`. Each key library
+(`ono`, `valo`, `clio`, `ui`, `chain`, `pack`) has its own folder.
+
+`<lib>/site.yaml` holds the brand, the landing page, and the menu.
+`start.yaml`, `think.yaml`, `why-fast.yaml`, `decisions.yaml` and
+`mistakes.yaml` sit in the library folder when they exist. One guide is
+one file in `<lib>/guides/`. One recipe is one file in `<lib>/recipes/`.
+`reference/` in a library folder holds one reference file per package.
+`packages/` holds one file per package.
+
+A menu entry with no file fails validation. A page file in no menu fails
+validation. Two pages with one address fail validation.
+
+Addresses: a library page is `/<lib>/docs/<file path without .yaml>`.
+A reference page is `/<lib>/docs/reference/<package path>`. A package of
+no key library is `/docs/reference/<package path>`. General pages keep
+their address. A moved page keeps its old address in `legacy_path`.
+The export writes the old address to `data/redirects.json`.
+
 # AI guide style rules (`ai:` blocks)
 
 Every `ai:` block in `docs/content/packages/**/*.yaml` follows these rules:
@@ -47,10 +69,50 @@ does, then when it fails, then who owns the memory. A leading
 Run `onaz docs symbol ono.param` to see one entry and
 `onaz docs symbols ono --missing` to list names without a comment.
 
-## Extra facts in reference.yaml
+The CLI entry keeps dashed lines and labels.
+The text files use a compact form:
 
-`docs/content/<library>/reference.yaml` adds groups, order and traps
-that the code comment cannot say:
+```text
+### ono.param  lib/ono/extract.odin:16
+param :: proc(c: ^Ctx($S), name: string) -> (string, Res)
+Returns the decoded value of a route parameter.
+Fails: 400 when the route has no such parameter or its encoding is bad.
+Memory: valid until the request ends. Copy it to keep it.
+Use: id := ono.param(c, "id") or_return
+```
+
+An entry with no comment has no comment lines.
+An alias entry shows the real symbol.
+Only the file path in its heading is the alias file.
+
+Only listed packages go into the exported files.
+A library file holds the packages in its `site.yaml` `packages` list.
+The general part holds the packages in `packages/` that belong to no
+library.
+One `symbols.txt` is written for each top folder in `lib/`.
+A package that no list names is not exported.
+`onaz docs symbol` still finds it.
+
+Internal names go to `<lib>/symbols-internal.txt`.
+The last line of `symbols.txt` says so.
+Internal means one of these:
+a name in the `internal` list of a reference file,
+a name that starts with `_`, or
+a comment whose text starts with `Internal:`.
+
+A constant or variable value over 14 lines or 600 characters is cut
+after its first three lines in every output.
+The cut ends with `... // N more lines`.
+A struct field that starts with `_` is left out in every output.
+The struct then has a `// + N internal fields` line.
+
+## Extra facts in reference files
+
+`docs/content/<library>/reference/<name>.yaml` adds groups, order and
+traps that the code comment cannot say.
+Each file has its own `package:` line.
+The old single `docs/content/<library>/reference.yaml` still works.
+Two files for one package are an error:
 
 ```yaml
 package: onaz:clio

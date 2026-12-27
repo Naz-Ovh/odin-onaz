@@ -223,6 +223,105 @@ run_ai_example :: proc(source: string, allocator: runtime.Allocator) -> (message
 	return run_example_process(run_cmd, allocator)
 }
 
+@(private)
+Extra_Example :: struct {
+	label:  string,
+	source: string,
+}
+
+@(private)
+add_extra_example :: proc(out: ^[dynamic]Extra_Example, label, source: string) {
+	if len(strings.trim_space(source)) == 0 {
+		return
+	}
+	append(out, Extra_Example{label = label, source = source})
+}
+
+@(private)
+collect_block_extras :: proc(
+	out: ^[dynamic]Extra_Example,
+	blocks: []docs_ir.Block,
+	is_recipe: bool,
+	page_key: string,
+	allocator: runtime.Allocator,
+	depth: int,
+) {
+	if depth > 64 {
+		return
+	}
+	for block in blocks {
+		switch value in block {
+		case docs_ir.Code_Block:
+			if is_recipe && (len(value.lang) == 0 || value.lang == "odin") {
+				label := fmt.aprintf("recipe:%s", page_key, allocator = allocator)
+				add_extra_example(out, label, value.code)
+			}
+		case docs_ir.Tabs_Block:
+			for item in value.items {
+				collect_block_extras(out, item.blocks, is_recipe, page_key, allocator, depth + 1)
+			}
+		case docs_ir.Steps_Block:
+			for item in value.items {
+				collect_block_extras(out, item.blocks, is_recipe, page_key, allocator, depth + 1)
+			}
+		case docs_ir.Accordions_Block:
+			for item in value.items {
+				collect_block_extras(out, item.blocks, is_recipe, page_key, allocator, depth + 1)
+			}
+		case docs_ir.Do_Dont_Block:
+			for item in value.items {
+				if len(item.lang) > 0 && item.lang != "odin" {
+					continue
+				}
+				if !strings.has_prefix(strings.trim_left_space(item.do_code), "package ") {
+					continue
+				}
+				label := fmt.aprintf("do_dont:%s:%s", page_key, item.title, allocator = allocator)
+				add_extra_example(out, label, item.do_code)
+			}
+		case docs_ir.Heading_Block, docs_ir.Paragraph_Block, docs_ir.Bullets_Block, docs_ir.Callout_Block,
+		     docs_ir.Table_Block, docs_ir.File_Tree_Block, docs_ir.Cards_Block, docs_ir.Package_Group_Block:
+		}
+	}
+}
+
+@(private)
+collect_page_extras :: proc(out: ^[dynamic]Extra_Example, page: ^docs_ir.Page, allocator: runtime.Allocator, depth: int) {
+	if depth > 64 {
+		return
+	}
+	is_recipe := len(page.library) > 0 && page.library != "docs" &&
+		(strings.has_prefix(page.file_path, "recipes/") || page.folder == "recipes")
+	collect_block_extras(out, page.blocks, is_recipe, page.key, allocator, 0)
+	for ci in 0 ..< len(page.children) {
+		collect_page_extras(out, &page.children[ci], allocator, depth + 1)
+	}
+}
+
+@(private)
+collect_extra_examples :: proc(cat: ^docs_ir.Catalog, allocator: runtime.Allocator) -> []Extra_Example {
+	out: [dynamic]Extra_Example
+	out.allocator = allocator
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		if len(strings.trim_space(lib.landing.code)) > 0 {
+			label := fmt.aprintf("landing:%s", lib.id, allocator = allocator)
+			add_extra_example(&out, label, lib.landing.code)
+		}
+		for si in 0 ..< len(lib.sections) {
+			for pi in 0 ..< len(lib.sections[si].pages) {
+				collect_page_extras(&out, &lib.sections[si].pages[pi], allocator, 0)
+			}
+		}
+	}
+	for si in 0 ..< len(cat.sections) {
+		for pi in 0 ..< len(cat.sections[si].pages) {
+			collect_page_extras(&out, &cat.sections[si].pages[pi], allocator, 0)
+		}
+	}
+	return out[:]
+}
+
 // check_ai_examples compiles each package's ai.example and runs the ones marked example_runs.
 @(require_results)
 check_ai_examples :: proc(cat: ^docs_ir.Catalog, allocator := context.allocator) -> (report: string, ok: bool) {
@@ -268,10 +367,27 @@ check_ai_examples :: proc(cat: ^docs_ir.Catalog, allocator := context.allocator)
 			}
 		}
 	}
+	extras := collect_extra_examples(cat, allocator)
+	for extra in extras {
+		checked += 1
+		compile_only += 1
+		message, passed := check_ai_example_compile(extra.source, "", allocator)
+		if !passed {
+			failed += 1
+			fmt.sbprintf(&b, "%s: %s\n", extra.label, message)
+		}
+		if len(message) > 0 {
+			delete(message, allocator)
+		}
+	}
+	for extra in extras {
+		delete(extra.label, allocator)
+	}
+	delete(extras, allocator)
 	if failed > 0 {
-		fmt.sbprintf(&b, "%d of %d AI examples failed (%d run, %d compile-only)\n", failed, checked, ran, compile_only)
+		fmt.sbprintf(&b, "%d of %d examples failed (%d run, %d compile-only)\n", failed, checked, ran, compile_only)
 		return strings.to_string(b), false
 	}
-	fmt.sbprintf(&b, "ok: %d AI examples checked (%d run, %d compile-only)\n", checked, ran, compile_only)
+	fmt.sbprintf(&b, "ok: %d examples checked (%d run, %d compile-only)\n", checked, ran, compile_only)
 	return strings.to_string(b), true
 }

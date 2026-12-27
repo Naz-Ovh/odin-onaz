@@ -1,0 +1,40 @@
+id: clio
+name: clio
+tagline: "Command line parsing for Odin apps."
+accent: violet
+packages: [onaz:clio]
+landing:
+  headline: "Declare flags. Parse arguments. Print help."
+  text: "You declare a command tree or use struct tags. parse_command returns a match. bind_args writes the values into a struct."
+  code: |
+    package main
+
+    import "core:fmt"
+    import "core:os"
+    import clio "onaz:clio"
+
+    Cfg :: struct {
+    	port:    int  `clio:"short=p,long=port,default=8080,help=Listen port"`,
+    	verbose: bool `clio:"short=v,long=verbose,help=Verbose"`,
+    }
+
+    main :: proc() {
+    	cfg: Cfg
+    	err := clio.bind_args(os.args[1:], &cfg)
+    	if err.kind != .None {
+    		fmt.eprintln(err.message)
+    		return
+    	}
+    	fmt.println(cfg.port, cfg.verbose)
+    }
+  does:
+    - "Tokenizes argv with a lexer that does not allocate."
+    - "Parses subcommands, flags and positionals."
+    - "Binds arguments to struct fields by tag."
+    - "Writes help text and shell completions."
+  does_not:
+    - "The core files do not import core:os. Pass an env lookup proc to read the environment."
+    - "It does not run the command. Your main acts on the values."
+menu:
+  - title: Guides
+    pages: [guides/cli-clio]

@@ -489,26 +489,32 @@ json_write_package :: proc(b: ^strings.Builder, pkg: ^Package_Spec) {
 	strings.write_string(b, ",\"api\":")
 	json_write_api_items(b, pkg.api)
 	if ai, has_ai := pkg.ai.?; has_ai {
-		strings.write_string(b, ",\"ai\":{\"purpose\":")
-		json_write_string(b, ai.purpose)
-		strings.write_string(b, ",\"use_when\":")
-		json_write_string(b, ai.use_when)
-		strings.write_string(b, ",\"not_when\":")
-		json_write_string(b, ai.not_when)
-		strings.write_string(b, ",\"memory\":")
-		json_write_string(b, ai.memory)
-		strings.write_string(b, ",\"errors\":")
-		json_write_string(b, ai.errors)
-		if runs, has := ai.example_runs.?; has {
-			strings.write_string(b, ",\"example_runs\":")
-			strings.write_string(b, "true" if runs else "false")
-		}
-		strings.write_string(b, ",\"example\":")
-		json_write_string(b, ai.example)
-		strings.write_string(b, ",\"mistakes\":")
-		json_write_string_array(b, ai.mistakes)
-		strings.write_byte(b, '}')
+		strings.write_string(b, ",\"ai\":")
+		json_write_ai_guide(b, ai)
 	}
+	strings.write_byte(b, '}')
+}
+
+@(private)
+json_write_ai_guide :: proc(b: ^strings.Builder, ai: Ai_Guide) {
+	strings.write_string(b, "{\"purpose\":")
+	json_write_string(b, ai.purpose)
+	strings.write_string(b, ",\"use_when\":")
+	json_write_string(b, ai.use_when)
+	strings.write_string(b, ",\"not_when\":")
+	json_write_string(b, ai.not_when)
+	strings.write_string(b, ",\"memory\":")
+	json_write_string(b, ai.memory)
+	strings.write_string(b, ",\"errors\":")
+	json_write_string(b, ai.errors)
+	if runs, has := ai.example_runs.?; has {
+		strings.write_string(b, ",\"example_runs\":")
+		strings.write_string(b, "true" if runs else "false")
+	}
+	strings.write_string(b, ",\"example\":")
+	json_write_string(b, ai.example)
+	strings.write_string(b, ",\"mistakes\":")
+	json_write_string_array(b, ai.mistakes)
 	strings.write_byte(b, '}')
 }
 
@@ -596,6 +602,13 @@ json_write_search :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runtime
 	for si in 0 ..< len(cat.sections) {
 		section := &cat.sections[si]
 		json_write_search_pages(b, cat, section.pages, section.id, &first, allocator)
+	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		for si in 0 ..< len(lib.sections) {
+			section := &lib.sections[si]
+			json_write_search_pages(b, cat, section.pages, section.id, &first, allocator)
+		}
 	}
 	for gi in 0 ..< len(cat.package_groups) {
 		group := &cat.package_groups[gi]

@@ -64,7 +64,7 @@ json_field :: proc(b: ^strings.Builder, key, value: string, first: ^bool) {
 }
 
 @(private)
-json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symbol) {
+json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symbol, alloc: runtime.Allocator) {
 	_ = pkg
 	eff := effective_symbol(sym)
 	eff_kind := sym.kind
@@ -72,6 +72,11 @@ json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symb
 	if eff != nil && sym.has_alias {
 		eff_kind = eff.kind
 		eff_signature = eff.signature
+	}
+	if eff != nil && eff.kind == .Struct && len(eff_signature) > 0 {
+		eff_signature = display_signature(eff_signature, eff.fields, alloc)
+	} else if sym.kind == .Struct && len(eff_signature) > 0 {
+		eff_signature = display_signature(eff_signature, sym.fields, alloc)
 	}
 	note := effective_comment(sym)
 	strings.write_byte(b, '{')
@@ -138,7 +143,7 @@ json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symb
 		commented_fields.allocator = context.allocator
 		defer delete(commented_fields)
 		for field in eff.fields {
-			if len(field.comment) > 0 {
+			if len(field.comment) > 0 && !is_internal_field_name(field.name) {
 				append(&commented_fields, field)
 			}
 		}
@@ -213,6 +218,63 @@ json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symb
 	strings.write_byte(b, '}')
 }
 
+@(private)
+json_write_package_groups :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, alloc: runtime.Allocator) {
+	strings.write_byte(b, '[')
+	ordered := ordered_symbols(pkg, alloc)
+	wrote_group := false
+	for group in pkg.groups {
+		visible := 0
+		for sym in ordered {
+			group_id := sym.group
+			if len(group_id) == 0 {
+				group_id = "main"
+			}
+			if group_id == group.id && !is_internal_symbol(pkg, sym) {
+				visible += 1
+			}
+		}
+		if visible == 0 {
+			continue
+		}
+		if wrote_group {
+			strings.write_byte(b, ',')
+		}
+		wrote_group = true
+		strings.write_string(b, "{\"id\":")
+		json_write_text(b, group.id)
+		strings.write_string(b, ",\"title\":")
+		json_write_text(b, group.title)
+		strings.write_string(b, ",\"symbols\":[")
+		first := true
+		for sym in ordered {
+			group_id := sym.group
+			if len(group_id) == 0 {
+				group_id = "main"
+			}
+			if group_id != group.id || is_internal_symbol(pkg, sym) {
+				continue
+			}
+			if !first {
+				strings.write_byte(b, ',')
+			}
+			first = false
+			json_write_symbol(b, pkg, sym, alloc)
+		}
+		strings.write_string(b, "]}")
+	}
+	strings.write_string(b, "]")
+}
+
+// render_package_groups_json renders only the groups array of one package.
+render_package_groups_json :: proc(pkg: ^Package_Symbols, alloc: runtime.Allocator) -> string {
+	b: strings.Builder
+	strings.builder_init(&b, alloc)
+	json_write_package_groups(&b, pkg, alloc)
+	strings.write_string(&b, "\n")
+	return strings.to_string(b)
+}
+
 // render_package_json renders one package symbols JSON document.
 render_package_json :: proc(pkg: ^Package_Symbols, alloc: runtime.Allocator) -> string {
 	b: strings.Builder
@@ -225,82 +287,66 @@ render_package_json :: proc(pkg: ^Package_Symbols, alloc: runtime.Allocator) -> 
 	json_write_text(&b, pkg.name)
 	strings.write_string(&b, ",\"library\":")
 	json_write_text(&b, pkg.library)
-	strings.write_string(&b, ",\"groups\":[")
-	ordered := ordered_symbols(pkg, alloc)
-	for group, gidx in pkg.groups {
-		if gidx > 0 {
-			strings.write_byte(&b, ',')
-		}
-		strings.write_string(&b, "{\"id\":")
-		json_write_text(&b, group.id)
-		strings.write_string(&b, ",\"title\":")
-		json_write_text(&b, group.title)
-		strings.write_string(&b, ",\"symbols\":[")
-		first := true
-		for sym in ordered {
-			group_id := sym.group
-			if len(group_id) == 0 {
-				group_id = "main"
-			}
-			if group_id != group.id {
+	strings.write_string(&b, ",\"groups\":")
+	json_write_package_groups(&b, pkg, alloc)
+	strings.write_string(&b, "}\n")
+	return strings.to_string(b)
+}
+
+@(private)
+render_library_file_text :: proc(library: string, pkgs: []^Package_Symbols, alloc: runtime.Allocator, internal_only: bool) -> string {
+	b: strings.Builder
+	strings.builder_init(&b, alloc)
+	if internal_only {
+		fmt.sbprintf(&b, "# %s internal symbols\n", library)
+	} else {
+		fmt.sbprintf(&b, "# %s symbols\n", library)
+	}
+	for pkg in pkgs {
+		visible: [dynamic]^Symbol
+		visible.allocator = alloc
+		for sym in ordered_symbols(pkg, alloc) {
+			if is_internal_symbol(pkg, sym) != internal_only {
 				continue
 			}
-			if !first {
-				strings.write_byte(&b, ',')
-			}
-			first = false
-			json_write_symbol(&b, pkg, sym)
+			append(&visible, sym)
 		}
-		strings.write_string(&b, "]}")
+		if len(visible) == 0 {
+			continue
+		}
+		fmt.sbprintf(&b, "\n## onaz:%s\n", pkg.path)
+		for sym in visible {
+			strings.write_string(&b, render_symbol_text(pkg, sym, alloc))
+		}
 	}
-	strings.write_string(&b, "]}\n")
+	if !internal_only {
+		strings.write_string(&b, "Internal names are in symbols-internal.txt.\n")
+	}
 	return strings.to_string(b)
 }
 
 // render_library_text renders symbols.txt content for one library.
 render_library_text :: proc(library: string, pkgs: []^Package_Symbols, alloc: runtime.Allocator) -> string {
-	b: strings.Builder
-	strings.builder_init(&b, alloc)
-	fmt.sbprintf(&b, "# %s symbols\n", library)
-	for pkg in pkgs {
-		fmt.sbprintf(&b, "\n## onaz:%s\n", pkg.path)
-		for sym in ordered_symbols(pkg, alloc) {
-			group_id := sym.group
-			if len(group_id) == 0 {
-				group_id = "main"
-			}
-			if group_id == "internal" {
-				continue
-			}
-			strings.write_string(&b, render_symbol(pkg, sym, alloc))
-		}
-		internal_names: [dynamic]string
-		internal_names.allocator = alloc
-		for name in pkg.internal {
-			append(&internal_names, name)
-		}
-		if len(internal_names) == 0 {
-			for sym in pkg.symbols {
-				group_id := sym.group
-				if len(group_id) == 0 {
-					group_id = "main"
-				}
-				if group_id == "internal" {
-					append(&internal_names, sym.name)
-				}
-			}
-		}
-		if len(internal_names) > 0 {
-			strings.write_string(&b, "internal: ")
-			write_joined(&b, internal_names[:], ", ")
-			strings.write_byte(&b, '\n')
-		}
-	}
-	return strings.to_string(b)
+	return render_library_file_text(library, pkgs, alloc, false)
+}
+
+// render_library_internal_text renders symbols-internal.txt content for one library.
+render_library_internal_text :: proc(library: string, pkgs: []^Package_Symbols, alloc: runtime.Allocator) -> string {
+	return render_library_file_text(library, pkgs, alloc, true)
 }
 
 @(private)
 write_atomic :: proc(path: string, content: string, alloc: runtime.Allocator) -> bool {
+	if os.exists(path) {
+		existing, rerr := os.read_entire_file_from_path(path, alloc)
+		if rerr == nil {
+			same := string(existing) == content
+			delete(existing, alloc)
+			if same {
+				return true
+			}
+		}
+	}
 	dir := os.dir(path)
 	if len(dir) > 0 && dir != "." && !os.exists(dir) {
 		if os.make_directory_all(dir) != nil {
@@ -320,7 +366,7 @@ write_atomic :: proc(path: string, content: string, alloc: runtime.Allocator) ->
 	return true
 }
 
-// export_symbols writes per-package JSON and per-library text files.
+// export_symbols writes per-library text files, public and internal.
 export_symbols :: proc(packages: []Package_Symbols, static_dir: string, alloc: runtime.Allocator) -> []string {
 	err_list: [dynamic]string
 	err_list.allocator = alloc
@@ -332,15 +378,6 @@ export_symbols :: proc(packages: []Package_Symbols, static_dir: string, alloc: r
 	libraries.allocator = alloc
 	for i in 0 ..< len(packages) {
 		pkg := &packages[i]
-		json_rel := fmt.aprintf("%s.json", pkg.path, allocator = alloc)
-		json_path, jerr := filepath.join({static_dir, "data", "symbols", json_rel}, alloc)
-		if jerr != nil {
-			append(&err_list, fmt.aprintf("%s: cannot build symbols JSON path", pkg.path, allocator = alloc))
-			continue
-		}
-		if !write_atomic(json_path, render_package_json(pkg, alloc), alloc) {
-			append(&err_list, fmt.aprintf("%s: cannot write symbols JSON", json_path, allocator = alloc))
-		}
 		seen := false
 		for lib in libraries {
 			if lib == pkg.library {
@@ -369,6 +406,18 @@ export_symbols :: proc(packages: []Package_Symbols, static_dir: string, alloc: r
 		}
 		if !write_atomic(txt_path, render_library_text(library, pkgs[:], alloc), alloc) {
 			append(&err_list, fmt.aprintf("%s: cannot write symbols text", txt_path, allocator = alloc))
+		}
+		internal_text := render_library_internal_text(library, pkgs[:], alloc)
+		if len(internal_text) > 0 {
+			internal_rel := fmt.aprintf("%s/symbols-internal.txt", library, allocator = alloc)
+			internal_path, ierr := filepath.join({static_dir, internal_rel}, alloc)
+			if ierr != nil {
+				append(&err_list, fmt.aprintf("%s: cannot build internal symbols text path", library, allocator = alloc))
+				continue
+			}
+			if !write_atomic(internal_path, internal_text, alloc) {
+				append(&err_list, fmt.aprintf("%s: cannot write internal symbols text", internal_path, allocator = alloc))
+			}
 		}
 	}
 	return err_list[:]

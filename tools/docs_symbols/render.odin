@@ -44,7 +44,7 @@ write_commented_fields :: proc(b: ^strings.Builder, eff: ^Symbol) {
 	}
 	commented := false
 	for field in eff.fields {
-		if len(field.comment) > 0 {
+		if len(field.comment) > 0 && !is_internal_field_name(field.name) {
 			commented = true
 			break
 		}
@@ -54,10 +54,39 @@ write_commented_fields :: proc(b: ^strings.Builder, eff: ^Symbol) {
 	}
 	strings.write_string(b, "Fields:\n")
 	for field in eff.fields {
-		if len(field.comment) > 0 {
+		if len(field.comment) > 0 && !is_internal_field_name(field.name) {
 			fmt.sbprintf(b, "  %s   %s\n", field.name, field.comment)
 		}
 	}
+}
+
+@(private)
+write_plain_label :: proc(b: ^strings.Builder, label, value: string) {
+	if len(value) == 0 {
+		return
+	}
+	strings.write_string(b, label)
+	strings.write_string(b, ": ")
+	strings.write_string(b, value)
+	strings.write_byte(b, '\n')
+}
+
+// signature_display returns the signature to show, with internal struct fields cut.
+@(private)
+signature_display :: proc(sym: ^Symbol, eff: ^Symbol, alloc: runtime.Allocator) -> string {
+	if eff != nil && len(eff.signature) > 0 {
+		if eff.kind == .Struct {
+			return display_signature(eff.signature, eff.fields, alloc)
+		}
+		return eff.signature
+	}
+	if sym != nil && len(sym.signature) > 0 {
+		if sym.kind == .Struct {
+			return display_signature(sym.signature, sym.fields, alloc)
+		}
+		return sym.signature
+	}
+	return ""
 }
 
 @(private)
@@ -118,12 +147,12 @@ render_symbol :: proc(pkg: ^Package_Symbols, sym: ^Symbol, alloc: runtime.Alloca
 			strings.write_byte(&b, '\n')
 		}
 		strings.write_byte(&b, '\n')
-	} else if eff != nil && len(eff.signature) > 0 {
-		strings.write_string(&b, eff.signature)
-		strings.write_string(&b, "\n\n")
-	} else if len(sym.signature) > 0 {
-		strings.write_string(&b, sym.signature)
-		strings.write_string(&b, "\n\n")
+	} else {
+		sig := signature_display(sym, eff, alloc)
+		if len(sig) > 0 {
+			strings.write_string(&b, sig)
+			strings.write_string(&b, "\n\n")
+		}
 	}
 	if sym.has_alias && sym.alias_pkg != nil && sym.alias_sym != nil {
 		fmt.sbprintf(
@@ -163,6 +192,66 @@ render_symbol :: proc(pkg: ^Package_Symbols, sym: ^Symbol, alloc: runtime.Alloca
 	if sym.kind == .Alias && !sym.has_alias && len(sym.target) > 0 {
 		fmt.sbprintf(&b, "Alias: %s\n", sym.target)
 	}
+	strings.write_byte(&b, '\n')
+	return strings.to_string(b)
+}
+
+// render_symbol_text renders one compact entry for symbols.txt files.
+render_symbol_text :: proc(pkg: ^Package_Symbols, sym: ^Symbol, alloc: runtime.Allocator) -> string {
+	b: strings.Builder
+	strings.builder_init(&b, alloc)
+	qualified := qualified_name(pkg, sym, alloc)
+	fmt.sbprintf(&b, "### %s  %s:%d", qualified, sym.file, sym.line)
+	if len(sym.platforms) > 0 {
+		strings.write_string(&b, " [")
+		write_joined(&b, sym.platforms, ", ")
+		strings.write_byte(&b, ']')
+	}
+	strings.write_byte(&b, '\n')
+	eff := effective_symbol(sym)
+	if eff != nil && eff.kind == .Procedure_Group {
+		if len(eff.member_sigs) > 0 {
+			for sig in eff.member_sigs {
+				strings.write_string(&b, sig)
+				strings.write_byte(&b, '\n')
+			}
+		} else if len(eff.signature) > 0 {
+			strings.write_string(&b, eff.signature)
+			strings.write_byte(&b, '\n')
+		}
+	} else {
+		sig := signature_display(sym, eff, alloc)
+		if len(sig) > 0 {
+			strings.write_string(&b, sig)
+			strings.write_byte(&b, '\n')
+		}
+	}
+	c := effective_comment(sym)
+	if c.has_comment {
+		if len(c.does) > 0 {
+			strings.write_string(&b, c.does)
+			strings.write_byte(&b, '\n')
+		}
+		write_plain_label(&b, "Fails", c.fails)
+		write_plain_label(&b, "Memory", c.memory)
+		write_plain_label(&b, "Thread", c.thread)
+		write_plain_label(&b, "Use", c.use_text)
+		write_plain_label(&b, "See", c.see)
+	}
+	if sym.has_trap {
+		strings.write_string(&b, "Trap\n")
+		if len(sym.trap_wrong) > 0 {
+			fmt.sbprintf(&b, "  Wrong: %s\n", sym.trap_wrong)
+		}
+		if len(sym.trap_right) > 0 {
+			fmt.sbprintf(&b, "  Right: %s\n", sym.trap_right)
+		}
+		if len(sym.trap_why) > 0 {
+			fmt.sbprintf(&b, "  Why: %s\n", sym.trap_why)
+		}
+	}
+	write_commented_fields(&b, eff)
+	write_commented_values(&b, eff)
 	strings.write_byte(&b, '\n')
 	return strings.to_string(b)
 }

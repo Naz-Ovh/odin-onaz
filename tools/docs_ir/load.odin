@@ -32,6 +32,7 @@ Section_Draft :: struct {
 Index_Data :: struct {
 	site:           Site_Config,
 	sections:       []Section_Draft,
+	libraries:      []string,
 	package_groups: []string,
 }
 
@@ -380,6 +381,10 @@ load_index_file :: proc(path: string, alloc: runtime.Allocator, err_alloc: runti
 	if len(err.message) > 0 {
 		return {}, err
 	}
+	idx.libraries, err = map_string_seq(&c, root, "libraries")
+	if len(err.message) > 0 {
+		return {}, err
+	}
 	idx.package_groups, err = map_string_seq(&c, root, "package_groups")
 	if len(err.message) > 0 {
 		return {}, err
@@ -416,6 +421,10 @@ decode_page_fields :: proc(c: ^Decode_Ctx, root: yaml.Node_Id, page: ^Page) -> L
 	if len(err.message) > 0 {
 		return err
 	}
+	page.legacy_path, err = map_string(c, root, "legacy_path")
+	if len(err.message) > 0 {
+		return err
+	}
 	page.aliases, err = map_string_seq(c, root, "aliases")
 	if len(err.message) > 0 {
 		return err
@@ -440,6 +449,9 @@ load_page_file :: proc(
 	key: string,
 	file_override: string,
 	folder: string,
+	dir_prefix: string,
+	library: string,
+	section_title: string,
 	alloc: runtime.Allocator,
 	err_alloc: runtime.Allocator,
 ) -> (Page, Load_Error) {
@@ -451,10 +463,11 @@ load_page_file :: proc(
 	if !strings.has_suffix(base, ".yaml") {
 		filename = fmt.aprintf("%s.yaml", base, allocator = alloc)
 	}
-	path, jerr := filepath.join({content_dir, "pages", filename}, alloc)
+	path, jerr := filepath.join({content_dir, dir_prefix, filename}, alloc)
 	if jerr != nil {
 		return {}, make_load_error(content_dir, 0, 0, "cannot build page path", err_alloc)
 	}
+	file_rel := strings.trim_suffix(base, ".yaml")
 	data, tree, perr := parse_yaml_file(path, err_alloc)
 	if len(perr.message) > 0 {
 		return {}, perr
@@ -471,7 +484,7 @@ load_page_file :: proc(
 	if len(rerr.message) > 0 {
 		return {}, rerr
 	}
-	page := Page{folder = folder}
+	page := Page{folder = folder, library = library, source = path, file_path = clone_arena_string(file_rel, alloc), section = section_title}
 	if err := decode_page_fields(&c, root, &page); len(err.message) > 0 {
 		return {}, err
 	}
@@ -484,6 +497,9 @@ load_page_tree :: proc(
 	entries: []Page_Entry,
 	folder: string,
 	parent_key: string,
+	dir_prefix: string,
+	library: string,
+	section_title: string,
 	alloc: runtime.Allocator,
 	err_alloc: runtime.Allocator,
 	depth := 0,
@@ -493,13 +509,13 @@ load_page_tree :: proc(
 	}
 	pages := make([]Page, len(entries), alloc)
 	for entry, idx in entries {
-		page, perr := load_page_file(content_dir, entry.key, entry.file, folder, alloc, err_alloc)
+		page, perr := load_page_file(content_dir, entry.key, entry.file, folder, dir_prefix, library, section_title, alloc, err_alloc)
 		if len(perr.message) > 0 {
 			return nil, perr
 		}
 		page.parent = parent_key
 		if len(entry.children) > 0 {
-			children, cerr := load_page_tree(content_dir, entry.children, folder, page.key, alloc, err_alloc, depth + 1)
+			children, cerr := load_page_tree(content_dir, entry.children, folder, page.key, dir_prefix, library, section_title, alloc, err_alloc, depth + 1)
 			if len(cerr.message) > 0 {
 				return nil, cerr
 			}
@@ -524,7 +540,7 @@ load_catalog_into :: proc(lc: ^Loaded_Catalog, content_dir: string, err_alloc: r
 	cat := Catalog{site = idx.site}
 	sections := make([]Section, len(idx.sections), alloc)
 	for draft, si in idx.sections {
-		pages, perr := load_page_tree(content_dir, draft.pages, draft.folder, "", alloc, err_alloc)
+		pages, perr := load_page_tree(content_dir, draft.pages, draft.folder, "", "pages", "docs", draft.title, alloc, err_alloc)
 		if len(perr.message) > 0 {
 			return perr
 		}
@@ -547,9 +563,17 @@ load_catalog_into :: proc(lc: ^Loaded_Catalog, content_dir: string, err_alloc: r
 	if len(uerr.message) > 0 {
 		return uerr
 	}
+	libraries, missing, unlisted_lib, lerr := load_libraries(content_dir, idx.libraries, alloc, err_alloc)
+	if len(lerr.message) > 0 {
+		return lerr
+	}
 	cat.sections = sections
+	cat.libraries = libraries
 	cat.package_groups = groups
 	cat.unlisted_package_files = unlisted
+	cat.unlisted_library_files = unlisted_lib
+	cat.missing_menu_files = missing
+	fill_library_site_packages(&cat, alloc)
 	lc.catalog = cat
 	return {}
 }

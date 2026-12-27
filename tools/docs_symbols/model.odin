@@ -19,13 +19,14 @@ Symbol_Kind :: enum {
 
 // Parsed label sections of a symbol comment.
 Comment_Info :: struct {
-	does:        string,
-	fails:       string,
-	memory:      string,
-	thread:      string,
-	use_text:    string,
-	see:         string,
-	has_comment: bool,
+	does:            string,
+	fails:           string,
+	memory:          string,
+	thread:          string,
+	use_text:        string,
+	see:             string,
+	has_comment:     bool,
+	internal_marker: bool,
 }
 
 // One field of a struct type.
@@ -323,10 +324,14 @@ parse_comment_labels :: proc(name: string, lines: []string, allocator: runtime.A
 	}
 	current := 0
 	has := false
+	internal_marker := false
 	for raw in lines {
 		line := strings.trim_space(raw)
 		if len(line) == 0 {
 			continue
+		}
+		if !has && strings.has_prefix(line, "Internal:") {
+			internal_marker = true
 		}
 		has = true
 		section, rest, matched := label_section(line)
@@ -352,7 +357,7 @@ parse_comment_labels :: proc(name: string, lines: []string, allocator: runtime.A
 			append(&buffers[current], line)
 		}
 	}
-	info := Comment_Info{has_comment = has}
+	info := Comment_Info{has_comment = has, internal_marker = internal_marker}
 	if has {
 		info.does = transform_returns(name, join_lines(buffers[0][:], allocator), allocator)
 		info.fails = join_lines(buffers[1][:], allocator)

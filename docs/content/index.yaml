@@ -5,6 +5,7 @@ site:
   docs_base_path: /docs
   repo_url: https://github.com/Naz-Ovh/odin-onaz
   license: zlib
+libraries: [ono, valo, clio, ui, chain, pack]
 sections:
   - id: start
     title: Start Here
@@ -16,24 +17,12 @@ sections:
       - native-code-size
       - key: build-with-docs
         children:
-          - build-ui
-          - build-web
           - build-njson
           - build-db-cli
   - id: guides
     folder: guides
     title: Core Guides
     pages:
-      - key: ui
-        children:
-          - ui-frame
-          - ui-theme
-          - ui-layout
-          - ui-buttons
-          - ui-inputs
-          - ui-data
-          - ui-overlays
-          - ui-a11y
       - key: gfx
         children:
           - gfx-app
@@ -43,8 +32,6 @@ sections:
           - gfx-platform
       - key: web
         children:
-          - web-ono
-          - web-valo
           - web-ratelimit
       - key: net
         children:
@@ -73,13 +60,6 @@ sections:
           - crypto-auth
           - crypto-vault
           - crypto-hd
-      - key: chain
-        children:
-          - chain-evm
-          - chain-solana
-          - chain-sui
-          - chain-hedera
-          - chain-wallet
       - key: sdk
         children:
           - sdk-ai
@@ -87,17 +67,13 @@ sections:
           - sdk-messaging
       - key: cli-text
         children:
-          - cli-clio
           - cli-term
           - text-markdown
           - text-glob
           - text-unicode
-      - key: pack
-        children:
-          - pack-app
-          - util-cron-task
-          - util-bt-dl
-          - util-misc
+      - util-cron-task
+      - util-bt-dl
+      - util-misc
   - id: reference
     folder: reference
     title: Reference

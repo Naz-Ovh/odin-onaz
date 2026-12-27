@@ -1,0 +1,30 @@
+id: pack
+name: pack
+tagline: "Installers and packages for Odin apps."
+accent: amber
+packages: [onaz:pack, onaz:pack/core, onaz:pack/squashfs, onaz:pack/linux, onaz:pack/windows, onaz:pack/setup_ui]
+landing:
+  headline: "Describe the app once. Build for Linux and Windows."
+  text: "One pack.Config collects files, folders and icons. run_linux and run_windows build the installers. load_yaml_file reads the same config from a pack.yml file."
+  code: |
+    package main
+
+    import "core:fmt"
+    import "onaz:pack"
+
+    main :: proc() {
+    	src := "name: demo\n"
+    	lc, err := pack.load_yaml_bytes(transmute([]u8)src)
+    	defer pack.loaded_config_destroy(&lc)
+    	fmt.println(err, lc.config.name)
+    }
+  does:
+    - "Builds Linux packages and archives."
+    - "Builds Windows installers and PowerShell scripts."
+    - "Reads the config from YAML or from Odin code."
+  does_not:
+    - "It does not run the installer. It builds the package files and a release manifest."
+    - "It does not need a second config file per platform. One Config holds both."
+menu:
+  - title: Guides
+    pages: [guides/pack, guides/pack-app]

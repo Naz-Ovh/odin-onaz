@@ -64,6 +64,13 @@ collect_catalog_pages :: proc(cat: ^Catalog, allocator: runtime.Allocator) -> []
 		section := &cat.sections[si]
 		collect_pages(section.pages, &out)
 	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		for si in 0 ..< len(lib.sections) {
+			section := &lib.sections[si]
+			collect_pages(section.pages, &out)
+		}
+	}
 	return out[:]
 }
 
@@ -523,6 +530,8 @@ validate_catalog :: proc(cat: ^Catalog, allocator := context.allocator) -> ([]st
 	validate_page_blocks(cat, all_pages, &issues, allocator)
 	validate_package_groups(cat, &issues, allocator)
 	validate_unlisted_package_files(cat, &issues, allocator)
+	validate_libraries(cat, &issues, allocator)
+	validate_duplicate_paths(cat, all_pages, &issues, allocator)
 	validate_package_sources(cat, &issues, allocator)
 	return issues[:], len(issues) == 0
 }

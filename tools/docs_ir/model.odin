@@ -21,16 +21,21 @@ Section :: struct {
 }
 
 Page :: struct {
-	key:      string,
-	slug:     string,
-	folder:   string,
-	title:    string,
-	brief:    string,
-	parent:   string,
-	aliases:  []string,
-	see:      []string,
-	blocks:   []Block,
-	children: []Page,
+	key:         string,
+	slug:        string,
+	folder:      string,
+	title:       string,
+	brief:       string,
+	parent:      string,
+	library:     string,
+	source:      string,
+	file_path:   string,
+	section:     string,
+	legacy_path: string,
+	aliases:     []string,
+	see:         []string,
+	blocks:      []Block,
+	children:    []Page,
 }
 
 Callout_Kind :: enum {
@@ -190,11 +195,44 @@ Package_Group :: struct {
 	packages:    []Package_Spec,
 }
 
+// One measured number on a library landing page.
+Library_Landing_Number :: struct {
+	label: string,
+	value: string,
+	note:  string,
+}
+
+// Landing page facts of one key library.
+Library_Landing :: struct {
+	headline: string,
+	text:     string,
+	code:     string,
+	drawing:  string,
+	numbers:  []Library_Landing_Number,
+	does:     []string,
+	does_not: []string,
+}
+
+// One key library with its own site.yaml, menu pages and packages.
+Library :: struct {
+	id:            string,
+	name:          string,
+	tagline:       string,
+	accent:        string,
+	packages:      []string,
+	site_packages: []Package_Spec,
+	landing:       Library_Landing,
+	sections:      []Section,
+}
+
 Catalog :: struct {
-	site:                  Site_Config,
-	sections:              []Section,
-	package_groups:        []Package_Group,
+	site:                   Site_Config,
+	sections:               []Section,
+	libraries:              []Library,
+	package_groups:         []Package_Group,
 	unlisted_package_files: []string,
+	unlisted_library_files: []string,
+	missing_menu_files:     []string,
 }
 
 Loaded_Catalog :: struct {
@@ -283,6 +321,25 @@ trim_route_part :: proc(part: string) -> string {
 page_doc_path :: proc(site: ^Site_Config, page: ^Page, allocator := context.allocator) -> string {
 	if page == nil {
 		return ""
+	}
+	if len(page.library) > 0 && page.library != "docs" {
+		b: strings.Builder
+		strings.builder_init(&b, allocator)
+		strings.write_byte(&b, '/')
+		strings.write_string(&b, trim_route_part(page.library))
+		strings.write_string(&b, "/docs")
+		rel := trim_route_part(page.file_path)
+		if len(rel) == 0 {
+			rel = trim_route_part(page.slug)
+		}
+		if len(rel) == 0 {
+			rel = trim_route_part(page.key)
+		}
+		if len(rel) > 0 {
+			strings.write_byte(&b, '/')
+			strings.write_string(&b, rel)
+		}
+		return strings.to_string(b)
 	}
 	base := "/docs"
 	if site != nil && len(site.docs_base_path) > 0 {
@@ -387,10 +444,28 @@ find_page :: proc(cat: ^Catalog, key_or_alias: string) -> (^Page, bool) {
 			return found, true
 		}
 	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		for si in 0 ..< len(lib.sections) {
+			sweep := &lib.sections[si]
+			if found, ok := find_page_key_in(sweep.pages, key_or_alias); ok {
+				return found, true
+			}
+		}
+	}
 	for si in 0 ..< len(cat.sections) {
 		sweep := &cat.sections[si]
 		if found, ok := find_page_alias_in(sweep.pages, key_or_alias); ok {
 			return found, true
+		}
+	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		for si in 0 ..< len(lib.sections) {
+			sweep := &lib.sections[si]
+			if found, ok := find_page_alias_in(sweep.pages, key_or_alias); ok {
+				return found, true
+			}
 		}
 	}
 	return nil, false
@@ -413,6 +488,61 @@ find_package :: proc(cat: ^Catalog, query: string) -> (^Package_Spec, ^Package_G
 		}
 	}
 	return nil, nil, false
+}
+
+// find_library resolves a key library id exactly.
+find_library :: proc(cat: ^Catalog, id: string) -> (^Library, bool) {
+	if cat == nil || len(id) == 0 {
+		return nil, false
+	}
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		if lib.id == id {
+			return lib, true
+		}
+	}
+	return nil, false
+}
+
+// package_library_id returns the key library of a package, or "docs".
+package_library_id :: proc(cat: ^Catalog, import_path: string) -> string {
+	if cat != nil {
+		for li in 0 ..< len(cat.libraries) {
+			lib := &cat.libraries[li]
+			for owned in lib.packages {
+				if owned == import_path {
+					return lib.id
+				}
+			}
+		}
+	}
+	return "docs"
+}
+
+// package_rel_path returns the import path without the onaz: prefix.
+package_rel_path :: proc(pkg: ^Package_Spec) -> string {
+	if pkg == nil {
+		return ""
+	}
+	return strings.trim_prefix(pkg.import_path, "onaz:")
+}
+
+// package_reference_path returns the site route of a package reference page.
+package_reference_path :: proc(cat: ^Catalog, pkg: ^Package_Spec, allocator := context.allocator) -> string {
+	if pkg == nil {
+		return ""
+	}
+	lib_id := package_library_id(cat, pkg.import_path)
+	rel := package_rel_path(pkg)
+	b: strings.Builder
+	strings.builder_init(&b, allocator)
+	if lib_id != "docs" {
+		strings.write_byte(&b, '/')
+		strings.write_string(&b, lib_id)
+	}
+	strings.write_string(&b, "/docs/reference/")
+	strings.write_string(&b, rel)
+	return strings.to_string(b)
 }
 
 // find_package_group resolves a package group id exactly.

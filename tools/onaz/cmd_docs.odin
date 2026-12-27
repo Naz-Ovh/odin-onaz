@@ -2,6 +2,7 @@
 package main
 import "core:fmt"
 import "core:strings"
+import vmem "core:mem/virtual"
 import docs_ir "../docs_ir"
 Read_Args :: struct {
 	positionals:     [dynamic]string,
@@ -22,6 +23,7 @@ Admin_Options :: struct {
 	content_dir: string,
 	json_out:    string,
 	llms_dir:    string,
+	site_dir:    string,
 	out:         string,
 }
 free_issues :: proc(issues: []string) {
@@ -223,6 +225,10 @@ admin_flag_field :: proc(opts: ^Admin_Options, mode: Admin_Mode, name, arg: stri
 		if mode == .Export {
 			return &opts.llms_dir, true
 		}
+	case "--site-dir":
+		if mode == .Export {
+			return &opts.site_dir, true
+		}
 	case "--out":
 		if mode == .Codegen {
 			return &opts.out, true
@@ -239,6 +245,7 @@ parse_admin_args :: proc(args: []string, mode: Admin_Mode) -> (opts: Admin_Optio
 		content_dir = "docs/content",
 		json_out    = "docs/website/src/lib/generated/docs-data.json",
 		llms_dir    = "docs/website/static",
+		site_dir    = "docs/website/static",
 		out         = "tools/onaz/docs_embedded_gen.odin",
 	}
 	i := 0
@@ -261,6 +268,9 @@ parse_admin_args :: proc(args: []string, mode: Admin_Mode) -> (opts: Admin_Optio
 			return {}, false
 		}
 		field^ = val
+		if name == "--llms-dir" {
+			opts.site_dir = val
+		}
 		i = next
 	}
 	return opts, true
@@ -457,6 +467,11 @@ cmd_validate :: proc(args: []string) -> int {
 	for section in lc.catalog.sections {
 		pages += count_page_tree(section.pages)
 	}
+	for lib in lc.catalog.libraries {
+		for section in lib.sections {
+			pages += count_page_tree(section.pages)
+		}
+	}
 	pkgs := 0
 	for group in lc.catalog.package_groups {
 		pkgs += len(group.packages)
@@ -485,7 +500,22 @@ cmd_codegen :: proc(args: []string) -> int {
 	return 0
 }
 
-// cmd_export writes website JSON and the website llms.txt files from YAML.
+print_largest_files :: proc(sizes: []docs_ir.Export_File_Size) {
+	fmt.println("largest files:")
+	count := min(10, len(sizes))
+	for i in 0 ..< count {
+		fmt.printf("%d %s\n", sizes[i].size, sizes[i].rel_path)
+	}
+}
+
+free_export_sizes :: proc(sizes: []docs_ir.Export_File_Size) {
+	for size in sizes {
+		delete(size.rel_path)
+	}
+	delete(sizes)
+}
+
+// cmd_export writes website JSON and the small site files from YAML.
 @(require_results)
 cmd_export :: proc(args: []string) -> int {
 	opts, ok := parse_admin_args(args, .Export)
@@ -501,17 +531,32 @@ cmd_export :: proc(args: []string) -> int {
 		return 1
 	}
 	defer docs_ir.loaded_catalog_destroy(&lc)
-	llms_dir := opts.llms_dir
-	if skip_output(llms_dir) {
-		llms_dir = ""
-	}
-	perr := docs_ir.export_site(&lc.catalog, opts.json_out, llms_dir)
+	perr := docs_ir.export_site(&lc.catalog, opts.json_out, "")
 	if len(perr.message) > 0 {
 		report_load_error("export", &perr)
 		docs_ir.load_error_destroy(&perr)
 		return 1
 	}
-	return export_generated_symbols(opts.content_dir, llms_dir)
+	if skip_output(opts.site_dir) {
+		return 0
+	}
+	arena: vmem.Arena
+	if vmem.arena_init_growing(&arena) != nil {
+		fmt.eprintln("onaz: export: cannot init arena")
+		return 1
+	}
+	defer vmem.arena_destroy(&arena)
+	alloc := vmem.arena_allocator(&arena)
+	sym_opts := build_symbol_export_options(&lc.catalog, opts.content_dir, alloc)
+	serr, sizes := docs_ir.export_site_dir(&lc.catalog, opts.site_dir, sym_opts)
+	if len(serr.message) > 0 {
+		report_load_error("export", &serr)
+		docs_ir.load_error_destroy(&serr)
+		return 1
+	}
+	defer free_export_sizes(sizes)
+	print_largest_files(sizes)
+	return 0
 }
 
 @(require_results)

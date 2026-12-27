@@ -531,6 +531,26 @@ emit_page :: proc(g: ^Codegen, page: ^Page) -> string {
 	write_odin_string(&b, page.title)
 	strings.write_string(&b, ", brief = ")
 	write_odin_string(&b, page.brief)
+	if len(page.library) > 0 {
+		strings.write_string(&b, ", library = ")
+		write_odin_string(&b, page.library)
+	}
+	if len(page.source) > 0 {
+		strings.write_string(&b, ", source = ")
+		write_odin_string(&b, page.source)
+	}
+	if len(page.file_path) > 0 {
+		strings.write_string(&b, ", file_path = ")
+		write_odin_string(&b, page.file_path)
+	}
+	if len(page.section) > 0 {
+		strings.write_string(&b, ", section = ")
+		write_odin_string(&b, page.section)
+	}
+	if len(page.legacy_path) > 0 {
+		strings.write_string(&b, ", legacy_path = ")
+		write_odin_string(&b, page.legacy_path)
+	}
 	if len(page.parent) > 0 {
 		strings.write_string(&b, ", parent = ")
 		write_odin_string(&b, page.parent)
@@ -654,6 +674,12 @@ render_odin_embedded :: proc(
 		append(&group_exprs, emit_package_group(&g, group))
 	}
 	groups_expr := slice_of_exprs(&g, "docs_ir.Package_Group", group_exprs[:])
+	library_exprs := make([dynamic]string, 0, len(cat.libraries), g.scratch_alloc)
+	for li in 0 ..< len(cat.libraries) {
+		lib := &cat.libraries[li]
+		append(&library_exprs, emit_library(&g, lib))
+	}
+	libraries_expr := slice_of_exprs(&g, "docs_ir.Library", library_exprs[:])
 	strings.write_string(&g.out, strings.to_string(g.decls))
 	render_init_procs(&g)
 	strings.write_string(&g.out, var_name)
@@ -663,6 +689,8 @@ render_odin_embedded :: proc(
 	strings.write_string(&g.out, sections_expr)
 	strings.write_string(&g.out, ",\n\tpackage_groups = ")
 	strings.write_string(&g.out, groups_expr)
+	strings.write_string(&g.out, ",\n\tlibraries = ")
+	strings.write_string(&g.out, libraries_expr)
 	strings.write_string(&g.out, ",\n}\n")
 	return strings.to_string(g.out)
 }

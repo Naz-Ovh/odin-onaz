@@ -301,7 +301,8 @@ test_json_and_text_follow_alias :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(render_symbol(pkg, foo, alloc), "Alias of onaz:pkgb.Bar"))
 	}
 	text := render_library_text("pkga", []^Package_Symbols{pkg}, alloc)
-	testing.expect(t, strings.contains(text, "Alias of onaz:pkgb.Bar"))
+	testing.expect(t, !strings.contains(text, "Alias of"))
+	testing.expect(t, strings.contains(text, "Bar :: struct {"))
 	testing.expect(t, !strings.contains(text, "Members:"))
 	// Group JSON carries member signatures, not bare member names.
 	root2, lib2, ok2 := make_shape_lib(t)

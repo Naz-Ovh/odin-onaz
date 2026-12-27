@@ -5,8 +5,10 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import vmem "core:mem/virtual"
+import docs_ir "../docs_ir"
 import docs_symbols "../docs_symbols"
 
 Symbol_Args :: struct {
@@ -93,36 +95,111 @@ open_symbol_library :: proc(lib_root, content_dir: string) -> (loaded: docs_symb
 	return loaded, true
 }
 
-// apply_reference_for_package loads and applies reference.yaml for one package.
-apply_reference_for_package :: proc(pkg: ^docs_symbols.Package_Symbols, content_dir: string) -> int {
-	err_count := 0
-	candidates := [2]string{}
-	candidates[0] = fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.library, allocator = package_allocator_of(pkg))
-	candidates[1] = fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.path, allocator = package_allocator_of(pkg))
-	for candidate in candidates {
-		if len(candidate) == 0 || !os.exists(candidate) {
-			continue
-		}
-		ref, ref_errs := docs_symbols.load_reference_file(candidate, package_allocator_of(pkg))
-		if len(ref_errs) > 0 {
-			for err in ref_errs {
-				fmt.eprintfln("onaz: symbols: %s", err)
-				err_count += 1
-			}
-			continue
-		}
-		if len(ref.package_path) > 0 && ref.package_path != pkg.path {
-			continue
-		}
-		if apply_errs := docs_symbols.apply_reference(pkg, &ref); len(apply_errs) > 0 {
-			for err in apply_errs {
-				fmt.eprintfln("onaz: symbols: %s: %s", candidate, err)
-				err_count += 1
+@(private)
+Reference_Candidate :: struct {
+	path:             string,
+	in_reference_dir: bool,
+}
+
+@(private)
+reference_candidates :: proc(pkg: ^docs_symbols.Package_Symbols, content_dir: string, alloc: runtime.Allocator) -> []Reference_Candidate {
+	out: [dynamic]Reference_Candidate
+	out.allocator = alloc
+	add_candidate :: proc(out: ^[dynamic]Reference_Candidate, path: string, in_reference_dir: bool) {
+		for existing in out^ {
+			if existing.path == path {
+				return
 			}
 		}
-		break
+		append(out, Reference_Candidate{path = path, in_reference_dir = in_reference_dir})
 	}
-	return err_count
+	add_candidate(&out, fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.library, allocator = alloc), false)
+	add_candidate(&out, fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.path, allocator = alloc), false)
+	dirs := [2]string{
+		fmt.aprintf("%s/%s/reference", content_dir, pkg.library, allocator = alloc),
+		fmt.aprintf("%s/%s/reference", content_dir, pkg.path, allocator = alloc),
+	}
+	for dir in dirs {
+		if !os.exists(dir) || !os.is_directory(dir) {
+			continue
+		}
+		infos, rerr := os.read_all_directory_by_path(dir, alloc)
+		if rerr != nil {
+			continue
+		}
+		slice.sort_by(infos, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+		for info in infos {
+			if info.type != .Regular || !strings.has_suffix(info.name, ".yaml") {
+				continue
+			}
+			path, jerr := filepath.join({dir, info.name}, alloc)
+			if jerr != nil {
+				continue
+			}
+			add_candidate(&out, path, true)
+		}
+	}
+	return out[:]
+}
+
+@(private)
+matched_reference :: proc(pkg: ^docs_symbols.Package_Symbols, content_dir: string) -> (ref: docs_symbols.Reference, path: string, err_count: int) {
+	alloc := package_allocator_of(pkg)
+	matched_paths: [dynamic]string
+	matched_paths.allocator = alloc
+	for candidate in reference_candidates(pkg, content_dir, alloc) {
+		if !os.exists(candidate.path) {
+			continue
+		}
+		cand_ref, cand_errs := docs_symbols.load_reference_file(candidate.path, alloc)
+		if len(cand_errs) > 0 {
+			for err in cand_errs {
+				fmt.eprintfln("onaz: symbols: %s", err)
+			}
+			err_count += len(cand_errs)
+			continue
+		}
+		if len(cand_ref.package_path) == 0 {
+			if candidate.in_reference_dir {
+				fmt.eprintfln("onaz: symbols: %s: reference file has no package", candidate.path)
+				err_count += 1
+				continue
+			}
+		} else if cand_ref.package_path != pkg.path {
+			continue
+		}
+		append(&matched_paths, candidate.path)
+		ref = cand_ref
+		path = candidate.path
+	}
+	if len(matched_paths) > 1 {
+		fmt.eprintfln(
+			"onaz: symbols: two reference files for package onaz:%s: %s and %s",
+			pkg.path,
+			matched_paths[0],
+			matched_paths[1],
+		)
+		return {}, "", err_count + 1
+	}
+	if err_count > 0 {
+		return {}, "", err_count
+	}
+	return ref, path, 0
+}
+
+// apply_reference_for_package loads and applies the reference files for one package.
+apply_reference_for_package :: proc(pkg: ^docs_symbols.Package_Symbols, content_dir: string) -> int {
+	ref, path, err_count := matched_reference(pkg, content_dir)
+	if err_count > 0 || len(path) == 0 {
+		return err_count
+	}
+	if apply_errs := docs_symbols.apply_reference(pkg, &ref); len(apply_errs) > 0 {
+		for err in apply_errs {
+			fmt.eprintfln("onaz: symbols: %s: %s", path, err)
+		}
+		return len(apply_errs)
+	}
+	return 0
 }
 
 // apply_symbol_extra applies only the use and trap facts for one symbol.
@@ -131,42 +208,25 @@ apply_symbol_extra :: proc(
 	sym: ^docs_symbols.Symbol,
 	content_dir: string,
 ) -> int {
-	err_count := 0
-	candidates := [2]string{}
-	candidates[0] = fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.library, allocator = package_allocator_of(pkg))
-	candidates[1] = fmt.aprintf("%s/%s/reference.yaml", content_dir, pkg.path, allocator = package_allocator_of(pkg))
-	for candidate in candidates {
-		if len(candidate) == 0 || !os.exists(candidate) {
-			continue
-		}
-		ref, ref_errs := docs_symbols.load_reference_file(candidate, package_allocator_of(pkg))
-		if len(ref_errs) > 0 {
-			for err in ref_errs {
-				fmt.eprintfln("onaz: symbols: %s", err)
-				err_count += 1
-			}
-			continue
-		}
-		if len(ref.package_path) > 0 && ref.package_path != pkg.path {
-			continue
-		}
-		for extra in ref.extras {
-			if extra.name != sym.name {
-				continue
-			}
-			if len(extra.use_text) > 0 {
-				sym.comment.use_text = extra.use_text
-			}
-			if extra.has_trap {
-				sym.has_trap = true
-				sym.trap_wrong = extra.trap_wrong
-				sym.trap_right = extra.trap_right
-				sym.trap_why = extra.trap_why
-			}
-		}
-		break
+	ref, path, err_count := matched_reference(pkg, content_dir)
+	if err_count > 0 || len(path) == 0 {
+		return err_count
 	}
-	return err_count
+	for extra in ref.extras {
+		if extra.name != sym.name {
+			continue
+		}
+		if len(extra.use_text) > 0 {
+			sym.comment.use_text = extra.use_text
+		}
+		if extra.has_trap {
+			sym.has_trap = true
+			sym.trap_wrong = extra.trap_wrong
+			sym.trap_right = extra.trap_right
+			sym.trap_why = extra.trap_why
+		}
+	}
+	return 0
 }
 
 package_allocator_of :: proc(pkg: ^docs_symbols.Package_Symbols) -> runtime.Allocator {
@@ -368,30 +428,170 @@ cmd_check_symbols :: proc(args: []string) -> int {
 	return 0
 }
 
-// export_generated_symbols writes symbol JSON and text files for the website.
-@(require_results)
-export_generated_symbols :: proc(content_dir, static_dir: string) -> int {
-	if skip_output(static_dir) {
-		fmt.eprintln("onaz: export: symbol files skipped: no static directory")
-		return 0
+// is_listed_package_for_top reports whether rel_path is a public package of its top folder.
+is_listed_package_for_top :: proc(cat: ^docs_ir.Catalog, rel_path: string) -> bool {
+	if cat == nil {
+		return false
 	}
-	loaded, lok := open_symbol_library("lib", content_dir)
+	top := docs_symbols.library_of(rel_path)
+	if lib, ok := docs_ir.find_library(cat, top); ok {
+		for imported in lib.packages {
+			if strings.trim_prefix(imported, "onaz:") == rel_path {
+				return true
+			}
+		}
+		return false
+	}
+	for gi in 0 ..< len(cat.package_groups) {
+		group := &cat.package_groups[gi]
+		for pi in 0 ..< len(group.packages) {
+			pkg := &group.packages[pi]
+			if docs_ir.package_rel_path(pkg) == rel_path && docs_ir.package_library_id(cat, pkg.import_path) == "docs" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// build_symbol_export_options renders symbol refs, search entries and extra files with alloc.
+@(require_results)
+build_symbol_export_options :: proc(
+	cat: ^docs_ir.Catalog,
+	content_dir: string,
+	alloc: runtime.Allocator,
+) -> docs_ir.Export_Options {
+	return build_symbol_export_options_in(cat, content_dir, "lib", alloc)
+}
+
+// build_symbol_export_options_in renders symbol export data from lib_root.
+build_symbol_export_options_in :: proc(
+	cat: ^docs_ir.Catalog,
+	content_dir: string,
+	lib_root: string,
+	alloc: runtime.Allocator,
+) -> docs_ir.Export_Options {
+	loaded, lok := open_symbol_library(lib_root, content_dir)
 	if !lok {
 		fmt.eprintln("onaz: export: symbol files skipped: lib/ could not be loaded")
-		return 0
+		return {}
 	}
 	defer docs_symbols.loaded_destroy(&loaded)
-	arena: vmem.Arena
-	if vmem.arena_init_growing(&arena) != nil {
-		fmt.eprintln("onaz: symbols: cannot init arena")
-		return 1
+	refs: [dynamic]docs_ir.Symbol_Ref
+	refs.allocator = alloc
+	search: [dynamic]docs_ir.Symbol_Search
+	search.allocator = alloc
+	extras: [dynamic]docs_ir.Export_Extra_File
+	extras.allocator = alloc
+	if cat != nil {
+		for gi in 0 ..< len(cat.package_groups) {
+			group := &cat.package_groups[gi]
+			for pi in 0 ..< len(group.packages) {
+				pkg := &group.packages[pi]
+				rel := docs_ir.package_rel_path(pkg)
+				sym_pkg, found := docs_symbols.find_package_by_path(loaded.packages, rel)
+				if !found {
+					continue
+				}
+				groups_json := strings.trim_space(docs_symbols.render_package_groups_json(sym_pkg, alloc))
+				append(&refs, docs_ir.Symbol_Ref{import_path = pkg.import_path, groups_json = groups_json})
+				lib_id := docs_ir.package_library_id(cat, pkg.import_path)
+				if lib_id == "docs" {
+					continue
+				}
+				ref_path := docs_ir.package_reference_path(cat, pkg, alloc)
+				for si in 0 ..< len(sym_pkg.symbols) {
+					sym := &sym_pkg.symbols[si]
+					if docs_symbols.is_internal_symbol(sym_pkg, sym) {
+						continue
+					}
+					comment := docs_symbols.effective_comment(sym)
+					if !comment.has_comment {
+						continue
+					}
+					title := docs_symbols.qualified_name(sym_pkg, sym, alloc)
+					brief, _ := strings.clone(comment.does, alloc)
+					append(&search, docs_ir.Symbol_Search{library = lib_id, title = title, brief = brief, path = ref_path})
+				}
+			}
+		}
 	}
-	defer vmem.arena_destroy(&arena)
-	alloc := vmem.arena_allocator(&arena)
-	errs := docs_symbols.export_symbols(loaded.packages, static_dir, alloc)
-	if len(errs) > 0 {
-		print_symbol_errors(errs)
-		return 1
+	if cat != nil {
+		for li in 0 ..< len(cat.libraries) {
+			lib := &cat.libraries[li]
+			for pi in 0 ..< len(lib.site_packages) {
+				site_pkg := &lib.site_packages[pi]
+				already := false
+				for ref in refs {
+					if ref.import_path == site_pkg.import_path {
+						already = true
+					}
+				}
+				if already {
+					continue
+				}
+				rel := docs_ir.package_rel_path(site_pkg)
+				sym_pkg, found := docs_symbols.find_package_by_path(loaded.packages, rel)
+				if !found {
+					continue
+				}
+				groups_json := strings.trim_space(docs_symbols.render_package_groups_json(sym_pkg, alloc))
+				append(&refs, docs_ir.Symbol_Ref{import_path = site_pkg.import_path, groups_json = groups_json})
+				ref_path := docs_ir.package_reference_path(cat, site_pkg, alloc)
+				for si in 0 ..< len(sym_pkg.symbols) {
+					sym := &sym_pkg.symbols[si]
+					if docs_symbols.is_internal_symbol(sym_pkg, sym) {
+						continue
+					}
+					comment := docs_symbols.effective_comment(sym)
+					if !comment.has_comment {
+						continue
+					}
+					title := docs_symbols.qualified_name(sym_pkg, sym, alloc)
+					brief, _ := strings.clone(comment.does, alloc)
+					append(&search, docs_ir.Symbol_Search{library = lib.id, title = title, brief = brief, path = ref_path})
+				}
+			}
+		}
 	}
-	return 0
+	libraries: [dynamic]string
+	libraries.allocator = alloc
+	for i in 0 ..< len(loaded.packages) {
+		if !is_listed_package_for_top(cat, loaded.packages[i].path) {
+			continue
+		}
+		library := loaded.packages[i].library
+		seen := false
+		for existing in libraries {
+			if existing == library {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			append(&libraries, library)
+		}
+	}
+	slice.sort(libraries[:])
+	for library in libraries {
+		pkgs: [dynamic]^docs_symbols.Package_Symbols
+		pkgs.allocator = alloc
+		for i in 0 ..< len(loaded.packages) {
+			if loaded.packages[i].library == library && is_listed_package_for_top(cat, loaded.packages[i].path) {
+				append(&pkgs, &loaded.packages[i])
+			}
+		}
+		if len(pkgs) == 0 {
+			continue
+		}
+		rel := fmt.aprintf("%s/symbols.txt", library, allocator = alloc)
+		content := docs_symbols.render_library_text(library, pkgs[:], alloc)
+		append(&extras, docs_ir.Export_Extra_File{rel_path = rel, content = content})
+		internal_content := docs_symbols.render_library_internal_text(library, pkgs[:], alloc)
+		if len(internal_content) > 0 {
+			internal_rel := fmt.aprintf("%s/symbols-internal.txt", library, allocator = alloc)
+			append(&extras, docs_ir.Export_Extra_File{rel_path = internal_rel, content = internal_content})
+		}
+	}
+	return docs_ir.Export_Options{refs = refs[:], symbol_search = search[:], extra_files = extras[:]}
 }

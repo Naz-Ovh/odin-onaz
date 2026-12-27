@@ -381,6 +381,9 @@ add_value_decl :: proc(
 		if sig_end >= name_expr.pos.offset {
 			signature = source_text(src, name_expr.pos.offset, sig_end, allocator)
 		}
+		if kind == .Constant || kind == .Variable {
+			signature = truncate_long_signature(signature, allocator)
+		}
 		sym := Symbol{
 			name = clone_text(name, allocator),
 			kind = kind,
