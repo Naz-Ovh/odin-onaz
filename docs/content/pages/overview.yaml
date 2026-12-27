@@ -92,8 +92,7 @@ blocks:
       - name: "docs/"
         children:
           - name: "benchmarks.md"
-          - name: "port-plan.md"
-          - name: "let-ai-learn.md"
+          - name: "code/ and feature/ (rules and designs)"
           - name: "content/ (canonical YAML documentation catalog)"
       - name: "tools/"
         children:

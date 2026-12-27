@@ -292,7 +292,7 @@ So 94.8% of the time is the socket, syscalls and waiting, not the
 protocol logic. One procedure call between a driver and a core costs
 about a nanosecond. That is about 0.04% of one socket read. The split
 is not a measurable cost. Per-byte calls, copies and allocations are,
-which is why the port plan forbids them.
+which is why [the rules](code/protocol-packages.md) forbid them.
 
 ### `bench_loop`
 

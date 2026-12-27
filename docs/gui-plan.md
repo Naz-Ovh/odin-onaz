@@ -456,8 +456,3 @@ onaz/
   it is not the model the owner wants, and `on_*` handlers that receive
   the state solve the same problems (commit timing and stale pointers)
   in the declarative widget style.
-
-## Related
-
-- [let-ai-learn.md](let-ai-learn.md): the paradigm doc must cover both
-  layers and say when to use `ui` and when to use `gui`.

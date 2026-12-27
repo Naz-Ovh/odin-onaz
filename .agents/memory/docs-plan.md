@@ -274,7 +274,7 @@ old text ─────┼─ explained twice ────────> keep on
 
 An audit on 2026-12-28 reported 72 wrong places. At least one report was wrong (`signer.local_destroy` does exist), so each one is checked against the code before a fix.
 
-Approved for deletion, after their open points are saved in the backlog:
+Deleted on 2026-12-28. Their open points are in the [backlog](library-backlog.md), and the lasting rules of the port plan in [protocol-packages.md](../../docs/code/protocol-packages.md):
 
 ```
 docs/

@@ -1,6 +1,6 @@
 # Handover: port plan
 
-Tracks the work in [docs/port-plan.md](../docs/port-plan.md). Read this
+Tracks the nine packages of the port plan. The plan itself is finished and deleted: its rules are in [protocol-packages.md](../docs/code/protocol-packages.md), its open points in the [backlog](memory/library-backlog.md). Read this
 file at the start of every session, and update it at the end.
 
 ## How to update
@@ -17,7 +17,7 @@ file at the start of every session, and update it at the end.
   | `verified` | The owner tried it and accepted it. |
 
 - A package is `built` only when every check in "When a package is
-  done" (port plan) holds on Linux. Its README verification table
+  done" ([rules](../docs/code/protocol-packages.md)) holds on Linux. Its README verification table
   must show it.
 - Add each decision to **Decisions**, with its date.
 - Add a short **Session log** entry: date, what changed, what was

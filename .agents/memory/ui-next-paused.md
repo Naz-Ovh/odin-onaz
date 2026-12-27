@@ -25,6 +25,13 @@ Nothing here is running. The owner said on 2026-12-27: "whatever I don't say why
 - The green style in `docs/design/final-style.md` is locked.
 - Up to four Sonnet 5.6 workers at once, and only for work the owner has asked for.
 
+## Goals (from the owner)
+- One of the fastest UI libraries in the world, little memory, stable, a small and pleasant API. The owner's next apps use it: long lists, text-heavy apps, dashboards and forms, media, small tools.
+- Weakest computer: a normal PC, about 10 years old. Linux (Wayland only) and Windows first, macOS later.
+- Languages from the start: Latin, Bangla, Hindi, Arabic. Bangla is the owner's own language and must look perfect.
+- Targets: full-window CPU scrolling at 60 Hz (under 16.7 ms at 1080p and 4K), no heap allocation in a normal frame, no wakeup when idle, build and layout as fast as Dear ImGui at 1,000 and 10,000 primitives.
+- Speed work keeps every pixel identical. Drawing outside the own box leaves old pixels on screen.
+
 ## Results worth keeping
 - `Node` is 960 bytes. It must be an odd number of 64-byte cache lines, and its first 64 bytes hold everything the hit test reads (asserted in the code). The goal of 150 bytes per primitive was not reached: 1130 today, 1258 before. It is internal, so it can shrink later without an API change.
 - 1000 buttons build in 43 us, 64 us before.

@@ -25,7 +25,7 @@ understood.
   or clock: bytes and calls go in, bytes and events come out. Drivers
   do the I/O.
   - In Onaz: `net/http/parse`, `net/ws/codec`.
-  - Plan: [port-plan.md](port-plan.md), section "I/O model".
+  - Rules: [protocol-packages.md](code/protocol-packages.md).
 - [ ] **Multi-core with `SO_REUSEPORT`.** One loop per CPU thread,
   all listening on the same port. The kernel spreads new connections
   across them, and the loops share nothing.

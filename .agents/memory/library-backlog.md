@@ -52,6 +52,33 @@ Dependencies and complexity are preliminary. A dash means no specific Onaz prere
 | P2 | `cron` | Time-zone-aware scheduling | Time-zone data | Medium |
 | P3 | `platform/linux/dbus` | Broader service and object support | — | Medium |
 
+## Open points from the old plans
+
+Checked against the code on 2026-12-28, when the five old plans were deleted (`port-plan.md`, `ecosystem-plan.md`, `next-wave-plan.md`, `let-ai-learn.md`, `ui-next-handover.md`; read them in the git history before `6ef41a3`). None of it is started, and each needs the owner's yes. The lasting rules of the port plan are in [protocol-packages.md](../../docs/code/protocol-packages.md).
+
+| Package | Not built yet | Not checked yet |
+|---|---|---|
+| `db/sqlite` | WAL commit mode, triggers, views, FTS5, R-tree, window functions, JSON functions, ANALYZE, upsert, INSERT...SELECT, RETURNING, column constraints on write | sqllogictest |
+| `db/turso` | Rollback journal, MVCC writes, async disk backends (io_uring and others), encryption at rest, Change Data Capture, vector search, extensions and virtual tables, FTS, JSON functions, window functions, CTEs, views and triggers, PRAGMAs and full compatibility | sqllogictest, Turso's own test suites |
+| `db/postgres` | — | Live PostgreSQL 18+ and pgbouncer; speed against libpq and pg.zig |
+| `db/mysql` | — | Live MySQL and MariaDB; speed against trilogy and mariadb-connector-c |
+| `compress/zstd` | Encoder levels above 4 | — |
+| `net/ssh` | Host-based login, OpenSSH certificates, agent client and forwarding, X11 and tun forwarding, PEM and PKCS#8 keys, zlib, old ciphers (off by default) | Live `sshd` and OpenSSH client; speed against OpenSSH or Dropbear |
+| `net/sftp` | — | OpenSSH `sftp-server` and `sftp` client |
+| `term` | Windows console, kitty images | Real terminals |
+| `nimage/webp` | Lossy encoding | — |
+| `cache` (new) | S3-FIFO or W-TinyLFU cache | — |
+| `compress/ndeflate` (new) | Own deflate | — |
+| `text/nhtml` (new) | HTML parser | — |
+| `encoding/ncbor` (new) | CBOR; `crypto/webauthn` reads CBOR with its own helper today | — |
+
+| Docs | Open |
+|---|---|
+| Change list | There is no `CHANGELOG.md` |
+| `CLAUDE.md` | No pointer to `AGENTS.md` in the repository root |
+| `docs/gui-plan.md` | Still names a design file of another repository |
+| Publishing | Context7, Software Heritage and links from outside. Public actions: only with the owner's yes |
+
 ## Suggested order
 
 | Round | Scope |

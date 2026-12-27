@@ -17,9 +17,9 @@ protocol logic is 5.2% of a socket read, and one call is about 0.04%
 (docs/benchmarks.md, 2026-12-16).
 
 **How to apply:** follow "I/O model" and "Speed rules for the core/driver
-boundary" in docs/port-plan.md. Cross the boundary once per buffer, never per
+boundary" in docs/code/protocol-packages.md. Cross the boundary once per buffer, never per
 byte. Make no copies and no allocation per event. Benchmark each core alone
 and through each driver.
 
 Open: the existing TLS packages (core:crypto/tls, onaz:crypto/tls12) own the
-socket, so async TLS needs a new sans-I/O TLS core. See [[port-plan]].
+socket, so async TLS needs a new sans-I/O TLS core.
