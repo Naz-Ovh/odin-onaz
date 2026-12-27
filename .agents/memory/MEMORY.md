@@ -15,3 +15,4 @@
 - [scope-rule.md](scope-rule.md): what may change in a task, and why examples stay free of our own tooling
 - `llms.txt` and `llms-full.txt` (owner, 2026-12-27): only for the docs website, built by `just docs-gen`, and never in Git.
 - [Web server plan](web-server-plan.md) (2026-12-26): building `onaz:ono` out, on `main` since 2026-12-27; rounds, scope and worker rules.
+- [Docs plan](docs-plan.md) (2026-12-28): own sites for key libraries, small YAML files, split JSON, scope rule; waits for the owner's yes.
