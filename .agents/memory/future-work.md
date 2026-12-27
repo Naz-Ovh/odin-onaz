@@ -1,6 +1,6 @@
 # Future work: how we choose it, and in which order
 
-Status: proposed to the owner on 2026-12-28. This is about all future work, so it is not part of the [docs plan](docs-plan.md).
+Status: steps A to E approved by the owner on 2026-12-28; after E the owner reviews ono. This is about all future work, so it is not part of the [docs plan](docs-plan.md).
 
 ## 1. No endless building loop
 

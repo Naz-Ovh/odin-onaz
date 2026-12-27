@@ -1,6 +1,6 @@
 # Docs plan (2026-12-28)
 
-Status: proposed to the owner, waiting for a yes. Nothing is built yet.
+Status: approved by the owner on 2026-12-28 (steps A to E in [future-work.md](future-work.md), the Inter font files, deleting the five old plans after their open points are in the backlog). Local `main` only: no push, no deployment.
 
 ## 1. The website
 
@@ -256,7 +256,7 @@ Landing page of a library:
 | --- | --- |
 | Colours | white and near black, one accent colour for each library, light and dark |
 | Accent | ono orange, valo blue, clio violet, ui green, chain teal, pack amber; each is tested for contrast |
-| Text | Inter 16 px, lines 1.7, at most 72 characters wide (new font file, needs a yes) |
+| Text | Inter 16 px, lines 1.7, at most 72 characters wide (new font file, approved) |
 | Code | JetBrains Mono, as today |
 | Shape | 8 px corners, thin lines, no shadows on the page, no boxes around plain text |
 | Phone | the menu becomes a drawer, code scrolls inside its own box |
@@ -274,7 +274,7 @@ old text ─────┼─ explained twice ────────> keep on
 
 An audit on 2026-12-28 reported 72 wrong places. At least one report was wrong (`signer.local_destroy` does exist), so each one is checked against the code before a fix.
 
-Suggested for deletion, waiting for the owner:
+Approved for deletion, after their open points are saved in the backlog:
 
 ```
 docs/
