@@ -391,6 +391,7 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	ll.current_slot = nil
 	_, res_later := res.(Later)
 	keep_waiting := false
+	launch := false
 	post_queued := false
 	stop_timer := false
 	sync.mutex_lock(&ll.mu)
@@ -403,6 +404,11 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 			stop_timer = true
 			aborted = true
 		} else {
+			if slot.kind == .Blocking && state == .Waiting {
+				// The blocking handler of this callback starts below, when no frame uses c.
+				slot.state = .Running
+				launch = true
+			}
 			keep_waiting = true
 		}
 	} else if res_later {
@@ -417,8 +423,16 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	}
 	sync.mutex_unlock(&ll.mu)
 	if keep_waiting {
+		root := c._root
+		if slot.inner_ctx != nil {
+			late_apply_inner(slot, c)
+		}
+		if launch {
+			blocking_launch(slot, root)
+		}
 		return
 	}
+	slot.inner_ctx = nil
 	if stop_timer && ll.lp != nil && loop.timer_active(&slot.timer) {
 		loop.timer_stop(ll.lp, &slot.timer)
 	}

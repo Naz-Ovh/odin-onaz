@@ -79,7 +79,7 @@ set :: proc(r: ^Request, key, val: string) -> bool {
 	s := state(r)
 	if s == nil || !load(r, s) { return false }
 	if s.destroyed {
-		if s.has_cookie && s.config.config.store == .Memory {
+		if s.has_cookie && s.config.config.store != .Cookie {
 			s.stale_id = s.id
 			s.drop_stale = true
 		}
@@ -87,6 +87,7 @@ set :: proc(r: ^Request, key, val: string) -> bool {
 		s.has_cookie = false
 		s.absolute, s.expires = 0, 0
 		s.renew = false
+		s.extend = false
 		s.length = 0
 	}
 	start, end := -1, -1
@@ -184,6 +185,10 @@ renew :: proc(r: ^Request) {
 // answer saves a changed session before an ordinary response.
 answer :: proc(r: ^Request, res: ^Res, data: rawptr) {
 	s := (^Request_State)(data)
+	if s.config.config.store == .Redis {
+		redis_answer(r, res, s)
+		return
+	}
 	if !save(r, s) { res^ = Http_Error{status = 500, message = "session save failed"} }
 }
 
@@ -195,8 +200,14 @@ save :: proc(r: ^Request, s: ^Request_State) -> bool {
 		sync.mutex_unlock(&block.mu)
 	}
 	if s.failed { return false }
-	if !s.loaded || !s.dirty { return true }
+	if !s.loaded || (!s.dirty && !s.extend) { return true }
 	cfg := s.config.config
+	if cfg.store == .Redis {
+		// A synchronous save (stream_begin) cannot wait for Redis: under Refuse the
+		// stream is refused so the error answer goes through the async store, under
+		// Go_On it starts without a session cookie.
+		return cfg.redis != nil && cfg.redis.on_failure == .Go_On
+	}
 	if s.destroyed {
 		if cfg.store == .Memory {
 			// plain is not cleared: memory_get writes and returns the bytes read.

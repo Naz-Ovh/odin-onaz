@@ -1,7 +1,9 @@
 package session
 
 import "core:encoding/endian"
+import "core:mem"
 import "core:time"
+import rstore "onaz:ono/middleware/redis_store"
 
 Data :: struct {
 	config:    Config,
@@ -11,23 +13,44 @@ Data :: struct {
 	loop_slot: int,
 }
 
+// Redis_Action names the one Redis command a request state waits for.
+Redis_Action :: enum u8 {
+	None,
+	Load,
+	Set_New,
+	Set_XX,
+	Renew,
+	Expire,
+	Del,
+}
+
 Request_State :: struct {
-	hook:       Hook_Node,
-	config:     ^Data,
-	data:       []u8,
-	length:     int,
-	id:          [32]u8,
-	stale_id:    [32]u8,
-	absolute:    u64,
-	expires:     u64,
-	loaded:      bool,
-	failed:      bool,
-	dirty:       bool,
-	destroyed:   bool,
-	renew:       bool,
-	has_cookie:  bool,
-	drop_stale:  bool,
-	next_all:    ^Request_State,
+	hook:          Hook_Node,
+	config:        ^Data,
+	data:          []u8,
+	length:        int,
+	id:            [32]u8,
+	stale_id:      [32]u8,
+	new_id:        [32]u8,
+	absolute:      u64,
+	expires:       u64,
+	store_expires: u64,
+	cmd:           rstore.Command,
+	hold:          Answer_Hold,
+	late:          ^Late_Bridge,
+	action:        Redis_Action,
+	prev_top:      ^Request_State,
+	next_all:      ^Request_State,
+	loaded:        bool,
+	failed:        bool,
+	dirty:         bool,
+	extend:        bool,
+	destroyed:     bool,
+	renew:         bool,
+	has_cookie:    bool,
+	drop_stale:    bool,
+	has_new_id:    bool,
+	resume_refused: bool,
 }
 
 Head :: struct {
@@ -37,6 +60,12 @@ Head :: struct {
 
 Loop_State :: struct {
 	cursors: [MEMORY_SHARDS]int,
+}
+
+// Redis_Loop_State is the per-loop state of the Redis store: its client and allocator.
+Redis_Loop_State :: struct {
+	client:    ^rstore.Client,
+	allocator: mem.Allocator,
 }
 
 state :: proc(r: ^Request) -> ^Request_State {
@@ -123,6 +152,16 @@ load :: proc(r: ^Request, s: ^Request_State) -> bool {
 		return true
 	}
 	content := plain[16:n]
+	if s.config.config.store == .Redis {
+		// The async load in run fills the data before the chain continues. Reaching this
+		// point with a valid cookie means no load could run (no server loop), so the
+		// session data is unavailable rather than empty.
+		if len(content) == len(s.id) {
+			s.failed = true
+			return false
+		}
+		return true
+	}
 	if s.config.config.store == .Memory {
 		if len(content) != len(s.id) {
 			return true
@@ -149,7 +188,11 @@ load :: proc(r: ^Request, s: ^Request_State) -> bool {
 		window = s.config.config.lifetime_seconds
 	}
 	if expires - now <= u64(window / 2) && expires < absolute {
-		s.dirty = true
+		if s.config.config.store == .Redis {
+			s.extend = true
+		} else {
+			s.dirty = true
+		}
 	}
 	return true
 }

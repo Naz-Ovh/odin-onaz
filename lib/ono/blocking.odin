@@ -150,6 +150,15 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 	if ms <= 0 {
 		ms = late_timeout_ms(ll.options, 0)
 	}
+	if raw := ll.current_slot; raw != nil {
+		cur := cast(^Late_Slot)raw
+		sync.mutex_lock(&ll.mu)
+		reuse := cur.ctrl == ll && cur.landed && cur.state == .Running && cur.kind != .Blocking
+		sync.mutex_unlock(&ll.mu)
+		if reuse {
+			return blocking_reuse_slot(c, cur, handler, ms, status, message)
+		}
+	}
 	slot := late_slot_acquire(ll, max_late)
 	if slot == nil {
 		_ = header(c, "Retry-After", "1")
@@ -187,6 +196,44 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 		late_slot_release(slot)
 		return Http_Error{status = 500, message = "timeout timer failed"}
 	}
+	return later()
+}
+
+// blocking_reuse_slot turns the landed slot that is running a late callback into the blocking
+// slot of this handler. late_post_slot launches the handler after the callback has returned.
+@(private)
+blocking_reuse_slot :: proc(c: ^Ctx($S), slot: ^Late_Slot, handler: proc(c: ^Ctx(S)) -> Res, ms: i64, status: u16, message: string) -> Res {
+	slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
+	slot.saved_cursor = c._cursor
+	slot.saved_frame = rawptr(c._frame)
+	slot.timeout_status, slot.timeout_message = status, message
+	block := slot.block
+	if block == nil {
+		var_err: runtime.Allocator_Error
+		block, var_err = new(Block_State, slot.ctrl.allocator)
+		if var_err != nil {
+			return Http_Error{status = 500, message = "out of memory"}
+		}
+		block.block_index = -1
+		slot.block = block
+	}
+	blocking_block_reset(block)
+	block.handler = transmute(Blocking_Proc)handler
+	block.ops.finish = proc(slot2: ^Late_Slot, res: Res) {
+		late_finish_ctx(slot2, blocking_ctx_of(&slot2.ctx, S), res)
+	}
+	block.guard.address, block.guard.has_address = client_address(c)
+	kind := slot.kind
+	slot.kind = .Blocking
+	if !late_arm_timer_s(c, slot, ms) {
+		slot.kind = kind
+		return Http_Error{status = 500, message = "timeout timer failed"}
+	}
+	sync.mutex_lock(&slot.ctrl.mu)
+	// An old Late value of this request must not reach the slot while the handler runs.
+	slot.generation = late_next_generation_locked(slot.ctrl)
+	slot.state = .Waiting
+	sync.mutex_unlock(&slot.ctrl.mu)
 	return later()
 }
 

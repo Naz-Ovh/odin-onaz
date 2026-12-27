@@ -1,12 +1,14 @@
 package session
 
 import "onaz:ono/request"
+import rstore "onaz:ono/middleware/redis_store"
 
 Skip :: request.Skip
 
 Store :: enum u8 {
 	Cookie,
 	Memory,
+	Redis,
 }
 
 Config :: struct {
@@ -23,4 +25,5 @@ Config :: struct {
 	max_sessions:     int,
 	max_bytes:        int,
 	skip:             Skip,
+	redis:            ^rstore.Store,
 }

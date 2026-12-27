@@ -286,7 +286,11 @@ answer_held_timeout :: proc(slot: ^Late_Slot) {
 		return
 	}
 	slot.state = .Running
+	cancel, cancel_data := late_cancel_take_locked(slot)
 	sync.mutex_unlock(&ll.mu)
+	if cancel != nil {
+		cancel(cancel_data)
+	}
 	answer_continue(slot, error_body(Http_Error{status = 503, message = "Service Unavailable"}))
 }
 
@@ -358,7 +362,11 @@ answer_held_abort :: proc(slot: ^Late_Slot) {
 	slot.aborted = true
 	slot.stopped = ll.stopping
 	stopped := slot.stopped
+	cancel, cancel_data := late_cancel_take_locked(slot)
 	sync.mutex_unlock(&ll.mu)
+	if cancel != nil {
+		cancel(cancel_data)
+	}
 	if ll.lp != nil && loop.timer_active(&slot.timer) {
 		loop.timer_stop(ll.lp, &slot.timer)
 	}

@@ -100,7 +100,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | `middleware.Rate` | Limits requests per key across all loops. |
 | `middleware.Request_Id` | An ID for each request, in the answer and from `middleware.request_id(c)`. |
 | `middleware.Secure_Headers` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `secure_headers.CSP_NONCE` and `secure_headers.nonce(c)` for per-request nonces. |
-| `middleware.Session` | Encrypted cookie or bounded shared memory session; `session.get(c, key)`, `session.set(c, key, value)` and the other session calls. |
+| `middleware.Session` | Encrypted cookie, bounded shared memory, or Redis session; `session.get(c, key)`, `session.set(c, key, value)` and the other session calls. |
 | `middleware.Timeout` | Limits late and blocking handlers; answers 504 Gateway Timeout by default. |
 | `middleware.Timing` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `middleware.Zstd` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
@@ -2425,7 +2425,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `middleware/idempotency/` | Idempotency: settings, acquiring a key, and the shared sharded flat store. |
 | `middleware/metrics/` | Metrics: the per-loop counter table and the Prometheus text writer. |
 | `middleware/secure_headers/` | Security headers: settings, the CSP builder, header writing, and the per-request nonce. |
-| `middleware/session/` | Sessions: encrypted cookies, the bounded shared memory store, and the per-request data calls. |
+| `middleware/session/` | Sessions: encrypted cookies, the bounded shared memory store, the Redis store, and the per-request data calls. |
 | `middleware/proxy/` | Reverse proxy: settings check, targets, header rules, and building the request and answer heads from a `Request` alone. |
 | `middleware/openapi/`, `openapi.odin` | OpenAPI document construction in the subpackage, and registration and serving in `openapi.odin`. |
 | `router/router.odin`, `router/method.odin` | Router API: add, compile and match, with method bits, the `Allow` text, and the HEAD fallback. |
@@ -2570,18 +2570,28 @@ main :: proc() {
 `middleware.Session` stores encrypted session data in a cookie by default (`.Cookie`, at most 4 KB,
 no server memory). `.Memory` keeps a 256-bit random id in the cookie and the data in a bounded
 store shared by all loops; expired entries are swept in bounded steps and least recently used
-entries are evicted first. Supply 32-byte secrets from secure configuration. `secrets` accepts
-several keys for rotation: the first signs new cookies and all can open old ones. The cookie is
-`HttpOnly`, `Secure` and `SameSite=Lax` unless told otherwise.
+entries are evicted first. `.Redis` keeps the same id cookie, but the data lives in Redis (or
+Valkey) under the key prefix of the shared `redis_store.Store` plus `session:` and the SHA-256
+hash of the id, never the id itself. Several servers can share one session this way. A request
+with a valid cookie loads it before the chain goes on, with one Redis round trip; a changed
+session is written back before the answer goes out, holding the answer (see "Holding an
+answer"), and an unchanged one writes nothing except an expiry-only refresh. A new session
+uses a plain `SET`, a changed existing one `SET ... XX` (so a session removed by another
+request never comes back), renewing the id sets the new key and deletes the old in one
+`EVAL` script, and destroying deletes the key. What a missing reply means follows
+`redis_store.Store.on_failure`: `Refuse` (the default) answers 503, `Go_On` continues with an
+empty session on load and sends no session cookie after a failed store. The stored value
+starts with a version byte; a value that cannot be read counts as no session.
 
 | Setting | Meaning |
 | --- | --- |
-| `store` | `.Cookie` or `.Memory`; zero selects `.Cookie`. |
+| `store` | `.Cookie`, `.Memory` or `.Redis`; zero selects `.Cookie`. |
+| `redis` | Shared Redis store for the `.Redis` store; required there, rejected with the other stores. |
 | `secret`, `secrets` | One key or a rotation list of up to 16 keys, each 32 bytes. |
 | `cookie_name`, `path`, `domain` | Cookie scope; defaults are `session` and `/`. |
 | `same_site`, `insecure` | SameSite defaults to `Lax`; Secure is on unless `insecure` is true. HttpOnly is always on. |
 | `lifetime_seconds`, `idle_seconds` | Absolute and idle expiry; zero lifetime defaults to one day, zero idle disables idle expiry. |
-| `max_sessions`, `max_bytes` | Memory-store limits split across shards; defaults are 1,024 entries and 1 MiB. |
+| `max_sessions`, `max_bytes` | Memory-store limits split across shards; defaults are 1,024 entries and 1 MiB. For `.Redis`, `max_bytes` caps one session value (at most 4 KB). |
 | `skip` | Optional procedure that bypasses the middleware. |
 
 ```odin
@@ -2617,6 +2627,18 @@ main :: proc() {
 	defer ono.stop(&rs)
 }
 ```
+
+With Redis shared by several servers, one `Store` serves every loop of each server:
+
+```odin
+import redis "onaz:db/redis"
+import rstore "onaz:ono/middleware/redis_store"
+
+store := rstore.Store{options = redis.Connect_Options{host = "127.0.0.1", port = 6379}}
+ono.use(&app, middleware.Session{store = .Redis, redis = &store, secret = secret})
+```
+
+Keep the `Store` at a stable address while the app runs, as `redis_store` requires.
 
 `session.get(c, key)` returns a value and whether it exists. `session.set(c, key, value)`
 returns whether it fit, `session.remove(c, key)` deletes a key, `session.destroy(c)` expires

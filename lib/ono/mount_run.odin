@@ -61,7 +61,9 @@ mount_enter :: proc(
 	res := next(&inner)
 	if _, is_later := res.(Later); is_later {
 		if inner._loops != nil && (cast(^Late_Loop)inner._loops.late_loop) != nil && (cast(^Late_Loop)inner._loops.late_loop).current_slot != nil {
-			late_save_inner((cast(^Late_Loop)inner._loops.late_loop).current_slot, &inner)
+			if !late_save_inner((cast(^Late_Loop)inner._loops.late_loop).current_slot, &inner) {
+				res = Http_Error{status = 500, message = "out of memory"}
+			}
 		}
 	} else if e, is_err := res.(Http_Error); is_err && sub.error_handler != nil {
 		res = sub.error_handler(&inner, e)
@@ -73,7 +75,9 @@ mount_enter :: proc(
 	if _, is_later := res.(Later); is_later && inner._loops != nil {
 		if ll := (cast(^Late_Loop)inner._loops.late_loop); ll != nil && ll.current_slot != nil {
 			slot := cast(^Late_Slot)ll.current_slot
-			late_relocate_ctx(cast(^Ctx(Empty))c, slot.reloc)
+			if !slot.landed {
+				late_relocate_ctx(cast(^Ctx(Empty))c, slot.reloc)
+			}
 		}
 	}
 	c.jwt_claims = inner.jwt_claims

@@ -5,8 +5,14 @@ package session
 // config_check fills defaults and returns the key count or a problem text.
 @(private, require_results)
 config_check :: proc(cfg: ^Config) -> (count: int, problem: string) {
-	if int(cfg.store) > int(Store.Memory) {
+	if int(cfg.store) > int(Store.Redis) {
 		return 0, "invalid session store"
+	}
+	if cfg.store == .Redis && cfg.redis == nil {
+		return 0, "the Redis store needs a redis_store.Store"
+	}
+	if cfg.store != .Redis && cfg.redis != nil {
+		return 0, "the redis setting belongs to the Redis store"
 	}
 	if cfg.cookie_name == "" {
 		cfg.cookie_name = "session"
@@ -127,6 +133,20 @@ prepare :: proc(cfg: Config, env: ^Prepare_Env) -> Prepared {
 			return Prepared{problem = "out of memory"}
 		}
 		d.loop_slot = slot
+	case .Redis:
+		d.limit = min(4096, cfg.max_bytes)
+		if d.limit <= 0 {
+			return Prepared{problem = "cookie settings leave no data room"}
+		}
+		slot, ok := loop_part_add(env, d, Loop_Part{
+			make    = redis_loop_make,
+			start   = redis_loop_start,
+			destroy = redis_loop_destroy,
+		})
+		if !ok {
+			return Prepared{problem = "out of memory"}
+		}
+		d.loop_slot = slot
 	}
 	return Prepared{data = d, destroy = store_destroy}
 }
@@ -186,12 +206,23 @@ run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Re
 	}
 	s.config = d
 	prev_top := head.top
+	s.prev_top = prev_top
 	s.next_all = head.all
 	head.all, head.top = s, s
 	s.hook.answer, s.hook.data = answer, s
 	hook_link(c, &s.hook)
 	if d.config.store == .Memory && d.loop_slot >= 0 && c._loops != nil {
 		_ = loop_state(c, d.loop_slot)
+	}
+	if d.config.store == .Redis && redis_peek(c, s) {
+		res, handled := redis_begin_load(c, s)
+		if handled {
+			if _, is_later := res.(Later); !is_later && !c._stream_open {
+				head.top = prev_top
+			}
+			return res
+		}
+		// The load could not start and Go_On marked an empty session: fall through.
 	}
 	res := next(c)
 	if _, is_later := res.(Later); !is_later && !c._stream_open {

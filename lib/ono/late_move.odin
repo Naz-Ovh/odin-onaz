@@ -251,18 +251,92 @@ late_copy_head :: proc(c: ^Ctx($S), slot: ^Late_Slot) -> bool {
 	return true
 }
 
-// late_save_inner keeps the typed context of a mounted app that deferred its answer.
-@(private)
-late_save_inner :: proc(slot_raw: rawptr, inner: rawptr) {
+// late_save_inner keeps the typed context of a mounted app that deferred its answer. A landed
+// slot is still in use as the outer context, so its copy waits for late_apply_inner.
+@(private, require_results)
+late_save_inner :: proc(slot_raw: rawptr, inner: rawptr) -> bool {
 	if slot_raw == nil || inner == nil {
-		return
+		return true
 	}
 	slot := cast(^Late_Slot)slot_raw
-	if slot.ctx_saved || slot.landed {
-		return
+	if slot.landed {
+		if slot.inner_ctx != nil {
+			return true
+		}
+		saved, err := new(Ctx(Empty), slot.arena_alloc)
+		if err != nil {
+			return false
+		}
+		mem.copy(saved, inner, size_of(Ctx(Empty)))
+		slot.inner_ctx = saved
+		return true
+	}
+	if slot.ctx_saved {
+		return true
 	}
 	mem.copy(&slot.ctx, inner, size_of(Ctx(Empty)))
 	slot.ctx_saved = true
+	return true
+}
+
+// late_apply_inner makes the mounted context that deferred during a late callback the context
+// of the slot. The callback has returned, so nothing uses the outer context any more.
+@(private)
+late_apply_inner :: proc(slot: ^Late_Slot, c: ^Ctx($S)) {
+	inner := slot.inner_ctx
+	slot.inner_ctx = nil
+	if slot.outer_info == nil {
+		late_outer_set(slot, c, c._root)
+	}
+	request := c.request
+	mem.copy(&slot.ctx, inner, size_of(Ctx(Empty)))
+	path, whole := slot.ctx.path, slot.ctx._full_path
+	slot.ctx.request = request
+	slot.ctx.path, slot.ctx._full_path = path, whole
+}
+
+// late_outer_set keeps what the error handler of the outer app needs for a mounted answer.
+@(private)
+late_outer_set :: proc(slot: ^Late_Slot, c: ^Ctx($S), root: ^App(S)) {
+	info, err := new(Late_Outer_Info, slot.arena_alloc)
+	if err != nil {
+		return
+	}
+	info^ = Late_Outer_Info{
+		app       = rawptr(c.app),
+		root      = rawptr(root),
+		env       = rawptr(c._env),
+		prefix    = c._url_prefix,
+		path      = c.request.path,
+		full_path = c.request._full_path,
+	}
+	slot.outer_info = info
+	slot.outer_error = proc(slot: ^Late_Slot, err: Http_Error) -> Res {
+		info2 := slot.outer_info
+		if info2 == nil {
+			return err
+		}
+		root2 := cast(^App(S))info2.root
+		if root2 == nil || root2.error_handler == nil {
+			return err
+		}
+		tmp: Ctx(S)
+		mem.copy(&tmp, &slot.ctx, size_of(tmp))
+		tmp.request = slot.ctx.request
+		tmp.path = info2.path
+		tmp._full_path = info2.full_path
+		tmp._url_prefix = info2.prefix
+		tmp.app = cast(^S)info2.app
+		tmp._root = root2
+		tmp._env = cast(^Request_Env)info2.env
+		res := root2.error_handler(&tmp, err)
+		slot.ctx.request = tmp.request
+		slot.ctx.jwt_claims = tmp.jwt_claims
+		slot.ctx.jwt_header = tmp.jwt_header
+		slot.ctx.jwt_payload = tmp.jwt_payload
+		slot.ctx.jwt_verified = tmp.jwt_verified
+		return res
+	}
 }
 
 // late_move moves a deferred request into its slot: head, arena and context. The chain has
@@ -313,48 +387,11 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 	late_relocate_ctx(cast(^Ctx(Empty))c, slot.reloc)
 	sc := &slot.ctx
 	if slot.ctx_saved {
-		info, ierr := new(Late_Outer_Info, slot.arena_alloc)
-		if ierr == nil {
-			root := c._root
-			if root == nil {
-				root = w.app
-			}
-			info^ = Late_Outer_Info{
-				app       = rawptr(c.app),
-				root      = rawptr(root),
-				env       = rawptr(c._env),
-				prefix    = c._url_prefix,
-				path      = c.request.path,
-				full_path = c.request._full_path,
-			}
-			slot.outer_info = info
-			slot.outer_error = proc(slot: ^Late_Slot, err: Http_Error) -> Res {
-				info2 := slot.outer_info
-				if info2 == nil {
-					return err
-				}
-				root2 := cast(^App(S))info2.root
-				if root2 == nil || root2.error_handler == nil {
-					return err
-				}
-				tmp: Ctx(S)
-				mem.copy(&tmp, &slot.ctx, size_of(tmp))
-				tmp.request = slot.ctx.request
-				tmp.path = info2.path
-				tmp._full_path = info2.full_path
-				tmp._url_prefix = info2.prefix
-				tmp.app = cast(^S)info2.app
-				tmp._root = root2
-				tmp._env = cast(^Request_Env)info2.env
-				res := root2.error_handler(&tmp, err)
-				slot.ctx.request = tmp.request
-				slot.ctx.jwt_claims = tmp.jwt_claims
-				slot.ctx.jwt_header = tmp.jwt_header
-				slot.ctx.jwt_payload = tmp.jwt_payload
-				slot.ctx.jwt_verified = tmp.jwt_verified
-				return res
-			}
+		root := c._root
+		if root == nil {
+			root = w.app
 		}
+		late_outer_set(slot, c, root)
 		saved_path := sc.request.path
 		saved_full := sc.request._full_path
 		sc.request = c.request

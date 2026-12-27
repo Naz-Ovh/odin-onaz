@@ -119,6 +119,7 @@ clone_texts :: prep.clone_texts
 @(private)
 options_prepare :: proc(root: ^App($S)) {
 	root._env.proxy_header = DEFAULT_PROXY_HEADER
+	defer root._env.late = late_bridge_for(S) // env_prepare below makes a new environment.
 	o := &root.options
 	if len(o.trusted_proxies) == 0 && len(o.proxy_header) == 0 && len(o.cors.allow_origins) == 0 && len(o.method_override) == 0 {
 		return

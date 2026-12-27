@@ -56,7 +56,17 @@ Answer_Hold :: struct {
 
 // Hold_Iface is the release bridge every server loop installs as the first field of its control block.
 Hold_Iface :: struct {
-	release: proc(iface: rawptr, hold: Answer_Hold, res: ^Res) -> bool,
+	release:      proc(iface: rawptr, hold: Answer_Hold, res: ^Res) -> bool,
+	set_cancel:   proc(iface: rawptr, hold: Answer_Hold, cancel: proc(data: rawptr), data: rawptr) -> bool,
+	held_request: proc(iface: rawptr, hold: Answer_Hold) -> ^Request,
+}
+
+// Late_Bridge lets a middleware package answer later. Every app has its own, because the
+// procedures read the app through its State type.
+Late_Bridge :: struct {
+	reserve: proc(r: ^Request, timeout_seconds: int) -> (hold: Answer_Hold, ok: bool), // Like defer_reply.
+	run:     proc(hold: Answer_Hold, run: proc(r: ^Request, data: rawptr) -> Res, data: rawptr) -> bool, // Like late_run.
+	next:    proc(r: ^Request) -> Res, // Like next.
 }
 
 // Answer_Run is the state of one run of answer hooks; it lives on the stack of the sender.
@@ -152,6 +162,7 @@ Trusted_Range :: struct {
 }
 
 Request_Env :: struct {
+	late:         Late_Bridge,
 	trusted:      []Trusted_Range,
 	unix_trusted: bool, // A Unix socket peer is a trusted proxy.
 	proxy_header: string,

@@ -85,6 +85,7 @@ Late_Slot :: struct {
 	saved_frame: rawptr,
 	reloc:       Reloc,
 	outer_info:  ^Late_Outer_Info,
+	inner_ctx:   ^Ctx(Empty), // A mounted context that deferred in a late callback, until it returns.
 	outer_error: Late_Error_Proc,
 	arena_box:   ^Arena_Box,
 	arena_alloc: runtime.Allocator,
@@ -159,6 +160,8 @@ late_loop_init :: proc(ll: ^Late_Loop, allocator: mem.Allocator) {
 	ll.allocator = allocator
 	ll.active = false
 	ll.iface.release = answer_release_impl
+	ll.iface.set_cancel = set_cancel_impl
+	ll.iface.held_request = held_request_impl
 }
 
 // late_loop_start opens the control block once the loop exists.
@@ -280,6 +283,7 @@ late_slot_clear :: proc(slot: ^Late_Slot) {
 	slot.raw_req = nil
 	slot.reloc = {}
 	slot.outer_info = nil
+	slot.inner_ctx = nil
 	slot.outer_error = nil
 	slot.saved_chain = {}
 	slot.saved_cursor = 0
