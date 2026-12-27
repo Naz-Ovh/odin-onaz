@@ -9,6 +9,8 @@ Middleware :: union($State: typeid) {
 	proc(c: ^Ctx(State)) -> Res,
 	Compose(State),
 	Cors_Config,
+	Csrf_Config,
+	Ip_Filter_Config,
 	Language_Config,
 	Timing_Config,
 	Zstd_Config,
@@ -27,6 +29,10 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return compose_add(root, v, out)
 	case Cors_Config:
 		return mw_add(root, out, "cors", cors_run, cors_prepare(v, env))
+	case Csrf_Config:
+		return mw_add(root, out, "csrf", csrf_run, csrf_prepare(v, env))
+	case Ip_Filter_Config:
+		return mw_add(root, out, "ip_filter", ip_filter_run, ip_filter_prepare(v, env))
 	case Language_Config:
 		return mw_add(root, out, "language", language_run, language_prepare(v, env))
 	case Timing_Config:

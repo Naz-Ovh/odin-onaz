@@ -23,6 +23,8 @@ Server_Kind :: enum {
 	Json_Encode,
 	Json_Decode,
 	Cors,
+	Csrf,
+	Ip_Filter,
 	Timing,
 	Cors_Timing,
 	Ready_Large,
@@ -65,6 +67,8 @@ CASES := [?]Case{
 	{"json-encode-4loops", .Json_Encode, 4, ""},
 	{"post-json-decode", .Json_Decode, 1, ""},
 	{"param-ready-cors", .Cors, 1, ""},
+	{"mw-csrf", .Csrf, 1, "param-ready"},
+	{"mw-ip-filter", .Ip_Filter, 1, "param-ready"},
 	{"param-ready-timing", .Timing, 1, ""},
 	{"param-ready-cors-timing", .Cors_Timing, 1, ""},
 	{"param-ready-1k", .Ready_Large, 1, ""},
@@ -155,7 +159,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Static}
 	case .Mw_Language:
 		d.checks = {.Language}
-	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw:
+	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw, .Csrf, .Ip_Filter:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -164,7 +168,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Text, .Raw_Text:
 			d.requests[i] = "GET /health HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = HEALTH_BODY
-		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw:
+		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Csrf, .Ip_Filter, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
 		case .Mw_Language:

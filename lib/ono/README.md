@@ -74,12 +74,14 @@ ono.get(&g, "/users/:id", echo_id)
 ```
 
 Built-in middleware works with zero settings. Each one has a settings struct
-(`Cors_Config`, `Timing_Config`, `Zstd_Config`), and the struct goes straight
+(`Cors_Config`, `Timing_Config`, …), and the struct goes straight
 into `use`, `group` or a route call. See [Middleware pattern](#middleware-pattern).
 
 | Middleware | Settings | Effect |
 | --- | --- | --- |
 | `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
+| CSRF | `Csrf_Config` | Refuses a browser request with an unsafe method from a foreign site with 403. |
+| IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
@@ -254,6 +256,38 @@ main :: proc() {
 	}
 	defer ono.stop(&rs)
 }
+```
+
+### CSRF protection
+
+`Csrf_Config` checks browser requests with unsafe methods. GET, HEAD and OPTIONS pass.
+A request with no Origin or Sec-Fetch-Site also passes. `Origin: null` is refused.
+
+| Setting | Meaning |
+| --- | --- |
+| `trusted_origins` | Additional HTTP or HTTPS origins to allow. |
+| `check` | Optional procedure that allows a valid origin. |
+| `message` | Response text for a refused request; defaults to `Forbidden`. |
+| `skip` | Optional procedure that skips the check. |
+
+```odin
+ono.use(&app, ono.Csrf_Config{trusted_origins = []string{"https://app.example"}})
+```
+
+### IP filter
+
+`Ip_Filter_Config` checks the address returned by `client_address`. A missing address is refused.
+Deny entries take precedence over allow entries.
+
+| Setting | Meaning |
+| --- | --- |
+| `allow` | Addresses, CIDR networks, or inclusive ranges to allow; empty allows all. |
+| `deny` | Addresses, networks, or ranges to refuse. |
+| `message` | Response text for a refused request; defaults to `Forbidden`. |
+| `skip` | Optional procedure that skips the check. |
+
+```odin
+ono.use(&app, ono.Ip_Filter_Config{allow = []string{"192.0.2.0/24", "2001:db8::/32"}})
 ```
 
 ### Modular routes
@@ -874,7 +908,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |
 | `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
-| `mw_cors.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_cors.odin`, `mw_csrf.odin`, `mw_ip_filter.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
 | `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
 | `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing and Zstd. |
 | `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |

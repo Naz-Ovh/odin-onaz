@@ -245,6 +245,12 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Cors:
 		ono.use(&app, ono.cors)
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Csrf:
+		ono.use(&app, ono.Csrf_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Ip_Filter:
+		ono.use(&app, ono.Ip_Filter_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Timing:
 		ono.use(&app, ono.timing)
 		ono.get(&app, "/users/:id", ono_user_ready)
