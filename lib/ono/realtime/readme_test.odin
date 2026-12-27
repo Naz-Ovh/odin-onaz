@@ -1,0 +1,94 @@
+package realtime
+
+import "core:testing"
+import "onaz:ono"
+
+// The examples of README.md: the complete program, compiled and run here.
+
+// Rd_State is the app state of the README program.
+Rd_State :: struct {
+	name: string,
+}
+
+// Rd_Conn is the per-connection data of the README program.
+Rd_Conn :: struct {
+	moves: int,
+}
+
+// Rd_Move is one move of the README program.
+Rd_Move :: struct {
+	x: i32,
+	y: i32,
+}
+
+// Rd_Moved is the acknowledgement of the README program.
+Rd_Moved :: struct {
+	x: i32,
+	y: i32,
+}
+
+// Rd_Save is one save question of the README program.
+Rd_Save :: struct {
+	text: string,
+}
+
+// Rd_Saved is the answer of the README program.
+Rd_Saved :: struct {
+	text: string,
+}
+
+// rd_opened is the open callback of the README program.
+rd_opened :: proc(ws: ^ono.Ws(Rd_State)) {
+	conn := data(ws, Rd_Conn)
+	_ = conn
+}
+
+// rd_closed is the close callback of the README program.
+rd_closed :: proc(ws: ^ono.Ws(Rd_State), code: u16, reason: string) {
+	_ = ws
+	_ = code
+	_ = reason
+}
+
+// rd_on_move doubles one move and counts it per connection in the README program.
+rd_on_move :: proc(ws: ^ono.Ws(Rd_State), m: Rd_Move) {
+	conn := data(ws, Rd_Conn)
+	if conn != nil {
+		conn.moves += 1
+		_ = emit(ws, "moved", Rd_Moved{x = m.x * 2, y = m.y * 2})
+	}
+}
+
+// rd_on_save echoes one save text in the README program.
+rd_on_save :: proc(ws: ^ono.Ws(Rd_State), m: Rd_Save) -> (Rd_Saved, Error) {
+	_ = ws
+	return Rd_Saved{text = m.text}, {}
+}
+
+@(test)
+test_realtime_readme_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	events(&app, "/live/:id", Events(Rd_State) {
+		on = {on("move", rd_on_move), ask("save", rd_on_save)},
+		open = rd_opened,
+		close = rd_closed,
+		limit = {messages_per_second = 50, bytes_per_second = 64 * 1024, action = .Close},
+	}, ono.Ws_Options{})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	c, ok := rt_open(t, rs.port, "/live/1")
+	defer rt_close_cli(&c)
+	if !ok {
+		return
+	}
+	rt_send_text(t, &c, `{"event":"move","data":{"x":3,"y":4}}`)
+	rt_expect_text(t, &c, `{"event":"moved","data":{"x":6,"y":8}}`)
+	rt_send_text(t, &c, `{"id":1,"event":"save","data":{"text":"hi"}}`)
+	rt_expect_text(t, &c, `{"id":1,"data":{"text":"hi"}}`)
+}

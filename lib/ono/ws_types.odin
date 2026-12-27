@@ -22,12 +22,14 @@ Ws_Result :: enum u8 {
 
 // Ws_Handlers are the callbacks of one ws route. All are optional. open runs once when the
 // handshake finished; message gets whole messages and data is valid only during the call; close
-// runs once for each open; drain runs when backpressure drains.
+// runs once for each open; drain runs when backpressure drains. user_data is an opaque value of
+// the route layer, returned by ws_route_data in the callbacks.
 Ws_Handlers :: struct($S: typeid) {
-	open:    proc(ws: ^Ws(S)),
-	message: proc(ws: ^Ws(S), kind: Ws_Kind, data: []u8),
-	close:   proc(ws: ^Ws(S), code: u16, reason: string),
-	drain:   proc(ws: ^Ws(S)),
+	open:      proc(ws: ^Ws(S)),
+	message:   proc(ws: ^Ws(S), kind: Ws_Kind, data: []u8),
+	close:     proc(ws: ^Ws(S), code: u16, reason: string),
+	drain:     proc(ws: ^Ws(S)),
+	user_data: rawptr,
 }
 
 // Ws_Options are the settings of one ws route. The zero value is safe. origins lists the allowed
@@ -103,6 +105,33 @@ Ws :: struct($S: typeid) {
 	_batch_depth:   u32,
 	_deflated:      bool,
 	_clone:         []u8, // Keeps path, full_path, request_id and decoded path values.
+}
+
+// ws_route_data returns the user_data of the route layer that serves ws, or nil.
+ws_route_data :: proc(ws: ^Ws($S)) -> rawptr {
+	if ws == nil || ws._route == nil {
+		return nil
+	}
+	route := cast(^Ws_Route(S))ws._route
+	if route == nil {
+		return nil
+	}
+	return route.handlers.user_data
+}
+
+// ws_aux returns the private state slot of the route layer of ws (for example ws_room or realtime).
+ws_aux :: proc(ws: ^Ws($S)) -> rawptr {
+	if ws == nil {
+		return nil
+	}
+	return ws._aux
+}
+
+// ws_set_aux sets the private state slot of the route layer of ws.
+ws_set_aux :: proc(ws: ^Ws($S), data: rawptr) {
+	if ws != nil {
+		ws._aux = data
+	}
 }
 
 // ws_send sends a text message.

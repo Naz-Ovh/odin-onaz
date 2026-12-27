@@ -1,5 +1,6 @@
 package ono
 
+import "core:mem"
 import njson "onaz:encoding/njson"
 
 // ws_send_json marshals value with njson and sends it as one text message. It uses a scratch
@@ -24,25 +25,48 @@ ws_send_json :: proc(ws: ^Ws($S), value: $T) -> Ws_Result {
 	return ws_send(ws, string(data))
 }
 
-// ws_read_json unmarshals data into out with njson. Its memory comes from an arena of the
-// connection that is reset before each parse, so strings stay valid until the next parse.
-ws_read_json :: proc(ws: ^Ws($S), data: []u8, out: ^$T) -> bool {
-	if ws == nil || ws._closed || out == nil || ws._loop == nil {
-		return false
+// ws_msg_arena_ensure returns the reusable parse arena of ws, making it on first use.
+@(private)
+ws_msg_arena_ensure :: #force_inline proc(ws: ^Ws($S)) -> ^Req_Arena {
+	if ws == nil || ws._closed || ws._loop == nil {
+		return nil
 	}
 	if ws._msg_arena == nil {
 		a, err := new(Req_Arena, ws._loop.allocator)
 		if err != nil || a == nil {
-			return false
+			return nil
 		}
 		if !req_arena_init(a, ws._loop.allocator) {
 			free(a, ws._loop.allocator)
-			return false
+			return nil
 		}
 		ws._msg_arena = a
-	} else {
-		req_arena_free_all(ws._msg_arena)
 	}
-	uerr := njson.unmarshal(data, out, njson.UNMARSHAL_DEFAULT, req_arena_allocator(ws._msg_arena))
+	return ws._msg_arena
+}
+
+// ws_parse_begin resets the parse arena of ws and returns its allocator for the current message.
+// Memory made from it is reused by the next call; strings stay valid until then. Loop thread only.
+ws_parse_begin :: proc(ws: ^Ws($S)) -> mem.Allocator {
+	a := ws_msg_arena_ensure(ws)
+	if a == nil {
+		return {}
+	}
+	req_arena_free_all(a)
+	return req_arena_allocator(a)
+}
+
+// ws_read_json unmarshals data into out with njson. Its memory comes from an arena of the
+// connection that is reset before each parse, so strings stay valid until the next parse.
+ws_read_json :: proc(ws: ^Ws($S), data: []u8, out: ^$T) -> bool {
+	if ws == nil || out == nil {
+		return false
+	}
+	a := ws_msg_arena_ensure(ws)
+	if a == nil {
+		return false
+	}
+	req_arena_free_all(a)
+	uerr := njson.unmarshal(data, out, njson.UNMARSHAL_DEFAULT, req_arena_allocator(a))
 	return uerr.kind == .None
 }

@@ -15,6 +15,14 @@ app_error :: proc(a: ^App($S)) -> string {
 	return string(root._error_buf[:root._error_len])
 }
 
+// app_error_note keeps the first registration problem of an app built by another package, like app_note.
+app_error_note :: proc(a: ^App($S), what, subject, reason: string) {
+	root := app_root(a)
+	if root != nil {
+		app_note(root, what, subject, reason)
+	}
+}
+
 // app_note keeps the first registration problem: "<what> <subject>: <reason>". It needs no allocation.
 @(private)
 app_note :: proc(root: ^App($S), what, subject, reason: string) {

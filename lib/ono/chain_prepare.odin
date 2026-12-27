@@ -1,5 +1,6 @@
 package ono
 
+import "core:mem"
 import "core:strings"
 import prep "onaz:ono/middleware/prepare"
 import vmem "core:mem/virtual"
@@ -65,6 +66,27 @@ mw_add_plain :: proc(root: ^App($S), out: ^[dynamic]Chain_Entry(S), plain: proc(
 		return false
 	}
 	return true
+}
+
+// app_prep_allocator returns the arena allocator of an app for data that lives as long as the app.
+// It returns false and notes the problem for app_error when registration is closed.
+app_prep_allocator :: proc(a: ^App($S), what, subject: string) -> (mem.Allocator, bool) {
+	root := app_root(a)
+	if root == nil {
+		return {}, false
+	}
+	if a._bad {
+		app_note(root, what, subject, "the app view is bad")
+		return {}, false
+	}
+	if !app_writable(root, what, subject) {
+		return {}, false
+	}
+	env, ok := prepare_env(root)
+	if !ok {
+		return {}, false
+	}
+	return env.allocator, true
 }
 
 // prepare_env returns the place for prepared data. The arena is made with the first middleware.
