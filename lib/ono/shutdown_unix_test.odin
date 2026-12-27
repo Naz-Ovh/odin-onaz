@@ -20,13 +20,16 @@ Slow_State :: struct {
 	gone:    int, // Handlers that found the socket file already removed. Atomic.
 }
 
-// slow_handler works on the loop thread and then looks for the socket file: a shutdown removes it first.
+// slow_handler works on the loop thread until the shutdown has removed the socket file, or gives up.
 @(private = "file")
 slow_handler :: proc(c: ^Ctx(Slow_State)) -> Res {
 	sync.sema_post(&c.app.entered)
-	time.sleep(300 * time.Millisecond)
-	if !os.exists(c.app.path) {
-		sync.atomic_add(&c.app.gone, 1)
+	for _ in 0 ..< 400 {
+		time.sleep(5 * time.Millisecond)
+		if !os.exists(c.app.path) {
+			sync.atomic_add(&c.app.gone, 1)
+			break
+		}
 	}
 	return text(200, "done")
 }
@@ -34,6 +37,7 @@ slow_handler :: proc(c: ^Ctx(Slow_State)) -> Res {
 @(private = "file")
 Unix_Job :: struct {
 	path:   string,
+	sent:   ^sync.Sema, // Posted when the request is on its way, or cannot be sent.
 	data:   [1024]u8,
 	used:   int,
 	eof:    bool,
@@ -43,6 +47,10 @@ Unix_Job :: struct {
 @(private = "file")
 unix_job_run :: proc(data: rawptr) {
 	j := cast(^Unix_Job)data
+	sent := false
+	defer if !sent {
+		sync.sema_post(j.sent)
+	}
 	fd := posix.socket(.UNIX, .STREAM, .IP)
 	addr: posix.sockaddr_un
 	addr.sun_family = .UNIX
@@ -60,6 +68,8 @@ unix_job_run :: proc(data: rawptr) {
 	if int(posix.send(fd, raw_data(request), c.size_t(len(request)), {})) != len(request) {
 		return
 	}
+	sent = true
+	sync.sema_post(j.sent)
 	for j.used < len(j.data) {
 		n := posix.recv(fd, raw_data(j.data[j.used:]), c.size_t(len(j.data) - j.used), {})
 		if n == 0 {
@@ -88,8 +98,9 @@ test_shutdown_unix_removes_file_first :: proc(t: ^testing.T) {
 	}
 	defer stop(&rs)
 	jobs: [LOOPS]Unix_Job
+	sent: sync.Sema
 	for &j in jobs {
-		j.path = path
+		j.path, j.sent = path, &sent
 		j.thread = thread.create_and_start_with_data(cast(rawptr)&j, unix_job_run)
 		testing.expect(t, j.thread != nil)
 	}
@@ -99,6 +110,9 @@ test_shutdown_unix_removes_file_first :: proc(t: ^testing.T) {
 			thread.destroy(j.thread)
 			j.thread = nil
 		}
+	}
+	for _ in jobs {
+		testing.expect(t, sync.sema_wait_with_timeout(&sent, 5 * time.Second))
 	}
 	testing.expect(t, sync.sema_wait_with_timeout(&app.state.entered, 2 * time.Second))
 	began := time.tick_now()
