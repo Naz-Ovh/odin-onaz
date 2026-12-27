@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:strings"
 import "core:testing"
 
@@ -29,7 +30,7 @@ late_value_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 			return err(500, "no value")
 		}
 		return text(200, strings.concatenate({
-			v.one, "|", v.two, "|", v.path, "|", language(c), "|", request_id(c),
+			v.one, "|", v.two, "|", v.path, "|", middleware.language(c), "|", middleware.request_id(c),
 		}, c.arena))
 	})
 }
@@ -38,7 +39,7 @@ late_value_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 test_late_values_and_request_metadata :: proc(t: ^testing.T) {
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, late_head_value_mw, Request_Id_Config{}, Language_Config{supported = []string{"en", "de"}})
+	use(&app, late_head_value_mw, middleware.Request_Id{}, middleware.Language{supported = []string{"en", "de"}})
 	get(&app, "/meta/:id", late_value_handler)
 	client, err := test_client(&app, Test_Options{timeout_ms = 1000})
 	if !testing.expect_value(t, err, .None) {

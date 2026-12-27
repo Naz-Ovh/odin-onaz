@@ -1,0 +1,133 @@
+package request
+
+import "base:runtime"
+import "onaz:net/http/parse"
+import server "onaz:net/http/server"
+import route_core "onaz:ono/router"
+import "onaz:valo"
+
+INLINE_RESP_HEADERS :: 16
+MAX_PARAMS :: route_core.MAX_PARAMS
+Param :: route_core.Param
+
+Http_Error :: struct {
+	status:  u16,
+	message: string,
+}
+
+Body :: struct {
+	status:       u16,
+	content_type: string,
+	data:         []u8,
+	location:     string,
+}
+
+Streamed :: struct {}
+
+Later :: struct {}
+
+Res :: union {
+	Body,
+	Streamed,
+	Later,
+	Http_Error,
+}
+
+Resp_Header :: struct {
+	name:  string,
+	value: string,
+	line:  string,
+}
+
+Skip :: #type proc(r: ^Request) -> bool
+
+Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
+
+Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawptr)
+
+Hook_Move :: #type proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr)
+
+Hook_Node :: struct {
+	next:   ^Hook_Node,
+	answer: Answer_Hook,
+	finish: Finish_Hook,
+	move:   Hook_Move,
+	data:   rawptr,
+}
+
+Value_Node :: struct {
+	next: ^Value_Node,
+	id:   typeid,
+	data: rawptr,
+}
+
+Request :: struct {
+	method:        string,
+	path:          string,
+	query:         string,
+	body:          []u8,
+	req_headers:   []parse.Header,
+	params:        [MAX_PARAMS]Param,
+	param_count:   int,
+	arena:         runtime.Allocator,
+	raw_resp:      server.Response_Handle,
+	raw_server:    ^server.Server,
+	stream_active: bool,
+	resp_hdr_len:  int,
+	resp_headers:  [INLINE_RESP_HEADERS]Resp_Header,
+	_more_headers: []Resp_Header, // Empty until the inline headers are full; then it holds every header.
+	_hooks:        ^Hook_Node, // on_answer and on_finish; nil until one is set.
+	_values:       ^Value_Node, // set_value; nil until a value is set.
+	_env:          ^Request_Env,
+	_language:     rawptr, // The language middleware selection, or nil when it did not run.
+	_language_index: int, // The selected index in _language.supported.
+	_full_path:    string, // The path as the client sent it, before a rewrite and with the prefix of a mount.
+	_pattern:      ^Route_Pattern, // The matched route, or nil.
+	_allow:        string,
+	_stream_open:  bool,
+	_stream_state: Stream_State,
+	_loops:        ^Loop_Run, // The per-loop state of middleware; nil outside a server.
+	_request_id:   string,
+	_form:         ^Form_State, // The parsed form in the request arena; nil until used.
+}
+
+Stream_State :: struct {
+	status:       u16,
+	event_stream: bool, // Set by sse_begin, for live_open.
+	bytes:        int,
+}
+
+Route_Pattern :: struct {
+	pattern: string,
+	series:  int,
+}
+
+Form_File :: struct {
+	name:          string,
+	content_type:  string,
+	data:          []u8,
+}
+
+Form_File_Entry :: struct {
+	field: string,
+	file:  Form_File,
+}
+
+Form_State :: struct {
+	pairs:  []valo.Pair,
+	files:  []Form_File_Entry,
+	status: u16,
+	issue:  valo.Issue,
+}
+
+Trusted_Range :: struct {
+	bytes: [16]u8,
+	bits:  u8,
+	v6:    bool,
+}
+
+Request_Env :: struct {
+	trusted:      []Trusted_Range,
+	unix_trusted: bool, // A Unix socket peer is a trusted proxy.
+	proxy_header: string,
+}

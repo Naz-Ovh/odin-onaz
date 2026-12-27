@@ -1,8 +1,8 @@
 package ono
 
+import ono_request "onaz:ono/request"
 import "onaz:net/http/multipart"
 import "onaz:valo"
-
 // Limits of the query and form readers. A form over a limit is refused by valid_form with 413.
 MAX_QUERY_PAIRS :: 256
 MAX_FORM_PAIRS :: 1024
@@ -11,27 +11,15 @@ MAX_FIELD_NAME :: 256
 
 // Form_File is one uploaded file part of a form. name is the file name the client sent.
 // content_type and data are empty when the part had none. data points into the request body.
-Form_File :: struct {
-	name:          string,
-	content_type:  string,
-	data:          []u8,
-}
+Form_File :: ono_request.Form_File
 
 @(private)
-Form_File_Entry :: struct {
-	field: string,
-	file:  Form_File,
-}
+Form_File_Entry :: ono_request.Form_File_Entry
 
 // Form_State is the parsed form of one request.
 // It lives in the request arena, is allocated on first use and is read once per request.
 @(private)
-Form_State :: struct {
-	pairs:  []valo.Pair,
-	files:  []Form_File_Entry,
-	status: u16,
-	issue:  valo.Issue,
-}
+Form_State :: ono_request.Form_State
 
 // form_state_fail records a parse failure in the form state.
 @(private)

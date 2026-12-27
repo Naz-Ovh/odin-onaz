@@ -1,5 +1,6 @@
 package ono
 
+import oa_core "onaz:ono/middleware/openapi"
 import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
@@ -273,7 +274,7 @@ problem_from_issues :: proc(c: ^Ctx($S), status: u16, issues: []valo.Issue) -> R
 		strings.write_byte(&b, '}')
 	}
 	strings.write_string(&b, "]}")
-	return Body{status = status, content_type = PROBLEM_TYPE, data = transmute([]u8)strings.to_string(b)}
+	return Body{status = status, content_type = oa_core.PROBLEM_TYPE, data = transmute([]u8)strings.to_string(b)}
 }
 
 // valid_issue_answer calls on_invalid, then builds the problem+json answer for these issues.

@@ -41,6 +41,7 @@ blocks:
                 import "core:fmt"
                 import "core:sync"
                 import "onaz:ono"
+                import "onaz:ono/middleware"
                 import "onaz:ratelimit"
                 import "onaz:valo"
 
@@ -204,7 +205,7 @@ blocks:
                   }
                   defer ratelimit.keyed_destroy(&app.state.limiter)
 
-                  ono.use(&app, ono.timing)
+                  ono.use(&app, middleware.timing)
                   ono.get(&app, "/users/:id", get_user, rate_mw)
                   ono.post(&app, "/users", create_user, rate_mw)
                   ono.post(&app, "/users/fast", create_user_fast, rate_mw)
@@ -281,6 +282,7 @@ blocks:
                 import "core:fmt"
                 import "core:sync"
                 import "onaz:ono"
+                import "onaz:ono/middleware"
                 import "onaz:ratelimit"
                 import "onaz:valo"
 
@@ -384,7 +386,7 @@ blocks:
                   }
                   defer ratelimit.keyed_destroy(&app.state.limiter)
 
-                  ono.use(&app, ono.timing)
+                  ono.use(&app, middleware.timing)
                   ono.get(&app, "/users/:id", get_user, rate_mw)
                   ono.post(&app, "/users", create_user, rate_mw)
                   ono.post(&app, "/users/fast", create_user_fast, rate_mw)

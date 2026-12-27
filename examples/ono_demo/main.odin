@@ -1,6 +1,8 @@
 // Idiomatic REST + SSE demo built on onaz:ono and onaz:db.
 package main
 
+import "onaz:ono/middleware"
+
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -88,7 +90,7 @@ destroy_demo_app :: proc(app: ^ono.App(Demo_App)) {
 
 // register_routes wires global middleware, fallbacks and the CRUD API group.
 register_routes :: proc(app: ^ono.App(Demo_App)) {
-	ono.use(app, ono.timing, ono.cors, ono.zstd)
+	ono.use(app, middleware.timing, middleware.cors, middleware.zstd)
 	ono.on_error(app, error_handler)
 	ono.on_not_found(app, not_found_handler)
 	ono.get(app, "/health", health_handler)

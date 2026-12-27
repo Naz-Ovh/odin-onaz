@@ -1,0 +1,79 @@
+import: "onaz:ono/middleware"
+name: "middleware"
+path: "lib/ono/middleware"
+brief: "The built-in middleware of onaz:ono: one settings struct for each, given to use, group or a route."
+details: >-
+  Each built-in middleware is a settings struct, such as middleware.Cors,
+  middleware.Cache, middleware.Session or middleware.Rate. Its zero value
+  works, and ono checks and prepares it once at startup. The ready-made values
+  cors, timing and zstd need no settings. Large middleware live in folders
+  below this package, where the procedures for handlers are, such as
+  session.get.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http/server"]
+guide: "web-ono"
+highlights:
+  - "Settings are checked and prepared once at startup, never per request."
+  - "Security, login, cache, compression, rate limit, session and metrics middleware."
+api:
+  - name: "cors"
+    sig: "cors :: middleware.Cors{app_options = true}"
+    brief: "Applies App_Options.cors and answers OPTIONS preflight with 204."
+    details: >-
+      The ready-made value, with settings from App_Options.cors. Empty config allows any origin with default
+      methods GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, default headers
+      Content-Type, Authorization and Max-Age 86400. With allow_credentials,
+      wildcard/empty origins reflect the request Origin and add Vary: Origin;
+      explicit allow-lists emit Vary on both success and rejection; negative
+      max_age suppresses Max-Age.
+    example: |
+      app := ono.app_init(State, State{}, ono.App_Options{
+        cors = middleware.Cors{allow_credentials = true, max_age = 600},
+      })
+      ono.use(&app, middleware.cors)
+  - name: "timing"
+    sig: "timing :: middleware.Timing{}"
+    brief: "Measures elapsed handling time and sets X-Response-Time-Us."
+  - name: "zstd"
+    sig: "zstd :: middleware.Zstd{app_options = true}"
+    brief: "Compresses Body responses using App_Options.zstd when the client accepts zstd."
+    details: >-
+      Skips non-Body results, bodies under min_bytes (default 256), status
+      204/304, responses with an existing Content-Encoding, clients without a
+      non-zero zstd quality in Accept-Encoding, and results that do not shrink.
+      Adds Content-Encoding: zstd and Vary: Accept-Encoding when applied.
+    example: |
+      opts := ono.App_Options{zstd = middleware.Zstd{min_bytes = 512, level = 3}}
+      app := ono.app_init(State, State{}, opts)
+      ono.use(&app, middleware.zstd)
+ai:
+  purpose: "The settings structs and handler helpers of the middleware built into onaz:ono."
+  use_when: "An onaz:ono app needs CORS, login, sessions, caching, compression, rate limits, security headers, metrics or access logs."
+  not_when: "Not for a server without onaz:ono; write a procedure of type proc(c: ^ono.Ctx(State)) -> ono.Res for middleware of your own."
+  memory: "ono copies the settings when the middleware is registered and frees them in app_destroy. Request state lives in the request arena."
+  errors: "Wrong settings are found at startup: start and listen return an error, and app_error gives the text."
+  example_runs: false
+  example: |
+    package main
+
+    import "onaz:ono"
+    import "onaz:ono/middleware"
+
+    App_State :: struct {}
+
+    hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+    	return ono.text(200, "hello")
+    }
+
+    main :: proc() {
+    	app := ono.app_init(App_State, App_State{})
+    	defer ono.app_destroy(&app)
+    	ono.use(&app, middleware.timing, middleware.Rate{limit = 100, window_seconds = 60})
+    	ono.get(&app, "/", hello)
+    	_ = ono.listen(&app, "127.0.0.1", 8080)
+    }
+  mistakes:
+    - "Looking for the settings in onaz:ono -> they are in onaz:ono/middleware: middleware.Cors, middleware.Cache, middleware.Session."
+    - "Calling session.get without middleware.Session on the route -> it returns false; add the middleware first."

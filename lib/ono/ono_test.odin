@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:mem"
 import "core:net"
 import "core:strconv"
@@ -497,7 +498,7 @@ small_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 test_e2e_middleware_onion_cors_timing_zstd :: proc(t: ^testing.T) {
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, mw_outer, mw_inner, cors, timing, zstd)
+	use(&app, mw_outer, mw_inner, middleware.cors, middleware.timing, middleware.zstd)
 	g := group(&app, "/g", mw_group)
 	g1 := group(&app, "/api", mw_group)
 	g2 := group(&g1, "/v1", mw_route)
@@ -760,17 +761,6 @@ test_e2e_errors_not_found_and_multiloop :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_zstd_accept_encoding_qvalues :: proc(t: ^testing.T) {
-	testing.expect(t, accepts_zstd("zstd"), "plain zstd")
-	testing.expect(t, accepts_zstd("gzip, zstd;q=0.5"), "q=0.5 accepted")
-	testing.expect(t, accepts_zstd("zstd;q=0.8"), "q=0.8 accepted")
-	testing.expect(t, !accepts_zstd("zstd;q=0"), "q=0 rejected")
-	testing.expect(t, !accepts_zstd("zstd;q=0.0"), "q=0.0 rejected")
-	testing.expect(t, !accepts_zstd("zstd;q=0.000"), "q=0.000 rejected")
-	testing.expect(t, !accepts_zstd("gzip"), "gzip only")
-}
-
-@(test)
 test_e2e_zero_leaks_tracking_allocator :: proc(t: ^testing.T) {
 	tracking: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracking, context.allocator)
@@ -778,7 +768,7 @@ test_e2e_zero_leaks_tracking_allocator :: proc(t: ^testing.T) {
 	alloc := mem.tracking_allocator(&tracking)
 
 	app := app_init(Test_State, Test_State{name = "leak"}, allocator = alloc)
-	use(&app, timing)
+	use(&app, middleware.timing)
 	get(&app, "/p/:id", item_handler)
 	rs, err := start(&app, "127.0.0.1", 0)
 	if err != .None {

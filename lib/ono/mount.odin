@@ -1,5 +1,6 @@
 package ono
 
+import ono_request "onaz:ono/request"
 import "core:mem"
 import "core:strings"
 import "core:sync"
@@ -60,15 +61,7 @@ Mount_Fallback_Data :: struct {
 MOUNT_ARENA_BLOCK :: 64 * 1024
 
 // full_path returns the path as the client sent it, before the prefix of a mounted app was removed.
-full_path :: proc(r: ^Request) -> string {
-	if r == nil {
-		return ""
-	}
-	if len(r._full_path) > 0 {
-		return r._full_path
-	}
-	return r.path
-}
+full_path :: ono_request.full_path
 
 // mount puts sub under prefix in a. The middleware runs after the outer app's and before the
 // inner app's. It refuses a bad prefix, a second mount at the same place, a loop and a started

@@ -1,7 +1,7 @@
 package ono
 
-import log_core "onaz:ono/middleware/access_log"
+import access_log_core "onaz:ono/middleware/access_log"
 
-Log_Format :: log_core.Log_Format
-Log_Field :: log_core.Log_Field
-Log_Fields :: log_core.Log_Fields
+Log_Format :: access_log_core.Format
+Log_Field :: access_log_core.Field
+Log_Fields :: access_log_core.Fields

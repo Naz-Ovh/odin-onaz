@@ -111,7 +111,7 @@ app_destroy :: proc(a: ^App($State)) {
 }
 
 // use appends global middleware on root apps or group-scoped middleware on group views. Each of mws is
-// a procedure or the config of a built-in middleware, such as `Cors_Config{...}`, `timing` or `zstd`.
+// a procedure or the config of a built-in middleware, such as `middleware.Cors{...}`, `timing` or `zstd`.
 use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	root := app_root(a)
 	if root == nil {

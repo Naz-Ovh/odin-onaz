@@ -33,7 +33,7 @@ blocks:
       - "Handler result: `Body{status, content_type, data, location}`, `Streamed{}` for an already-written stream, or `Http_Error{status, message}` for the error path."
       - "`on_error(&app, fn)` installs a custom error handler; without one, `Http_Error` is flushed as `text/plain` with the status and message, defaulting status 0 to 500 and an empty message to Error."
       - "`on_not_found(&app, fn)` overrides the default 404 response; unmatched methods return 405 with an `Allow` header built from the methods registered on that path."
-      - "`App_Options` tunes server limits (`capacity`, `max_backpressure`, `max_head_bytes`, `max_body_bytes`, `max_pending_bytes`, `idle_timeout_seconds`, `header_timeout_seconds`) and carries the default `Cors_Config` and `Zstd_Config`."
+      - "`App_Options` tunes server limits (`capacity`, `max_backpressure`, `max_head_bytes`, `max_body_bytes`, `max_pending_bytes`, `idle_timeout_seconds`, `header_timeout_seconds`) and carries the default `middleware.Cors` and `middleware.Zstd`."
       - "`Ctx` exposes request fields (`app`, `arena`, `method`, `path`, `query`, `body`, `req_headers`, `params`, `param_count`) plus response state (`resp_headers`, streaming state and JWT claims after `jwt_auth_middleware`)."
   - code:
       lang: odin
@@ -106,7 +106,7 @@ blocks:
           app := ono.app_init(App_State, App_State{})
           defer ono.app_destroy(&app)
 
-          api := ono.group(&app, "/api/v1", ono.timing)
+          api := ono.group(&app, "/api/v1", middleware.timing)
           ono.route(&api, "/users", users_mod)
           ono.post(&api, "/users", create_user)
 
@@ -128,9 +128,9 @@ blocks:
       slice walk with no allocation.
   - h3: "cors"
   - p: >-
-      `ono.cors` (alias `cors_middleware`) applies `App_Options.cors` and answers
+      `middleware.cors` applies `App_Options.cors` and answers
       `OPTIONS` preflight requests with 204. `ono.cors_with(c, cfg)` takes an
-      explicit `Cors_Config{allow_origins, allow_methods, allow_headers,
+      explicit `middleware.Cors{allow_origins, allow_methods, allow_headers,
       expose_headers, allow_credentials, max_age}`. An empty config allows `*`,
       default methods `GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS`, default
       headers `Content-Type, Authorization` and `Access-Control-Max-Age: 86400`.
@@ -140,9 +140,9 @@ blocks:
       Max-Age header.
   - h3: "timing and zstd"
   - p: >-
-      `ono.timing` measures the remainder of the chain with `time.tick_now` and
-      sets `X-Response-Time-Us` in microseconds. `ono.zstd` compresses `Body`
-      responses according to `App_Options.zstd` (`Zstd_Config{min_bytes, level}`);
+      `middleware.timing` measures the remainder of the chain with `time.tick_now` and
+      sets `X-Response-Time-Us` in microseconds. `middleware.zstd` compresses `Body`
+      responses according to `App_Options.zstd` (`middleware.Zstd{min_bytes, level}`);
       `ono.zstd_with(c, cfg)` takes an explicit config. Compression runs only
       when the response is a `Body` of at least `min_bytes` (default
       `ZSTD_MIN_BYTES` 256), status is not 204/304, no upstream
@@ -162,7 +162,7 @@ blocks:
       locked, so guard it or shard per worker when running multiple loops.
   - h3: "batteries"
   - p: >-
-      Ono also ships `jwt_auth_middleware` (config `Jwt_Config` with algorithm,
+      Ono also ships `jwt_auth_middleware` (config `middleware.Jwt` with algorithm,
       key, verify options, header name and scheme), `multipart_form` (parses
       bound multipart bodies into a `multipart.Form`), and SSE helpers covered
       below. These live in the same package and respect the request arena.
@@ -171,16 +171,16 @@ blocks:
       title: "Composing global, group and route middleware"
       code: |
         app := ono.app_init(App_State, App_State{}, ono.App_Options{
-          cors = ono.Cors_Config{
+          cors = middleware.Cors{
             allow_origins = []string{"https://app.example"},
             allow_credentials = true,
             max_age = 600,
           },
-          zstd = ono.Zstd_Config{min_bytes = 512, level = 3},
+          zstd = middleware.Zstd{min_bytes = 512, level = 3},
         })
         defer ono.app_destroy(&app)
 
-        ono.use(&app, ono.cors, ono.timing, ono.zstd)
+        ono.use(&app, middleware.cors, middleware.timing, middleware.zstd)
 
         pub := ono.group(&app, "/public")
         ono.get(&pub, "/:id", get_item)
@@ -456,7 +456,7 @@ blocks:
                   if !ratelimit.keyed_init(&app.state.limiter, rate, 1024) { return }
                   defer ratelimit.keyed_destroy(&app.state.limiter)
 
-                  ono.use(&app, ono.timing, ono.cors, ono.zstd)
+                  ono.use(&app, middleware.timing, middleware.cors, middleware.zstd)
                   api := ono.group(&app, "/api", rate_mw)
                   ono.post(&api, "/users", create_user)
                   ono.get(&api, "/users/:id", get_user)
@@ -484,6 +484,7 @@ blocks:
                 import "core:sync"
                 import "core:time"
                 import "onaz:ono"
+                import "onaz:ono/middleware"
                 import "onaz:ratelimit"
                 import "onaz:valo"
                 import "onaz:net/sse"
@@ -580,7 +581,7 @@ blocks:
                   if !ratelimit.keyed_init(&app.state.limiter, rate, 1024) { return }
                   defer ratelimit.keyed_destroy(&app.state.limiter)
 
-                  ono.use(&app, ono.timing, ono.cors, ono.zstd)
+                  ono.use(&app, middleware.timing, middleware.cors, middleware.zstd)
                   api := ono.group(&app, "/api", rate_mw)
                   ono.post(&api, "/users", create_user)
                   ono.get(&api, "/users/:id", get_user)

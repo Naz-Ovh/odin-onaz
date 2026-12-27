@@ -46,6 +46,7 @@ blocks:
 
         import "core:fmt"
         import "onaz:ono"
+        import "onaz:ono/middleware"
         import "onaz:valo"
 
         App_State :: struct {
@@ -86,7 +87,7 @@ blocks:
         main :: proc() {
           app := ono.app_init(App_State, App_State{})
           defer ono.app_destroy(&app)
-          ono.use(&app, ono.timing, ono.cors)
+          ono.use(&app, middleware.timing, middleware.cors)
           ono.post(&app, "/users", create_user)
           if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
             fmt.eprintfln("ono listen failed: %v", err)

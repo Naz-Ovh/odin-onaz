@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -232,11 +233,11 @@ test_redirect_runs_global_middleware_and_log_keeps_client_path :: proc(t: ^testi
 	url_capture_reset()
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, Request_Id_Config{}, Access_Log_Config{
+	use(&app, middleware.Request_Id{}, middleware.Access_Log{
 		format = .Text,
 		fields = {.Path, .Status},
 		output = url_capture_write,
-	}, Metrics_Config{}, url_add_header_mw)
+	}, middleware.Metrics{}, url_add_header_mw)
 	redirect_rule(&app, "/old", "/new", 302)
 	rs, serr := start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
@@ -260,7 +261,7 @@ test_redirect_runs_global_middleware_and_log_keeps_client_path :: proc(t: ^testi
 	url_capture_reset()
 	rewrite_app := app_init(Test_State, Test_State{})
 	defer app_destroy(&rewrite_app)
-	use(&rewrite_app, Access_Log_Config{
+	use(&rewrite_app, middleware.Access_Log{
 		format = .Text,
 		fields = {.Path, .Status},
 		output = url_capture_write,

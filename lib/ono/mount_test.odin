@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:fmt"
 import "core:testing"
 
@@ -482,7 +483,7 @@ test_mount_late_routes_two_mounts_and_recompile :: proc(t: ^testing.T) {
 @(private)
 mt_outer_reports :: proc(c: ^Ctx(Outer_State)) -> Res {
 	res := next(c)
-	_ = header(c, "X-Seen", fmt.aprintf("%s %s", language(c), c.path, allocator = c.arena))
+	_ = header(c, "X-Seen", fmt.aprintf("%s %s", middleware.language(c), c.path, allocator = c.arena))
 	return res
 }
 
@@ -490,7 +491,7 @@ mt_outer_reports :: proc(c: ^Ctx(Outer_State)) -> Res {
 test_mount_hands_the_request_state_back :: proc(t: ^testing.T) {
 	inner := app_init(Inner_State, Inner_State{name = "in"})
 	defer app_destroy(&inner)
-	use(&inner, Language_Config{supported = []string{"en", "bn"}})
+	use(&inner, middleware.Language{supported = []string{"en", "bn"}})
 	get(&inner, "/x", mt_inner_root)
 	outer := app_init(Outer_State, Outer_State{name = "out"})
 	defer app_destroy(&outer)

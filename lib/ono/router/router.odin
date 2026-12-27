@@ -41,12 +41,12 @@ Router_Def :: struct {
 Router :: struct {
 	allocator:    mem.Allocator,
 	defs:         [dynamic]Router_Def,
-	tables:       Router_Tables, // The lookups read this and compiled; the fields after them are for setup.
+	tables:       Tables, // The lookups read this and compiled; the fields after them are for setup.
 	compiled:     bool,
 	ignore_slash: bool, // A trailing slash is ignored: a route also answers the path with the slash toggled.
 	compile_err:  mem.Allocator_Error, // Why the last router_compile left the router not compiled.
 	customs:      [dynamic]string, // Method names besides the standard ones, in the order of their bits.
-	rules:        [dynamic]Router_Rule_Def, // Every rule of a pattern, compiled when the pattern was added.
+	rules:        [dynamic]Rule_Def, // Every rule of a pattern, compiled when the pattern was added.
 }
 
 allocator :: proc(r: ^Router) -> mem.Allocator {
@@ -101,7 +101,7 @@ rule_intern :: proc(r: ^Router, src: string) -> (index: int, err: Pattern_Error)
 		delete(dfa.trans, alloc)
 		return -1, .Out_Of_Memory
 	}
-	if _, aerr := append(&r.rules, Router_Rule_Def{src = src_copy, dfa = dfa}); aerr != nil {
+	if _, aerr := append(&r.rules, Rule_Def{src = src_copy, dfa = dfa}); aerr != nil {
 		delete(dfa.trans, alloc)
 		delete(src_copy, alloc)
 		return -1, .Out_Of_Memory
@@ -224,7 +224,7 @@ method_name :: proc "contextless" (m: Router_Method) -> string {
 // lookup finds the route for path and the wanted method bit: a whole-path route first,
 // then the tree. Methods of every route that fits the path but not the method go to seen.
 @(private)
-lookup :: #force_inline proc(t: ^Router_Tables, path: string, want: u32, vals: ^[MAX_PARAMS]Param, seen: ^u32) -> (entry: u32, count: int) {
+lookup :: #force_inline proc(t: ^Tables, path: string, want: u32, vals: ^[MAX_PARAMS]Param, seen: ^u32) -> (entry: u32, count: int) {
 	if t.static_n > 0 {
 		if leaf := static_find(t, path); leaf != ROUTER_NONE {
 			if e := leaf_find(t, leaf, want, seen); e != ROUTER_NONE {
@@ -285,7 +285,7 @@ router_match :: proc (
 // A route that ends in `*` has one more parameter than the search took when the `*` matched nothing.
 // Bounds checks stay on. tables_check proved route < len(routes), keys + n <= len(keys) and n <= MAX_PARAMS.
 @(private)
-found :: #force_inline proc "contextless" (t: ^Router_Tables, entry: u32, count: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
+found :: #force_inline proc "contextless" (t: ^Tables, entry: u32, count: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
 	route := int(entry & ENTRY_MASK)
 	n := int(entry >> ENTRY_BITS)
 	if n > 0 {
@@ -307,7 +307,7 @@ found :: #force_inline proc "contextless" (t: ^Router_Tables, entry: u32, count:
 // found_drops is found for a route with a middle `*`: its value was taken like the
 // others, and now it is left out, so the names that follow move up.
 @(private)
-found_drops :: #force_no_inline proc "contextless" (t: ^Router_Tables, route, n: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
+found_drops :: #force_no_inline proc "contextless" (t: ^Tables, route, n: int, vals: ^[MAX_PARAMS]Param) -> Router_Result {
 	keys := t.keys[t.routes[route].keys & ~ROUTE_DROPS:]
 	kept := 0
 	for i in 0 ..< n {

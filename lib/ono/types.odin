@@ -1,58 +1,32 @@
 package ono
 
-import "base:runtime"
+import oa_core "onaz:ono/middleware/openapi"
+import "onaz:ono/middleware"
+import ono_request "onaz:ono/request"
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:sync"
 import "core:thread"
 import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
-import "onaz:net/http/parse"
 import "onaz:net/loop"
-
 Empty :: struct {}
 
-Http_Error :: struct {
-	status:  u16,
-	message: string,
-}
+Http_Error :: ono_request.Http_Error
 
-Body :: struct {
-	status:       u16,
-	content_type: string,
-	data:         []u8,
-	location:     string,
-}
+Body :: ono_request.Body
 
-Streamed :: struct {}
+Streamed :: ono_request.Streamed
 
 // Later is what a handler returns after defer_reply: the request will be answered on the loop later.
-Later :: struct {}
+Later :: ono_request.Later
 
 // Res is the single return type for handlers and middleware. A nil Res means
 // success/no error, which allows native Odin or_return with fallible helpers.
-Res :: union {
-	Body,
-	Streamed,
-	Later,
-	Http_Error,
-}
+Res :: ono_request.Res
 
-Header_Pair :: struct {
-	name:  string,
-	value: string,
-}
-
-Cookie :: struct {
-	name:      string,
-	value:     string,
-	path:      string,
-	domain:    string,
-	max_age:   int,
-	http_only: bool,
-	secure:    bool,
-	same_site: string,
-}
+Header_Pair :: ono_request.Header_Pair
+Cookie :: ono_request.Cookie
 
 // INLINE_RESP_HEADERS is how many response headers a request holds in its own context. More go to the arena.
 @(private)
@@ -61,14 +35,10 @@ INLINE_RESP_HEADERS :: 16
 // Resp_Header is one response header of a request. A header made by header_static also keeps its
 // prepared line, which name and value point into; line is empty for the other headers.
 @(private)
-Resp_Header :: struct {
-	name:  string,
-	value: string,
-	line:  string,
-}
+Resp_Header :: ono_request.Resp_Header
 
 // Skip decides for a request whether a middleware does nothing: true means it passes the request on.
-Skip :: #type proc(r: ^Request) -> bool
+Skip :: ono_request.Skip
 
 // Purge_Hook is a prepared middleware that can drop its kept answers by key prefix.
 @(private)
@@ -85,74 +55,32 @@ Destroy_Hook :: struct {
 }
 
 // Answer_Hook runs with the final answer of a request, just before it goes to the engine.
-Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
+Answer_Hook :: ono_request.Answer_Hook
 
 // Finish_Hook runs after the answer went to the engine, with its status and the body bytes.
-Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawptr)
+Finish_Hook :: ono_request.Finish_Hook
 
 // Hook_Move relocates texts that a hook keeps and that point into the request head.
 @(private)
-Hook_Move :: #type proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr)
+Hook_Move :: ono_request.Hook_Move
 
 // Hook_Node is one on_answer or on_finish hook of a request; it lives in the request arena.
 @(private)
-Hook_Node :: struct {
-	next:   ^Hook_Node,
-	answer: Answer_Hook,
-	finish: Finish_Hook,
-	move:   Hook_Move,
-	data:   rawptr,
-}
+Hook_Node :: ono_request.Hook_Node
 
 // Value_Node is one request value of set_value: the type, a copy of the value, and the next node.
 @(private)
-Value_Node :: struct {
-	next: ^Value_Node,
-	id:   typeid,
-	data: rawptr,
-}
+Value_Node :: ono_request.Value_Node
 
 // Request is the part of a request that does not depend on the state type of the app. Built-in
 // middleware and skip rules use it; a ^Ctx(State) converts to ^Request by itself.
 // Nothing here points into the request itself, so a copy of it is as good as the original. The arrays
 // are not cleared per request: only the first param_count params and resp_hdr_len headers are read.
-Request :: struct {
-	method:        string,
-	path:          string,
-	query:         string,
-	body:          []u8,
-	req_headers:   []parse.Header,
-	params:        [MAX_PARAMS]Param,
-	param_count:   int,
-	arena:         runtime.Allocator,
-	raw_resp:      server.Response_Handle,
-	raw_server:    ^server.Server,
-	stream_active: bool,
-	resp_hdr_len:  int,
-	resp_headers:  [INLINE_RESP_HEADERS]Resp_Header,
-	_more_headers: []Resp_Header, // Empty until the inline headers are full; then it holds every header.
-	_hooks:        ^Hook_Node, // on_answer and on_finish; nil until one is set.
-	_values:       ^Value_Node, // set_value; nil until a value is set.
-	_env:          ^Request_Env,
-	_language:     ^Language_Data, // The language middleware selection, or nil when it did not run.
-	_language_index: int, // The selected index in _language.supported.
-	_full_path:    string, // The path as the client sent it, before a rewrite and with the prefix of a mount.
-	_pattern:      ^Route_Pattern, // The matched route, or nil.
-	_allow:        string,
-	_stream_open:  bool,
-	_stream_state: Stream_State,
-	_loops:        ^Loop_Run, // The per-loop state of middleware; nil outside a server.
-	_request_id:   string,
-	_form:         ^Form_State, // The parsed form in the request arena; nil until used.
-}
+Request :: ono_request.Request
 
 // Stream_State is what on_finish reports for an answer that was streamed.
 @(private)
-Stream_State :: struct {
-	status:       u16,
-	event_stream: bool, // Set by sse_begin, for live_open.
-	bytes:        int,
-}
+Stream_State :: ono_request.Stream_State
 
 // Chain_Entry is one step of a compiled chain: a plain procedure, or a run procedure with its prepared data.
 @(private)
@@ -198,10 +126,7 @@ Mw_Item :: struct($State: typeid) {
 
 // Route_Pattern is the label of a route: its full pattern, with the prefix of its groups, and its
 // place in the list of all patterns, set at startup when a middleware asked for that list.
-Route_Pattern :: struct {
-	pattern: string,
-	series:  int,
-}
+Route_Pattern :: ono_request.Route_Pattern
 
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
@@ -290,8 +215,8 @@ App_Options :: struct {
 	header_timeout_seconds: int,
 	late_timeout_seconds:   int,
 	max_late:               int,
-	cors:                   Cors_Config,
-	zstd:                   Zstd_Config,
+	cors:                   middleware.Cors,
+	zstd:                   middleware.Zstd,
 	trailing_slash:         Trailing_Slash,
 	redirect_slash:         Redirect_Slash,
 	method_override:        string,
@@ -320,7 +245,7 @@ App :: struct($State: typeid) {
 	fallbacks:                  []Fallback_Group(State),
 	mounts:                     [dynamic]Mount_Record(State),
 	named:                      [dynamic]Named_Route,
-	_docs:                      ^Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
+	_docs:                      ^oa_core.Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
 	_body_limits:               bool,
 	_not_found_body:            Body_Limit_Plan,
 	_method_not_allowed_body:   Body_Limit_Plan,

@@ -1,5 +1,6 @@
 package ono
 
+import ono_request "onaz:ono/request"
 import "base:runtime"
 import "core:mem"
 import "core:sync"
@@ -11,13 +12,7 @@ import "onaz:net/http/server"
 #assert(align_of(Ctx(Empty)) == align_of(Ctx(int)))
 
 // Reloc maps a text that points into the old head buffer to the copied head buffer.
-@(private)
-Reloc :: struct {
-	active:   bool,
-	lo:       uintptr,
-	hi:       uintptr,
-	new_base: uintptr,
-}
+Reloc :: ono_request.Reloc
 
 // Head_Range collects the smallest address range that holds every request head text.
 @(private)
@@ -47,19 +42,7 @@ head_range_add :: proc(r: ^Head_Range, s: string) {
 }
 
 // relocate_string moves a string that lies inside the old head range into the copy.
-@(private)
-relocate_string :: proc(s: ^string, rel: Reloc) {
-	if !rel.active || len(s^) == 0 {
-		return
-	}
-	p := uintptr(raw_data(s^))
-	n := uintptr(len(s^))
-	if p < rel.lo || p >= rel.hi || n > rel.hi - p {
-		return
-	}
-	q := rel.new_base + (p - rel.lo)
-	s^ = transmute(string)(([^]u8)(q)[:len(s^)])
-}
+relocate_string :: ono_request.relocate_string
 
 // relocate_bytes moves a byte slice that starts inside the old head range.
 @(private)
@@ -280,7 +263,7 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 	}
 	ll: ^Late_Loop
 	if c._loops != nil {
-		ll = c._loops.late_loop
+		ll = (cast(^Late_Loop)c._loops.late_loop)
 	}
 	if ll == nil {
 		ll = w.late_loop

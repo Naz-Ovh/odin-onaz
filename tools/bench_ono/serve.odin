@@ -1,5 +1,9 @@
 package main
 
+import "onaz:ono/middleware/session"
+
+import "onaz:ono/middleware"
+
 // The server side of the tool: `bench_ono --serve <case>` runs one application in
 // its own process. It reports its port, answers each `s` on stdin with its CPU
 // time and peak memory, and exits when stdin closes, so it cannot outlive the tool.
@@ -95,7 +99,7 @@ ono_mounted_ready :: proc(c: ^ono.Ctx(Mounted_State)) -> ono.Res {
 }
 
 ono_session_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
-	if !ono.session_set(c, "bench", "value") {
+	if !session.set(c, "bench", "value") {
 		return ono.err(500, "session failed")
 	}
 	return ono_user_ready(c)
@@ -289,22 +293,22 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 			return false
 		}
 	case .Mw_Basic:
-		ono.use(&app, ono.Basic_Config{users = []ono.Basic_User{{"bench", "bench"}}})
+		ono.use(&app, middleware.Basic{users = []middleware.Basic_User{{"bench", "bench"}}})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Bearer:
-		ono.use(&app, ono.Bearer_Config{tokens = []string{"bench"}})
+		ono.use(&app, middleware.Bearer{tokens = []string{"bench"}})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Jwt:
 		key := jwt.hmac_key_prepare(transmute([]u8)string("bench"))
-		ono.use(&app, ono.Jwt_Config{key = jwt.Key(key), algorithm = .HS256})
+		ono.use(&app, middleware.Jwt{key = jwt.Key(key), algorithm = .HS256})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Session:
 		secret := transmute([]u8)string("0123456789abcdef0123456789abcdef")
-		ono.use(&app, ono.Session_Config{secret = secret})
+		ono.use(&app, middleware.Session{secret = secret})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Session_Memory:
 		secret := transmute([]u8)string("0123456789abcdef0123456789abcdef")
-		ono.use(&app, ono.Session_Config{store = .Memory, secret = secret})
+		ono.use(&app, middleware.Session{store = .Memory, secret = secret})
 		ono.get(&app, "/users/:id", ono_session_ready)
 	case .Json_Encode:
 		ono.get(&app, "/users/:id", ono_user_json)
@@ -313,30 +317,30 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Json_Valid:
 		ono.post(&app, "/users", ono_valid_json_user)
 	case .Cors:
-		ono.use(&app, ono.cors)
+		ono.use(&app, middleware.cors)
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Csrf:
-		ono.use(&app, ono.Csrf_Config{})
+		ono.use(&app, middleware.Csrf{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Ip_Filter:
-		ono.use(&app, ono.Ip_Filter_Config{})
+		ono.use(&app, middleware.Ip_Filter{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Rate:
-		ono.use(&app, ono.Rate_Config{limit = 100000000, window_seconds = 60})
+		ono.use(&app, middleware.Rate{limit = 100000000, window_seconds = 60})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Body_Limit:
-		ono.use(&app, ono.Body_Limit_Config{max_bytes = 1024})
+		ono.use(&app, middleware.Body_Limit{max_bytes = 1024})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Timing:
-		ono.use(&app, ono.timing)
+		ono.use(&app, middleware.timing)
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Cors_Timing:
-		ono.use(&app, ono.cors, ono.timing)
+		ono.use(&app, middleware.cors, middleware.timing)
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Ready_Large:
 		ono.get(&app, "/users/:id", ono_user_large)
 	case .Zstd:
-		ono.use(&app, ono.zstd)
+		ono.use(&app, middleware.zstd)
 		ono.get(&app, "/users/:id", ono_user_large)
 	case .Static_Headers:
 		if !prepare_static_headers() {
@@ -351,31 +355,31 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Render_3kb:
 		ono.get(&app, "/page", ono_render_page)
 	case .Mw_Language:
-		ono.use(&app, ono.Language_Config{supported = language_supported[:]})
+		ono.use(&app, middleware.Language{supported = language_supported[:]})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Request_Id:
-		ono.use(&app, ono.Request_Id_Config{})
+		ono.use(&app, middleware.Request_Id{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Access_Log:
-		ono.use(&app, ono.Access_Log_Config{output = discard_log})
+		ono.use(&app, middleware.Access_Log{output = discard_log})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Metrics:
-		ono.use(&app, ono.Metrics_Config{})
+		ono.use(&app, middleware.Metrics{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Etag:
-		ono.use(&app, ono.Etag_Config{})
+		ono.use(&app, middleware.Etag{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Secure_Headers:
-		ono.use(&app, ono.Secure_Headers_Config{})
+		ono.use(&app, middleware.Secure_Headers{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Compress:
-		ono.use(&app, ono.Compress_Config{})
+		ono.use(&app, middleware.Compress{})
 		ono.get(&app, "/users/:id", ono_user_large)
 	case .Mw_Cache:
-		ono.use(&app, ono.Cache_Config{})
+		ono.use(&app, middleware.Cache{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Mw_Idempotency:
-		ono.use(&app, ono.Idempotency_Config{methods = []string{"GET"}})
+		ono.use(&app, middleware.Idempotency{methods = []string{"GET"}})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false

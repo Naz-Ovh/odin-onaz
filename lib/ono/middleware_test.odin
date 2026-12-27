@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:testing"
 import zstdpkg "onaz:compress/zstd"
 import loop "onaz:net/loop"
@@ -18,7 +19,7 @@ mw_small_compressible_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 @(private)
 mw_partner_cors :: proc(c: ^Ctx(Test_State)) -> Res {
 	origins := [1]string{"https://partner.example"}
-	return cors_with(c, Cors_Config{
+	return cors_with(c, middleware.Cors{
 		allow_origins = origins[:],
 		allow_methods = "GET, OPTIONS",
 		allow_headers = "X-Partner-Key",
@@ -30,7 +31,7 @@ mw_partner_cors :: proc(c: ^Ctx(Test_State)) -> Res {
 test_cors_default_ships :: proc(t: ^testing.T) {
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, cors)
+	use(&app, middleware.cors)
 	get(&app, "/ping", mw_ok_handler)
 
 	rs, serr := start(&app, "127.0.0.1", 0, 1)
@@ -61,7 +62,7 @@ test_cors_default_ships :: proc(t: ^testing.T) {
 test_cors_app_config :: proc(t: ^testing.T) {
 	origins := [2]string{"https://app.example", "https://admin.example"}
 	opts := App_Options{
-		cors = Cors_Config{
+		cors = middleware.Cors{
 			allow_origins = origins[:],
 			allow_methods = "GET, POST",
 			allow_headers = "X-Token, Content-Type",
@@ -72,7 +73,7 @@ test_cors_app_config :: proc(t: ^testing.T) {
 	}
 	app := app_init(Test_State, Test_State{}, opts)
 	defer app_destroy(&app)
-	use(&app, cors)
+	use(&app, middleware.cors)
 	get(&app, "/items", mw_ok_handler)
 
 	rs, serr := start(&app, "127.0.0.1", 0, 1)
@@ -136,13 +137,13 @@ test_cors_app_config :: proc(t: ^testing.T) {
 @(test)
 test_cors_credentials_wildcard_reflects :: proc(t: ^testing.T) {
 	opts := App_Options{
-		cors = Cors_Config{
+		cors = middleware.Cors{
 			allow_credentials = true,
 		},
 	}
 	app := app_init(Test_State, Test_State{}, opts)
 	defer app_destroy(&app)
-	use(&app, cors)
+	use(&app, middleware.cors)
 	get(&app, "/me", mw_ok_handler)
 
 	rs, serr := start(&app, "127.0.0.1", 0, 1)
@@ -174,7 +175,7 @@ test_cors_per_group_override :: proc(t: ^testing.T) {
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
 
-	pub := group(&app, "/public", cors)
+	pub := group(&app, "/public", middleware.cors)
 	get(&pub, "/ping", mw_ok_handler)
 
 	partner := group(&app, "/partner", mw_partner_cors)
@@ -212,17 +213,17 @@ test_cors_per_group_override :: proc(t: ^testing.T) {
 test_cors_and_zstd_config_vary_merge :: proc(t: ^testing.T) {
 	origins := [1]string{"https://app.example"}
 	opts := App_Options{
-		cors = Cors_Config{
+		cors = middleware.Cors{
 			allow_origins = origins[:],
 		},
-		zstd = Zstd_Config{
+		zstd = middleware.Zstd{
 			min_bytes = 64,
 			level = 1,
 		},
 	}
 	app := app_init(Test_State, Test_State{}, opts)
 	defer app_destroy(&app)
-	use(&app, cors, zstd)
+	use(&app, middleware.cors, middleware.zstd)
 	get(&app, "/small", mw_small_compressible_handler)
 
 	rs, serr := start(&app, "127.0.0.1", 0, 1)

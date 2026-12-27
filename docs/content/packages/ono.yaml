@@ -33,7 +33,7 @@ api:
     details: >-
       Infers State from the state argument. App_Options tunes server limits
       (capacity, backpressure, max head/body/pending bytes, idle and header
-      timeouts) and carries default Cors_Config and Zstd_Config. Pair with
+      timeouts) and carries the default `middleware.Cors` and `middleware.Zstd`. Pair with
       defer app_destroy.
     example: |
       app := ono.app_init(App_State, App_State{})
@@ -73,7 +73,7 @@ api:
       use on the group view (or group_use) appends group middleware for routes
       compiled afterwards.
     example: |
-      api := ono.group(&app, "/api/v1", ono.timing)
+      api := ono.group(&app, "/api/v1", middleware.timing)
       ono.get(&api, "/:id", get_item)
   - name: "route"
     sig: "route :: proc { route_void, route_arg, route_ret, route_arg_ret }"
@@ -92,7 +92,7 @@ api:
       Middleware chains compile lazily at start in order: global, group, route
       then handler. use appends; it does not compile immediately.
     example: |
-      ono.use(&app, ono.cors, ono.timing, ono.zstd)
+      ono.use(&app, middleware.cors, middleware.timing, middleware.zstd)
   - name: "next"
     sig: "next :: proc(c: ^Ctx($S)) -> Res"
     brief: "Runs the remaining middleware chain and returns its result."
@@ -116,27 +116,12 @@ api:
   - name: "on_not_found"
     sig: "on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res)"
     brief: "Overrides the default 404 Not Found response."
-  - name: "cors"
-    sig: "cors :: proc(c: ^Ctx($S)) -> Res"
-    brief: "Applies App_Options.cors and answers OPTIONS preflight with 204."
-    details: >-
-      Alias of cors_middleware. Empty config allows any origin with default
-      methods GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, default headers
-      Content-Type, Authorization and Max-Age 86400. With allow_credentials,
-      wildcard/empty origins reflect the request Origin and add Vary: Origin;
-      explicit allow-lists emit Vary on both success and rejection; negative
-      max_age suppresses Max-Age.
-    example: |
-      app := ono.app_init(State, State{}, ono.App_Options{
-        cors = ono.Cors_Config{allow_credentials = true, max_age = 600},
-      })
-      ono.use(&app, ono.cors)
   - name: "cors_with"
-    sig: "cors_with :: proc(c: ^Ctx($S), cfg: Cors_Config) -> Res"
-    brief: "Applies an explicit Cors_Config and answers OPTIONS preflight with 204."
+    sig: "cors_with :: proc(c: ^Ctx($S), cfg: middleware.Cors) -> Res"
+    brief: "Applies an explicit `middleware.Cors` and answers OPTIONS preflight with 204."
     example: |
       my_cors :: proc(c: ^ono.Ctx(State)) -> ono.Res {
-        return ono.cors_with(c, ono.Cors_Config{
+        return ono.cors_with(c, middleware.Cors{
           allow_origins = []string{"https://app.example"},
           allow_methods = "GET, POST",
           allow_headers = "Content-Type, Authorization",
@@ -145,24 +130,9 @@ api:
           max_age = 600,
         })
       }
-  - name: "timing"
-    sig: "timing :: proc(c: ^Ctx($S)) -> Res"
-    brief: "Measures elapsed handling time and sets X-Response-Time-Us."
-  - name: "zstd"
-    sig: "zstd :: proc(c: ^Ctx($S)) -> Res"
-    brief: "Compresses Body responses using App_Options.zstd when the client accepts zstd."
-    details: >-
-      Skips non-Body results, bodies under min_bytes (default 256), status
-      204/304, responses with an existing Content-Encoding, clients without a
-      non-zero zstd quality in Accept-Encoding, and results that do not shrink.
-      Adds Content-Encoding: zstd and Vary: Accept-Encoding when applied.
-    example: |
-      opts := ono.App_Options{zstd = ono.Zstd_Config{min_bytes = 512, level = 3}}
-      app := ono.app_init(State, State{}, opts)
-      ono.use(&app, ono.zstd)
   - name: "zstd_with"
-    sig: "zstd_with :: proc(c: ^Ctx($S), cfg: Zstd_Config) -> Res"
-    brief: "Applies response compression with an explicit Zstd_Config."
+    sig: "zstd_with :: proc(c: ^Ctx($S), cfg: middleware.Zstd) -> Res"
+    brief: "Applies response compression with an explicit `middleware.Zstd`."
   - name: "ratelimit_middleware"
     sig: "ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res"
     brief: "Applies a keyed rate limiter and emits rate-limit headers or a 429 response."
@@ -375,6 +345,7 @@ example: |
   package main
 
   import "onaz:ono"
+  import "onaz:ono/middleware"
 
   App_State :: struct {
       hits: int,
@@ -393,7 +364,7 @@ example: |
   main :: proc() {
       app := ono.app_init(App_State, App_State{})
       defer ono.app_destroy(&app)
-      ono.use(&app, ono.timing, ono.cors)
+      ono.use(&app, middleware.timing, middleware.cors)
       ono.get(&app, "/items/:id", get_item)
       if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
           return

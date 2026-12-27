@@ -1,5 +1,7 @@
 package ono
 
+import "onaz:ono/middleware"
+import session_core "onaz:ono/middleware/session"
 import "core:strings"
 import "core:testing"
 import "onaz:crypto/jwt"
@@ -132,7 +134,7 @@ test_late_middleware_wait_and_some :: proc(t: ^testing.T) {
 late_basic_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 	return late_reply_inline(c, proc(c: ^Ctx(Test_State), d: rawptr) -> Res {
 		_ = d
-		return text(200, basic_user(c))
+		return text(200, middleware.basic_user(c))
 	})
 }
 
@@ -158,7 +160,7 @@ late_jwt_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 test_late_login_middleware_identity :: proc(t: ^testing.T) {
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, Basic_Config{users = []Basic_User{{"alice", "pass"}}, realm = "members"})
+	use(&app, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}, realm = "members"})
 	get(&app, "/x", late_basic_handler)
 	client, err := test_client(&app, Test_Options{timeout_ms = 1000})
 	if !testing.expect_value(t, err, .None) {
@@ -174,7 +176,7 @@ test_late_login_middleware_identity :: proc(t: ^testing.T) {
 
 	app2 := app_init(Test_State, Test_State{})
 	defer app_destroy(&app2)
-	use(&app2, Bearer_Config{tokens = []string{"secret"}})
+	use(&app2, middleware.Bearer{tokens = []string{"secret"}})
 	get(&app2, "/x", late_bearer_handler)
 	c2, err2 := test_client(&app2, Test_Options{timeout_ms = 1000})
 	if !testing.expect_value(t, err2, .None) {
@@ -209,7 +211,7 @@ test_late_login_middleware_identity :: proc(t: ^testing.T) {
 
 @(private = "file")
 late_session_set_before :: proc(c: ^Ctx(Test_State)) -> Res {
-	if !session_set(c, "name", "alice") {
+	if !session_core.set(c, "name", "alice") {
 		return err(500, "set")
 	}
 	return late_reply_inline(c, proc(c: ^Ctx(Test_State), d: rawptr) -> Res {
@@ -222,7 +224,7 @@ late_session_set_before :: proc(c: ^Ctx(Test_State)) -> Res {
 late_session_set_after :: proc(c: ^Ctx(Test_State)) -> Res {
 	return late_reply_inline(c, proc(c: ^Ctx(Test_State), d: rawptr) -> Res {
 		_ = d
-		if !session_set(c, "name", "bob") {
+		if !session_core.set(c, "name", "bob") {
 			return err(500, "set")
 		}
 		return text(200, "set-after")
@@ -233,7 +235,7 @@ late_session_set_after :: proc(c: ^Ctx(Test_State)) -> Res {
 late_session_get_after :: proc(c: ^Ctx(Test_State)) -> Res {
 	return late_reply_inline(c, proc(c: ^Ctx(Test_State), d: rawptr) -> Res {
 		_ = d
-		v, ok := session_get(c, "name")
+		v, ok := session_core.get(c, "name")
 		return text(200, v if ok else "empty")
 	})
 }
@@ -242,9 +244,9 @@ late_session_get_after :: proc(c: ^Ctx(Test_State)) -> Res {
 test_late_session_loaded_and_saved_after_move :: proc(t: ^testing.T) {
 	secret: [32]u8
 	secret[0], secret[1] = 7, 9
-	for store in ([2]Session_Store{.Cookie, .Memory}) {
+	for store in ([2]session_core.Store{.Cookie, .Memory}) {
 		app := app_init(Test_State, Test_State{})
-		use(&app, Session_Config{store = store, secret = secret[:], max_sessions = 4, max_bytes = 4096})
+		use(&app, middleware.Session{store = store, secret = secret[:], max_sessions = 4, max_bytes = 4096})
 		get(&app, "/set-before", late_session_set_before)
 		get(&app, "/set-after", late_session_set_after)
 		get(&app, "/get-after", late_session_get_after)

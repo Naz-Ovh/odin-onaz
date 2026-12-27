@@ -1,11 +1,10 @@
 package ono
 
-import "core:strconv"
-import "core:strings"
+import session_core "onaz:ono/middleware/session"
+import ono_request "onaz:ono/request"
 import njson "onaz:encoding/njson"
 import pb "onaz:encoding/protobuf"
 import server "onaz:net/http/server"
-
 PROTO_CONTENT_TYPE :: "application/x-protobuf"
 
 @(private)
@@ -29,48 +28,10 @@ eq_ci_ascii :: proc(a, b: string) -> bool {
 	return true
 }
 
-@(private)
-append_digits :: proc(b: ^strings.Builder, value: int) {
-	buf: [32]u8
-	text := strconv.write_int(buf[:], i64(value), 10)
-	strings.write_string(b, text)
-}
+append_digits :: ono_request.append_digits
 
 // set_cookie appends a Set-Cookie response header for ck.
-set_cookie :: proc(r: ^Request, ck: Cookie) -> bool {
-	if r == nil || len(ck.name) == 0 {
-		return false
-	}
-	b := strings.builder_make(r.arena)
-	strings.write_string(&b, ck.name)
-	strings.write_byte(&b, '=')
-	strings.write_string(&b, ck.value)
-	if len(ck.path) > 0 {
-		strings.write_string(&b, "; Path=")
-		strings.write_string(&b, ck.path)
-	}
-	if len(ck.domain) > 0 {
-		strings.write_string(&b, "; Domain=")
-		strings.write_string(&b, ck.domain)
-	}
-	if ck.max_age > 0 {
-		strings.write_string(&b, "; Max-Age=")
-		append_digits(&b, ck.max_age)
-	} else if ck.max_age < 0 {
-		strings.write_string(&b, "; Max-Age=0")
-	}
-	if ck.http_only {
-		strings.write_string(&b, "; HttpOnly")
-	}
-	if ck.secure {
-		strings.write_string(&b, "; Secure")
-	}
-	if len(ck.same_site) > 0 {
-		strings.write_string(&b, "; SameSite=")
-		strings.write_string(&b, ck.same_site)
-	}
-	return resp_header_append(r, Resp_Header{name = "Set-Cookie", value = strings.to_string(b)})
-}
+set_cookie :: ono_request.set_cookie
 
 json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 	data, merr := njson.marshal(value, njson.MARSHAL_DEFAULT, c.arena)
@@ -273,7 +234,7 @@ stream_begin :: proc(r: ^Request, status: u16, content_type := "") -> bool {
 	if r == nil || r.stream_active {
 		return false
 	}
-	if r._values != nil && !session_stream_begin(r) {
+	if r._values != nil && !session_core.stream_begin(r) {
 		return false
 	}
 	h := r.raw_resp

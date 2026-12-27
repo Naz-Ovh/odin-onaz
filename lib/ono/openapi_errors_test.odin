@@ -1,5 +1,6 @@
 package ono
 
+import oa_core "onaz:ono/middleware/openapi"
 import "core:fmt"
 import "core:log"
 import "core:strings"
@@ -136,7 +137,7 @@ test_openapi_served_with_etag :: proc(t: ^testing.T) {
 	res := ask(rs.port, "GET", "/openapi.json")
 	testing.expect_value(t, res.status, 200)
 	etag, has := resp_header(&res, "etag")
-	testing.expect(t, has && len(etag) == ETAG_LEN, "the answer needs an ETag")
+	testing.expect(t, has && len(etag) == oa_core.ETAG_LEN, "the answer needs an ETag")
 	ctype, _ := resp_header(&res, "content-type")
 	testing.expect_value(t, ctype, "application/json")
 	body := string(res.body[:res.body_len])

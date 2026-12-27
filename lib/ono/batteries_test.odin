@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:mem"
 import "core:os"
 import "core:strconv"
@@ -19,7 +20,7 @@ batteries_secret :: proc(s: string) -> []u8 {
 }
 
 @(private)
-batteries_jwt_config :: proc() -> Jwt_Config {
+batteries_jwt_config :: proc() -> middleware.Jwt {
 	opts := jwt.Verify_Options{
 		now_unix = JWT_TEST_NOW,
 		validate_exp = true,
@@ -27,7 +28,7 @@ batteries_jwt_config :: proc() -> Jwt_Config {
 		issuer = "issuer",
 	}
 	key := jwt.Key(jwt.hmac_key_prepare(batteries_secret(JWT_TEST_SECRET)))
-	return Jwt_Config{algorithm = .HS256, key = key, verify_options = opts}
+	return middleware.Jwt{algorithm = .HS256, key = key, verify_options = opts}
 }
 
 @(private)

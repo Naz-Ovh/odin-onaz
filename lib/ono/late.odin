@@ -25,10 +25,10 @@ later :: proc() -> Res {
 // defer_reply reserves a late answer for this request. timeout_seconds 0 takes
 // App_Options.late_timeout_seconds; a negative value or a full loop returns false.
 defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bool) {
-	if c == nil || c._loops == nil || c._loops.late_loop == nil || timeout_seconds < 0 {
+	if c == nil || c._loops == nil || (cast(^Late_Loop)c._loops.late_loop) == nil || timeout_seconds < 0 {
 		return {}, false
 	}
-	ll := c._loops.late_loop
+	ll := (cast(^Late_Loop)c._loops.late_loop)
 	if !ll.active {
 		return {}, false
 	}
@@ -394,10 +394,10 @@ late_ctx :: proc(late: Late($S)) -> ^Ctx(S) {
 // late_request_waiting tells from a request on the loop if a deferred reply is active for it.
 @(private)
 late_request_waiting :: proc(r: ^Request) -> bool {
-	if r == nil || r._loops == nil || r._loops.late_loop == nil {
+	if r == nil || r._loops == nil || (cast(^Late_Loop)r._loops.late_loop) == nil {
 		return false
 	}
-	return r._loops.late_loop.current_slot != nil
+	return (cast(^Late_Loop)r._loops.late_loop).current_slot != nil
 }
 
 // late_finish_ctx sends the final answer through the error handler, on_answer and on_finish.

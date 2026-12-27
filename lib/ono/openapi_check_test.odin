@@ -1,5 +1,6 @@
 package ono
 
+import oa_core "onaz:ono/middleware/openapi"
 import vmem "core:mem/virtual"
 import "core:strings"
 import "core:testing"
@@ -175,7 +176,7 @@ check_document :: proc(t: ^testing.T, text: string, loc := #caller_location) -> 
 			// Two paths of one shape (names aside) are the same templated path for OpenAPI 3.1.
 			shape := make([dynamic]u8)
 			shaped := true
-			shape_of(path, &shape, &shaped)
+			oa_core.shape_of(path, &shape, &shaped)
 			other, taken := shapes[string(shape[:])]
 			testing.expectf(t, !taken, "paths %q and %q have the same shape", other, path, loc = loc)
 			shapes[string(shape[:])] = path

@@ -60,8 +60,8 @@ mount_enter :: proc(
 	inner.jwt_verified = c.jwt_verified
 	res := next(&inner)
 	if _, is_later := res.(Later); is_later {
-		if inner._loops != nil && inner._loops.late_loop != nil && inner._loops.late_loop.current_slot != nil {
-			late_save_inner(inner._loops.late_loop.current_slot, &inner)
+		if inner._loops != nil && (cast(^Late_Loop)inner._loops.late_loop) != nil && (cast(^Late_Loop)inner._loops.late_loop).current_slot != nil {
+			late_save_inner((cast(^Late_Loop)inner._loops.late_loop).current_slot, &inner)
 		}
 	} else if e, is_err := res.(Http_Error); is_err && sub.error_handler != nil {
 		res = sub.error_handler(&inner, e)
@@ -71,7 +71,7 @@ mount_enter :: proc(
 	c.request = inner.request
 	c.path, c._full_path, c._url_prefix, c._env = path, whole, prefix, env
 	if _, is_later := res.(Later); is_later && inner._loops != nil {
-		if ll := inner._loops.late_loop; ll != nil && ll.current_slot != nil {
+		if ll := (cast(^Late_Loop)inner._loops.late_loop); ll != nil && ll.current_slot != nil {
 			slot := cast(^Late_Slot)ll.current_slot
 			late_relocate_ctx(cast(^Ctx(Empty))c, slot.reloc)
 		}

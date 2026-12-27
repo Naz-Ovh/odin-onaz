@@ -2,7 +2,16 @@ package ono
 
 import "core:fmt"
 import "core:hash/xxhash"
+import "core:mem"
 import "core:strings"
+import oa_core "onaz:ono/middleware/openapi"
+
+// The types of the OpenAPI text, from onaz:ono/middleware/openapi.
+Answer_Doc :: oa_core.Answer_Doc
+Route_Doc :: oa_core.Route_Doc
+Security_Kind :: oa_core.Security_Kind
+Security_Doc :: oa_core.Security_Doc
+Openapi_Info :: oa_core.Openapi_Info
 
 // openapi serves the OpenAPI 3.1 document at path with GET. The document is built once when the app
 // starts (app_compile), kept in memory and sent with an ETag, so it costs other requests nothing.
@@ -40,15 +49,15 @@ openapi :: proc(a: ^App($S), path: string, info: Openapi_Info, mws: ..Middleware
 		app_note(root, "openapi", final_path, "the path must be a plain absolute path with no parameters")
 		return false
 	}
-	if reason := head_render(&d.head, info); len(reason) > 0 {
-		head_destroy(&d.head)
-		head_init(&d.head, d.allocator)
+	if reason := oa_core.head_render(&d.head, info); len(reason) > 0 {
+		oa_core.head_destroy(&d.head)
+		oa_core.head_init(&d.head, d.allocator)
 		app_note(root, "openapi", path, reason)
 		return false
 	}
 	// The document lists the routes of the app, not of a host, so only an app route has to hide itself.
 	if a._host == 0 {
-		sp, ok := blob_put(&d.blob, final_path)
+		sp, ok := oa_core.blob_put(&d.blob, final_path)
 		if !ok {
 			app_note(root, "openapi", final_path, "out of memory")
 			return false
@@ -75,16 +84,16 @@ openapi_json :: proc(a: ^App($S), info: Openapi_Info, allocator := context.alloc
 	if d == nil {
 		return "", false
 	}
-	head: Doc_Head
-	head_init(&head, d.allocator)
-	defer head_destroy(&head)
-	if reason := head_render(&head, info); len(reason) > 0 {
+	head: oa_core.Doc_Head
+	oa_core.head_init(&head, d.allocator)
+	defer oa_core.head_destroy(&head)
+	if reason := oa_core.head_render(&head, info); len(reason) > 0 {
 		app_note(root, "openapi", info.title, reason)
 		return "", false
 	}
 	out := make([dynamic]u8, 0, 0, allocator)
-	f: Fail
-	if !docs_build(d, &head, root.router.defs[:], &out, &f) {
+	f: oa_core.Fail
+	if !oa_core.docs_build(d, &head, root.router.defs[:], &out, &f) {
 		delete(out)
 		openapi_note_fail(root, &f)
 		return "", false
@@ -93,7 +102,7 @@ openapi_json :: proc(a: ^App($S), info: Openapi_Info, allocator := context.alloc
 }
 
 @(private)
-openapi_note_fail :: proc(root: ^App($S), f: ^Fail) {
+openapi_note_fail :: proc(root: ^App($S), f: ^oa_core.Fail) {
 	if f.n > 0 {
 		app_note(root, "describe", string(f.subject[:f.n]), f.reason)
 	} else {
@@ -109,15 +118,15 @@ openapi_compile :: proc(root: ^App($S)) -> bool {
 	if d == nil {
 		return true
 	}
-	f: Fail
+	f: oa_core.Fail
 	if !d.has_head {
-		if !docs_check(d, nil, root.router.defs[:], &f) {
+		if !oa_core.docs_check(d, nil, root.router.defs[:], &f) {
 			openapi_note_fail(root, &f)
 		}
 		return true
 	}
 	out := make([dynamic]u8, 0, 0, d.allocator)
-	if !docs_build(d, &d.head, root.router.defs[:], &out, &f) {
+	if !oa_core.docs_build(d, &d.head, root.router.defs[:], &out, &f) {
 		delete(out)
 		openapi_note_fail(root, &f)
 		return f.reason != "out of memory"
@@ -159,4 +168,90 @@ openapi_answer :: proc(c: ^Ctx($S)) -> Res {
 		return empty(304)
 	}
 	return bytes(200, "application/json", d.text)
+}
+
+// describe adds the OpenAPI text of one route. The pattern is the one of the route, and on a group it
+// is joined with the prefix as for the route. A problem (an unknown method or pattern, a route
+// described twice, an id used twice, a param that the pattern has not) is noted for app_error.
+// All text and rules are copied, so the rules may live on the stack. A route that does not exist is found at start.
+describe :: proc(a: ^App($S), method, pattern: string, doc: Route_Doc) -> bool {
+	root := app_root(a)
+	if root == nil || a._bad {
+		return false
+	}
+	if !app_writable(root, "describe", pattern) {
+		return false
+	}
+	final_pattern := pattern
+	builder: strings.Builder
+	joined := false
+	if a._root != nil && a._group_id >= 0 {
+		builder = strings.builder_make(root.allocator)
+		final_pattern, joined = join_group_pattern(a.prefix, pattern, &builder)
+	}
+	defer if joined {
+		strings.builder_destroy(&builder)
+	}
+	label_buf: [200]u8
+	label := fmt.bprintf(label_buf[:], "%s %s", method, final_pattern)
+	if a._host > 0 {
+		app_note(root, "describe", label, "routes of a host are not part of the OpenAPI document")
+		return false
+	}
+	d := docs_get(root)
+	if d == nil {
+		app_note(root, "describe", label, "out of memory")
+		return false
+	}
+	if reason := oa_core.docs_add(d, method, final_pattern, doc); len(reason) > 0 {
+		app_note(root, "describe", label, reason)
+		return false
+	}
+	return true
+}
+
+// docs_get returns the documents of the app, made on first use. It returns nil when memory runs out.
+@(private)
+docs_get :: proc(root: ^App($S)) -> ^oa_core.Openapi_Docs {
+	if root._docs != nil {
+		return root._docs
+	}
+	alloc := root.allocator
+	if alloc.procedure == nil {
+		alloc = context.allocator
+	}
+	d, err := new(oa_core.Openapi_Docs, alloc)
+	if err != nil {
+		return nil
+	}
+	d.allocator = alloc
+	// Arrays with no capacity only carry the allocator: a failed allocation shows at the first append.
+	d.blob = make([dynamic]u8, 0, 0, alloc)
+	d.entries = make([dynamic]oa_core.Doc_Entry, 0, 0, alloc)
+	d.params = make([dynamic]oa_core.Doc_Param, 0, 0, alloc)
+	d.answers = make([dynamic]oa_core.Doc_Answer, 0, 0, alloc)
+	d.names = make([dynamic]oa_core.Span, 0, 0, alloc)
+	oa_core.head_init(&d.head, alloc)
+	root._docs = d
+	return d
+}
+
+// openapi_destroy frees the documents of the app.
+@(private)
+openapi_destroy :: proc(root: ^App($S), alloc: mem.Allocator) {
+	d := root._docs
+	if d == nil {
+		return
+	}
+	delete(d.blob)
+	delete(d.entries)
+	delete(d.params)
+	delete(d.answers)
+	delete(d.names)
+	oa_core.head_destroy(&d.head)
+	if d.text != nil {
+		delete(d.text, d.allocator)
+	}
+	free(d, alloc)
+	root._docs = nil
 }

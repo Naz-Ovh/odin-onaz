@@ -66,7 +66,7 @@ live_open_request :: proc(r: ^Request, opts: Live_Options) -> (Live_Id, bool) {
 	if !r.stream_active || r._loops == nil {
 		return {}, false
 	}
-	ll := r._loops.live_loop
+	ll := (cast(^Live_Loop)r._loops.live_loop)
 	if ll == nil || ll != live_current || !live_accepting(ll) {
 		return {}, false
 	}

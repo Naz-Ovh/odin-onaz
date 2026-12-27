@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:strconv"
 import "core:time"
 import "onaz:net/http/multipart"
@@ -31,25 +32,7 @@ trim_ows :: proc(s: string) -> string {
 	return s[start:end]
 }
 
-@(private)
-parse_bearer_token :: proc(value, scheme: string) -> (string, bool) {
-	v := trim_ows(value)
-	use_scheme := scheme if len(scheme) > 0 else "Bearer"
-	if len(v) <= len(use_scheme) {
-		return "", false
-	}
-	if !eq_ci_ascii(v[:len(use_scheme)], use_scheme) {
-		return "", false
-	}
-	if v[len(use_scheme)] != ' ' && v[len(use_scheme)] != '\t' {
-		return "", false
-	}
-	token := trim_ows(v[len(use_scheme) + 1:])
-	if len(token) == 0 {
-		return "", false
-	}
-	return token, true
-}
+parse_bearer_token :: middleware.parse_bearer_token
 
 @(private)
 default_now_ns :: proc() -> i64 {

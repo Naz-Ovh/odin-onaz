@@ -1,5 +1,6 @@
 package ono
 
+import "onaz:ono/middleware"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -181,7 +182,7 @@ test_proto_raw_and_zstd :: proc(t: ^testing.T) {
 
 	app := app_init(Test_State, Test_State{})
 	defer app_destroy(&app)
-	use(&app, zstd)
+	use(&app, middleware.zstd)
 	get(&app, "/proto/raw", proto_raw_handler)
 	rs, err := start(&app, "127.0.0.1", 0)
 	if err != .None {

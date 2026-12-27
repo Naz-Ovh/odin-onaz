@@ -1,5 +1,6 @@
 package ono
 
+import oa_core "onaz:ono/middleware/openapi"
 import "core:strings"
 import "core:testing"
 import "onaz:valo"
@@ -264,7 +265,7 @@ test_valid_errors_and_codes :: proc(t: ^testing.T) {
 	body, status, ctype, ok := valid_body_text(res)
 	testing.expect(t, ok, "problem body")
 	testing.expect_value(t, status, u16(422))
-	testing.expect_value(t, ctype, PROBLEM_TYPE)
+	testing.expect_value(t, ctype, oa_core.PROBLEM_TYPE)
 	want := `{"title":"Unprocessable Entity","status":422,"errors":[{"path":"address.zip","code":"too_short","message":"is too short","min":5}]}`
 	testing.expect_value(t, body, want)
 
@@ -280,7 +281,7 @@ test_valid_errors_and_codes :: proc(t: ^testing.T) {
 	c.body = transmute([]u8)string("{}")
 	res = valid_json(&c, fields[:])
 	body, status, ctype, ok = valid_body_text(res)
-	testing.expect(t, ok && status == 415 && ctype == PROBLEM_TYPE, "json content type")
+	testing.expect(t, ok && status == 415 && ctype == oa_core.PROBLEM_TYPE, "json content type")
 	testing.expect(t, strings.contains(body, `"code":"wrong_type"`), "415 code")
 
 	c = valid_test_json_ctx(&env, `{"a\"b\\c\n":1}`)

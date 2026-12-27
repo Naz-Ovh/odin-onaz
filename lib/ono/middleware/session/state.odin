@@ -1,0 +1,155 @@
+package session
+
+import "core:encoding/endian"
+import "core:time"
+
+Data :: struct {
+	config:    Config,
+	keys:      [][32]u8,
+	store:     Memory,
+	limit:     int,
+	loop_slot: int,
+}
+
+Request_State :: struct {
+	hook:       Hook_Node,
+	config:     ^Data,
+	data:       []u8,
+	length:     int,
+	id:          [32]u8,
+	stale_id:    [32]u8,
+	absolute:    u64,
+	expires:     u64,
+	loaded:      bool,
+	failed:      bool,
+	dirty:       bool,
+	destroyed:   bool,
+	renew:       bool,
+	has_cookie:  bool,
+	drop_stale:  bool,
+	next_all:    ^Request_State,
+}
+
+Head :: struct {
+	top: ^Request_State,
+	all: ^Request_State,
+}
+
+Loop_State :: struct {
+	cursors: [MEMORY_SHARDS]int,
+}
+
+state :: proc(r: ^Request) -> ^Request_State {
+	head, ok := value(r, ^Head)
+	if !ok || head == nil {
+		return nil
+	}
+	return head.top
+}
+
+stream_begin :: proc(r: ^Request) -> bool {
+	head, ok := value(r, ^Head)
+	if !ok || head == nil {
+		return true
+	}
+	for s := head.all; s != nil; s = s.next_all {
+		if !save(r, s) {
+			return false
+		}
+	}
+	return true
+}
+
+now :: proc() -> u64 {
+	return u64(max(time.time_to_unix(time.now()), 0))
+}
+
+cookie_value :: proc(r: ^Request, name: string) -> (string, bool) {
+	result := ""
+	count := 0
+	for h in r.req_headers {
+		if !eq_ci_ascii(h.name, "Cookie") {
+			continue
+		}
+		s := h.value
+		for len(s) > 0 {
+			end := 0
+			for end < len(s) && s[end] != ';' {
+				end += 1
+			}
+			part := trim_ows(s[:end])
+			sep := 0
+			for sep < len(part) && part[sep] != '=' {
+				sep += 1
+			}
+			if sep < len(part) && trim_ows(part[:sep]) == name {
+				count += 1
+				result = part[sep + 1:]
+			}
+			if end == len(s) {
+				break
+			}
+			s = s[end + 1:]
+		}
+	}
+	return result, count == 1
+}
+
+load :: proc(r: ^Request, s: ^Request_State) -> bool {
+	if s.loaded {
+		return s.data != nil
+	}
+	s.loaded = true
+	buf, err := make([]u8, s.config.limit, r.arena)
+	if err != nil {
+		s.failed = true
+		return false
+	}
+	s.data = buf
+	encoded, found := cookie_value(r, s.config.config.cookie_name)
+	if !found {
+		return true
+	}
+	now := now()
+	// Only the len(cipher) bytes written by cookie_open are read.
+	plain: [COOKIE_LIMIT]u8 = ---
+	n, ok := cookie_open(s.config.config.cookie_name, encoded, s.config.keys, now, plain[:])
+	if !ok || n < 16 {
+		return true
+	}
+	absolute, aok := endian.get_u64(plain[:8], .Big)
+	expires, eok := endian.get_u64(plain[8:16], .Big)
+	if !aok || !eok || absolute <= now || expires <= now || expires > absolute {
+		return true
+	}
+	content := plain[16:n]
+	if s.config.config.store == .Memory {
+		if len(content) != len(s.id) {
+			return true
+		}
+		copy(s.id[:], content)
+		s.length, ok = memory_get(&s.config.store, &s.id, now, s.data)
+		if !ok {
+			s.length = 0
+			return true
+		}
+	} else {
+		if len(content) > len(s.data) {
+			return true
+		}
+		s.length = copy(s.data, content)
+	}
+	if !data_valid(s.data[:s.length]) {
+		s.length = 0
+		return true
+	}
+	s.absolute, s.expires, s.has_cookie = absolute, expires, true
+	window := s.config.config.idle_seconds
+	if window == 0 {
+		window = s.config.config.lifetime_seconds
+	}
+	if expires - now <= u64(window / 2) && expires < absolute {
+		s.dirty = true
+	}
+	return true
+}
