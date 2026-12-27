@@ -239,6 +239,82 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 }
 ```
 
+## Pages from templates
+
+`ono.render(c, view, data, status := 200)` renders a compiled
+`onaz:text/html_template` view into the request arena and returns a
+`text/html; charset=utf-8` response. Prepare the template set and view once at
+startup, then share the read-only view between handlers and threads. A failed
+render returns a `500` error.
+
+```odin
+package main
+
+import "onaz:ono"
+import tmpl "onaz:text/html_template"
+
+Row :: struct {
+	name: string,
+	qty:  int,
+}
+
+Page :: struct {
+	title: string,
+	rows:  []Row,
+}
+
+App_State :: struct {
+	view: ^tmpl.View(Page),
+}
+
+products :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	page := Page{
+		title = "Products",
+		rows = []Row{{name = "apple", qty = 3}},
+	}
+	return ono.render(c, c.app.view, &page)
+}
+
+main :: proc() {
+	set: tmpl.Set
+	tmpl.set_init(&set)
+	defer tmpl.set_destroy(&set)
+
+	_, _ = tmpl.set_add(&set, "layout", `<!doctype html>
+<html>
+<head><title>{{#block title}}Site{{/block}}</title></head>
+<body>{{#block body}}{{/block}}</body>
+</html>`)
+	_, _ = tmpl.set_add(&set, "products", `{{#extends layout}}
+{{#block title}}{{ title }}{{/block}}
+{{#block body}}
+<ul>
+{{#each rows as row}}
+  <li>{{ row.name }} x {{ row.qty }}</li>
+{{else}}
+  <li>No products.</li>
+{{/each}}
+</ul>
+{{/block}}`)
+
+	view, _, ok := tmpl.view_make(&set, "products", Page)
+	if !ok {
+		return
+	}
+	defer tmpl.view_destroy(&view)
+
+	app := ono.app_init(App_State, App_State{view = &view})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/products", products)
+
+	rs, serr := ono.start(&app, "127.0.0.1", 8080)
+	if serr != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
 ## Lifecycle and limits
 
 - `start(&app, host, port, loops)` returns `Running_Server(State)` after all

@@ -46,6 +46,31 @@ and legacy-code rules (e.g. zh-Hant handling) belong in the caller's
 binding, built on the exported tag helpers (find_code,
 trim_tag_suffix, primary_subtag, has_subtag, code_equal).
 
+## Language negotiation
+
+`negotiate.odin` picks a language for a request without allocating. Prepare a
+`Language_Set` once at startup with the supported tags (the first one is the
+fallback), then share it between threads. `language_set_init` copies the tags
+and returns `.Empty`, `.Duplicate`, `.Invalid_Tag` or `.Out_Of_Memory` when a
+set cannot be prepared. A tag is 1 to 35 bytes of letters, digits, `-` or `_`.
+
+    langs: i18n.Language_Set
+    err := i18n.language_set_init(&langs, {"en", "pt-BR", "de"})
+    defer i18n.language_set_destroy(&langs)
+
+    idx, ok := i18n.language_find(&langs, "pt_BR") // one tag: path, query or cookie
+    idx, ok = i18n.language_negotiate(&langs, accept_header) // Accept-Language
+
+`language_find` matches the exact tag first, then the main language in both
+directions (`pt` finds `pt-BR`, `pt-BR` finds `pt`). `language_negotiate` reads
+up to 32 entries with quality values and `*`: the best quality wins, and on a
+tie the earlier entry wins. A `q=0` tag rules out its exact entry, and a
+main-language-only tag also rules out every entry with that main language, even
+against `*`, unless a positive entry names one exactly; it never rules out a
+shorter entry. Case, `-` and `_` do not matter. Both return index `0` and
+`false` when nothing fits. `accept` may hold any bytes and length: matching
+never allocates or panics.
+
 ## Fallback chains (resolved once)
 
 A chain is the ordered languages to try for a text: the selected
