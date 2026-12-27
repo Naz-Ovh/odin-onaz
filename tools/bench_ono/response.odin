@@ -111,6 +111,10 @@ parse_response :: proc(data: string, out: ^Response) -> (used: int, status: Read
 			if len(value) > 0 && all_digits(value) {
 				out.checks += {.Timing}
 			}
+		case "X-Frame-Options":
+			if value == "SAMEORIGIN" {
+				out.checks += {.Secure}
+			}
 		}
 	}
 	head := len(data) - len(rest)

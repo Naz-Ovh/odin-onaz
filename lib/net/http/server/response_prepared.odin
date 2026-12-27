@@ -56,3 +56,60 @@ response_header_prepared :: proc (h: Response_Handle, p: Prepared_Header) -> boo
 	x.resp.started = true
 	return true
 }
+
+// response_headers_prepared appends a list of prepared headers in one call, with one bounds check and
+// one copy when they fit in the inline room. It fails when the handle is not live, the head was sent
+// or the head would grow too big.
+@(require_results)
+response_headers_prepared :: proc (h: Response_Handle, list: []Prepared_Header) -> bool {
+	_, c, x, ok := validate_handle(h)
+	if !ok || x.resp.head_sent {
+		return false
+	}
+	r := &x.resp
+	if r.headers_total <= HEADER_INLINE {
+		pos := r.headers_total
+		fits := true
+		for p in list {
+			if len(p.line) == 0 {
+				continue
+			}
+			if len(p.line) > HEADER_INLINE - pos {
+				fits = false
+				break
+			}
+			copy(r.headers_inline[pos:], transmute([]u8)p.line)
+			pos += len(p.line)
+		}
+		if fits && pos <= c.server.options.max_head_bytes {
+			if pos > r.headers_total {
+				r.started = true
+			}
+			r.headers_total = pos
+			return true
+		}
+	}
+	total := 0
+	for p in list {
+		if len(p.line) == 0 {
+			continue
+		}
+		if len(p.line) > max(int) - total {
+			return false
+		}
+		total += len(p.line)
+	}
+	if total == 0 {
+		return true
+	}
+	if total > c.server.options.max_head_bytes - r.headers_total {
+		return false
+	}
+	for p in list {
+		if len(p.line) > 0 && !header_append(r, transmute([]u8)p.line, c.server.allocator) {
+			return false
+		}
+	}
+	r.started = true
+	return true
+}

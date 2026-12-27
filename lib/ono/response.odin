@@ -151,21 +151,44 @@ next :: proc(c: ^Ctx($S)) -> Res {
 	return r
 }
 
+// apply_resp_note records if a header name is Location or Content-Type.
+@(private)
+apply_resp_note :: proc(name: string, has_location, has_content_type: ^bool) {
+	switch len(name) {
+	case len("Location"):
+		has_location^ = has_location^ || eq_ci_ascii(name, "Location")
+	case len("Content-Type"):
+		has_content_type^ = has_content_type^ || eq_ci_ascii(name, "Content-Type")
+	}
+}
+
 // apply_resp_headers gives the headers to the engine and clears them. It tells if a Location or a
-// Content-Type header was among them. A prepared header goes in as one piece.
+// Content-Type header was among them. A run of prepared headers goes in as one call.
 @(private)
 apply_resp_headers :: proc(r: ^Request, h: server.Response_Handle) -> (has_location, has_content_type: bool) {
-	for e in resp_headers(r) {
-		if len(e.line) > 0 {
-			_ = server.response_header_prepared(h, server.Prepared_Header{line = e.line, name_len = len(e.name)})
-		} else {
+	headers := resp_headers(r)
+	batch: [16]server.Prepared_Header = ---
+	i := 0
+	for i < len(headers) {
+		e := headers[i]
+		if len(e.line) == 0 {
 			_ = server.response_header(h, e.name, e.value)
+			apply_resp_note(e.name, &has_location, &has_content_type)
+			i += 1
+			continue
 		}
-		switch len(e.name) {
-		case len("Location"):
-			has_location = has_location || eq_ci_ascii(e.name, "Location")
-		case len("Content-Type"):
-			has_content_type = has_content_type || eq_ci_ascii(e.name, "Content-Type")
+		n := 0
+		for i < len(headers) && len(headers[i].line) > 0 && n < len(batch) {
+			item := headers[i]
+			batch[n] = server.Prepared_Header{line = item.line, name_len = len(item.name)}
+			apply_resp_note(item.name, &has_location, &has_content_type)
+			n += 1
+			i += 1
+		}
+		if n == 1 {
+			_ = server.response_header_prepared(h, batch[0])
+		} else {
+			_ = server.response_headers_prepared(h, batch[:n])
 		}
 	}
 	r.resp_hdr_len = 0

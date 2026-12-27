@@ -58,7 +58,7 @@ MAX_PARAMS :: 8
 
 // INLINE_RESP_HEADERS is how many response headers a request holds in its own context. More go to the arena.
 @(private)
-INLINE_RESP_HEADERS :: 8
+INLINE_RESP_HEADERS :: 16
 
 // Resp_Header is one response header of a request. A header made by header_static also keeps its
 // prepared line, which name and value point into; line is empty for the other headers.

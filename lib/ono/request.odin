@@ -102,6 +102,109 @@ header_static :: proc(r: ^Request, h: Static_Header) -> bool {
 	return resp_header_append(r, entry)
 }
 
+// resp_headers_reserve makes room for want response headers, with one allocation when they pass the
+// inline room. It keeps the headers that are already set.
+@(private)
+resp_headers_reserve :: proc(r: ^Request, want: int) -> bool {
+	if len(r._more_headers) == 0 && want <= INLINE_RESP_HEADERS {
+		return true
+	}
+	if len(r._more_headers) >= want {
+		return true
+	}
+	more, err := make([]Resp_Header, want, r.arena)
+	if err != nil {
+		return false
+	}
+	if len(r._more_headers) > 0 {
+		copy(more, r._more_headers[:r.resp_hdr_len])
+	} else {
+		copy(more, r.resp_headers[:r.resp_hdr_len])
+	}
+	r._more_headers = more
+	return true
+}
+
+// header_static_list sets prepared headers whose names differ from each other. It compares each name
+// only with headers that were set before the call, then appends the rest in one copy. A later header
+// call with the same name replaces one. It returns false when the arena has no memory.
+header_static_list :: proc(r: ^Request, list: []Static_Header) -> bool {
+	if r == nil {
+		return false
+	}
+	if len(list) == 0 {
+		return true
+	}
+	base := r.resp_hdr_len
+	if base == 0 {
+		if len(list) == 0 {
+			return true
+		}
+		if !resp_headers_reserve(r, len(list)) {
+			return false
+		}
+		dest := r._more_headers[:] if len(r._more_headers) > 0 else r.resp_headers[:]
+		for h in list {
+			if len(h.line) == 0 {
+				continue
+			}
+			dest[r.resp_hdr_len] = Resp_Header{
+				name  = server.prepared_header_name(h),
+				value = server.prepared_header_value(h),
+				line  = h.line,
+			}
+			r.resp_hdr_len += 1
+		}
+		return true
+	}
+	before := resp_headers(r)
+	new_count := 0
+	for h in list {
+		if len(h.line) == 0 {
+			continue
+		}
+		name := server.prepared_header_name(h)
+		entry := Resp_Header{name = name, value = server.prepared_header_value(h), line = h.line}
+		matched := false
+		for &old in before {
+			if eq_ci_ascii(old.name, name) {
+				old = entry
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			new_count += 1
+		}
+	}
+	if new_count == 0 {
+		return true
+	}
+	if !resp_headers_reserve(r, base + new_count) {
+		return false
+	}
+	dest := r._more_headers[:] if len(r._more_headers) > 0 else r.resp_headers[:]
+	for h in list {
+		if len(h.line) == 0 {
+			continue
+		}
+		name := server.prepared_header_name(h)
+		matched := false
+		for i in 0 ..< base {
+			if eq_ci_ascii(dest[i].name, name) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		dest[r.resp_hdr_len] = Resp_Header{name = name, value = server.prepared_header_value(h), line = h.line}
+		r.resp_hdr_len += 1
+	}
+	return true
+}
+
 // has_resp_header tells if a response header of that name was set.
 @(private)
 has_resp_header :: proc(r: ^Request, name: string) -> bool {

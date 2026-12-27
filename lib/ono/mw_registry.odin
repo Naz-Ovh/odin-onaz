@@ -16,6 +16,7 @@ Middleware :: union($State: typeid) {
 	Language_Config,
 	Metrics_Config,
 	Request_Id_Config,
+	Secure_Headers_Config,
 	Timing_Config,
 	Zstd_Config,
 }
@@ -47,6 +48,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "metrics", metrics_run, metrics_prepare(v, env))
 	case Request_Id_Config:
 		return mw_add(root, out, "request_id", request_id_run, request_id_prepare(v, env))
+	case Secure_Headers_Config:
+		return mw_add(root, out, "secure_headers", secure_headers_run, secure_headers_prepare(v, env))
 	case Timing_Config:
 		return mw_add(root, out, "timing", timing_run, timing_prepare(v, env))
 	case Zstd_Config:

@@ -87,6 +87,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
 | Request ID | `Request_Id_Config` | An ID for each request, in the answer and from `request_id(r)`. |
+| Security headers | `Secure_Headers_Config` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `CSP_NONCE` and `csp_nonce` for per-request nonces. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -366,6 +367,69 @@ ono.use(&app, ono.Etag_Config{})
 // A HEAD answer with an empty body gets no tag.
 ```
 
+### Security headers
+
+`Secure_Headers_Config` sends the security headers of a modern site. The zero value
+sends the modern defaults: COOP, CORP, Origin-Agent-Cluster, Referrer-Policy, HSTS,
+X-Content-Type-Options, X-DNS-Prefetch-Control, X-Download-Options, X-Frame-Options,
+X-Permitted-Cross-Domain-Policies and X-XSS-Protection. A header that the handler sets
+itself wins over the default.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `content_security_policy` | not sent | `Csp`; all CSP level 3 directives |
+| `content_security_policy_report_only` | not sent | same `Csp` type |
+| `permissions_policy` | not sent | `[]Permission`; `allow` takes `self`, `*` or an origin |
+| `cross_origin_embedder_policy` | not sent | `true` is a setup error; set a string |
+| `cross_origin_opener_policy` | `same-origin` | |
+| `cross_origin_resource_policy` | `same-origin` | |
+| `origin_agent_cluster` | `?1` | |
+| `referrer_policy` | `no-referrer` | |
+| `reporting_endpoints` | not sent | `[]Reporting_Endpoint` |
+| `strict_transport_security` | `max-age=15552000; includeSubDomains` | |
+| `x_content_type_options` | `nosniff` | |
+| `x_dns_prefetch_control` | `off` | |
+| `x_download_options` | `noopen` | |
+| `x_frame_options` | `SAMEORIGIN` | |
+| `x_permitted_cross_domain_policies` | `none` | |
+| `x_xss_protection` | `0` | |
+| `skip` | nil | |
+
+Each `Header_Setting` is `nil` for the default, `false` to leave the header out, `true` for
+the default value, or a string for another value. Wrong settings (a CSP source with a line
+break, `;` or `,`, a bare keyword such as `self`, an unknown permission form) are an
+`app_error`.
+
+A source list may hold `CSP_NONCE`. The middleware then makes a fresh nonce of 16 random
+bytes per request, from a small buffer per loop, and replaces each `CSP_NONCE` with
+`'nonce-<base64>'`. `csp_nonce(c)` returns the base64 text for templates. A policy without
+`CSP_NONCE` is prepared whole and costs no allocation.
+
+```odin
+policy := ono.Csp{
+	default_src = []string{"'self'"},
+	script_src = []string{"'self'", ono.CSP_NONCE},
+}
+
+page :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	nonce := ono.csp_nonce(c)
+	body := strings.concatenate({"<script nonce=\"", nonce, "\">...</script>"}, c.arena)
+	return ono.html(200, body)
+}
+
+ono.use(&app, ono.Secure_Headers_Config{
+	content_security_policy = policy,
+	permissions_policy = []ono.Permission{
+		{name = "camera"},
+		{name = "geolocation", allow = []string{"self", "https://app.example"}},
+	},
+	reporting_endpoints = []ono.Reporting_Endpoint{
+		{name = "default", url = "https://app.example/reports"},
+	},
+	x_frame_options = "DENY",
+})
+```
+
 ### Modular routes
 
 `ono.route(&app, prefix, setup)` wraps `group()` so routes and scoped
@@ -484,8 +548,10 @@ answer. `Ctx` holds no pointer into itself.
 A built-in whose value never changes builds a `Static_Header` once with
 `static_header(name, value, allocator)` in its prepare procedure, and sends it
 with `header_static(c, h)`. The bytes were checked at startup, and the header is
-copied as one piece. More than 16 headers work: the list grows in the request
-arena and never drops one. `add_vary(c, "Origin")` merges a `Vary` token.
+copied as one piece. `header_static_list(c, list)` sends a batch whose names
+differ from each other: each is compared only with headers set before the call,
+and the rest are appended in one copy. More than 16 headers work: the list grows
+in the request arena and never drops one. `add_vary(c, "Origin")` merges a `Vary` token.
 
 **Adding a built-in** takes one file, `mw_<name>.odin`, with three parts:
 
@@ -1008,9 +1074,9 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
 | `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
 | `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
-| `mw_access_log.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_metrics.odin`, `mw_request_id.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_access_log.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
 | `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
-| `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing and Zstd. |
+| `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin`, `mw_secure_headers_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing, Zstd and security headers. |
 | `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
 | `url_rules.odin` | Redirect, rewrite, trailing-slash and method-override rules before route lookup. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |

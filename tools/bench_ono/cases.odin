@@ -39,6 +39,7 @@ Server_Kind :: enum {
 	Mw_Access_Log,
 	Mw_Metrics,
 	Mw_Etag,
+	Mw_Secure_Headers,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -48,6 +49,7 @@ Check :: enum {
 	Zstd,
 	Static,
 	Language,
+	Secure,
 }
 
 // Case is one server configuration; every case is measured at depth 1 and PIPELINE_DEPTH.
@@ -85,6 +87,7 @@ CASES := [?]Case{
 	{"mw-access-log", .Mw_Access_Log, 1, "param-ready"},
 	{"mw-metrics", .Mw_Metrics, 1, "param-ready"},
 	{"mw-etag", .Mw_Etag, 1, "param-ready"},
+	{"mw-secure-headers", .Mw_Secure_Headers, 1, "param-ready"},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -168,6 +171,8 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 	case .Mw_Language:
 		d.checks = {.Language}
 	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw, .Csrf, .Ip_Filter, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag:
+	case .Mw_Secure_Headers:
+		d.checks = {.Static, .Secure}
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -176,7 +181,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Text, .Raw_Text:
 			d.requests[i] = "GET /health HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = HEALTH_BODY
-		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Csrf, .Ip_Filter, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag:
+		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Csrf, .Ip_Filter, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Secure_Headers:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
 		case .Mw_Language:

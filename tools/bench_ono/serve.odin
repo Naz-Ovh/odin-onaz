@@ -294,6 +294,9 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Mw_Etag:
 		ono.use(&app, ono.Etag_Config{})
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Secure_Headers:
+		ono.use(&app, ono.Secure_Headers_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false
 	}
