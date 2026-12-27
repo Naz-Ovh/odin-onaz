@@ -245,7 +245,8 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
   On Linux multiple loops share the endpoint with `SO_REUSEPORT`; on other
   targets loops clamp to 1 and reuse_port is disabled.
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
-  arenas, pooled pending requests, servers and slices.
+  arenas, pooled pending requests, servers and slices. It cuts every
+  connection at once; `shutdown` (below) lets running requests finish first.
 - `listen` is the blocking convenience wrapper. It returns when any loop ends,
   stops the others, and gives `.None` after a normal stop or the error of the
   loop that failed. `server_error(&rs)` reports the first loop error of a
@@ -269,6 +270,71 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 - Router supports up to `MAX_PARAMS` (8) params per route, strict trailing
   slashes, HEAD-to-GET fallback, and 405 with `Allow`.
 
+### Graceful stop
+
+`shutdown(&rs, seconds := 10) -> bool` ends the server without breaking
+requests that are still running:
+
+- Every loop takes no new client. Clients that already wait in the kernel queue
+  of a TCP listener are accepted first and answered.
+- A connection with no request in progress is closed at once. A running request
+  finishes, its answer says `Connection: close` if the head was not sent yet,
+  and the connection ends after it. Pipelined requests behind it do not start.
+- After `seconds`, the connections that are left are closed and `on_aborted`
+  fires once for each unfinished request. A client that never reads, or never
+  finishes its upload, cannot hold the server longer.
+- Then it joins the threads and releases everything, as `stop` does. It returns
+  `true` when every loop ended before the limit. A second call, or a call after
+  the loops ended by themselves, does nothing more and returns `true`.
+- With a Unix socket the file is removed first.
+- Upgraded connections stay open until the limit.
+- A connection ends with a FIN, as after any `Connection: close`, and stays until
+  the client closes too. A client that connected but sent nothing is closed at the
+  next 4 s tick.
+
+A program that ends on Ctrl+C or SIGTERM needs only what `core:c/libc` offers.
+The handler wakes `main` through a semaphore, so nothing polls. The same file
+builds on Linux, macOS and Windows; Windows has no SIGTERM, so only Ctrl+C
+reaches it there.
+
+```odin
+package main
+
+import "core:c/libc"
+import "core:sync"
+import "onaz:ono"
+
+App_State :: struct {}
+
+hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	return ono.text(200, "hello")
+}
+
+// The signal handler has no context, so it only wakes main.
+stop_signal: sync.Sema
+
+on_signal :: proc "c" (sig: libc.int) {
+	sync.sema_post(&stop_signal)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/hello", hello)
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+	if err != .None {
+		return
+	}
+	libc.signal(libc.SIGINT, on_signal)  // Ctrl+C: Linux, macOS, Windows.
+	libc.signal(libc.SIGTERM, on_signal) // `kill`, systemd, Docker: Linux and macOS.
+	sync.sema_wait(&stop_signal)
+
+	// Finish running requests, but give up after 10 seconds.
+	_ = ono.shutdown(&rs, 10)
+}
+```
+
 ## Files
 
 | File | Purpose |
@@ -279,6 +345,7 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
+| `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
 | `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
@@ -290,6 +357,7 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 | `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
+| `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
 
 ## Verification
 

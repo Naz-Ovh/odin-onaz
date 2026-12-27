@@ -171,6 +171,15 @@ On macOS, share one listener with one loop only. Windows returns
 Close a shared listener early with `close_shared`, not `close`. `loop_destroy`
 needs no special call.
 
+## Closing a listener without resetting clients
+
+Closing a listener resets every client that waits in its kernel queue.
+`drain_listener(l, s)` takes them first: it accepts until the queue is empty
+(each client gets `on_open` as usual), then closes the listener the way
+`close_shared` does, so it works for TCP and shared Unix listeners. A client the
+loop has no room for is still reset, and a paused listener is only closed. The
+first accept error is returned after the close.
+
 ## Backend and TLS boundary
 
 The compile-time backend owns descriptor types, setup, batched readiness,
@@ -298,7 +307,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | --- | --- |
 | loop.odin | Ownership, hooks, deferred jobs and lifecycle |
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
-| accept.odin | Accepting, and pausing and resuming a listener |
+| accept.odin | Accepting, pausing and resuming a listener, and `drain_listener` |
 | shared.odin | Unix listeners that several loops can accept from |
 | backend_linux_shared.odin, backend_darwin_shared.odin | Socket file rules, directory lock and listener sharing |
 | events.odin | Listen, connect, callbacks and deadline sweep |

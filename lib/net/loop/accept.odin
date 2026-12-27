@@ -41,6 +41,24 @@ accept_ready :: proc(l: ^Loop, s: Socket, listener: ^Slot) -> Error {
 	return .None
 }
 
+// drain_listener takes every client that waits in the kernel queue, then closes the listener.
+// Each client gets on_open as usual. A client the loop has no room for is reset by the close.
+// It works for listeners of listen and listen_shared; the first error is returned after the close.
+@(require_results)
+drain_listener :: proc(l: ^Loop, s: Socket) -> Error {
+	p := lookup(l, s)
+	if p == nil || p.kind != .Listener {
+		return .Invalid
+	}
+	err := Error.None
+	// A paused listener has no room to take clients, so it only closes.
+	if !p.ended {
+		err = accept_ready(l, s, p)
+	}
+	close_shared(l, s)
+	return err
+}
+
 // pause_listener stops watching a listener. The socket stays open and keeps its queue.
 // resume_listeners watches it again when a slot is free, at the latest at the next sweep.
 @(private, require_results)

@@ -511,14 +511,15 @@ server_error :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	return .None
 }
 
-// stop signals every running loop and joins its worker thread.
+// stop signals every running loop and joins its worker thread. It cuts every connection at once;
+// shutdown lets the running requests finish first.
 stop :: proc(rs: ^Running_Server($State)) {
-	_ = shutdown(rs)
+	_ = stop_and_report(rs)
 }
 
-// shutdown does what stop does and returns server_error, read after every loop has ended.
+// stop_and_report does what stop does and returns server_error, read after every loop has ended.
 @(private, require_results)
-shutdown :: proc(rs: ^Running_Server($State)) -> loop.Error {
+stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if rs == nil || !rs.started {
 		return .None
 	}
@@ -575,5 +576,5 @@ serve_until_exit :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if len(rs.workers) > 0 {
 		sync.sema_wait(&rs.workers[0].ended_sema)
 	}
-	return shutdown(rs)
+	return stop_and_report(rs)
 }

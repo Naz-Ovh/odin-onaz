@@ -54,6 +54,7 @@ Conn_State :: struct {
 	peer_ended:        bool,
 	shutdown_started:  bool,
 	shutdown_pending:  bool,
+	draining:          bool, // The server drains: every request that starts here ends the connection.
 }
 
 @(private)
@@ -311,7 +312,8 @@ conn_close :: proc (l: ^loop.Loop, s: loop.Socket) {
 		return
 	}
 	c := cast(^Conn_State)ext
-	if c.closed {
+	// The listener shares the context; its empty state (no server) is not a connection.
+	if c.closed || c.server == nil {
 		return
 	}
 	c.closed = true

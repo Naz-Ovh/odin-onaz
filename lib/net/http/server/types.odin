@@ -139,6 +139,8 @@ Server :: struct {
 	initialized: bool,
 	listening:   bool,
 	local_listener: bool, // Listens on a Unix socket, which has no port.
+	draining:    bool, // server_drain ran on the loop thread; see drain.odin.
+	drain_error: loop.Error, // First error of the drain; server_run reports it.
 }
 
 // Endpoint is re-exported for callers that only import this package.

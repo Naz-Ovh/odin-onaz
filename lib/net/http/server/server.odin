@@ -134,18 +134,27 @@ server_local_port :: proc (s: ^Server) -> (int, loop.Error) {
 	return loop.local_port(&s.lp, s.listener)
 }
 
-// server_run blocks on the loop until server_stop or no work remains.
+// server_run blocks on the loop until server_stop or no work remains. After server_drain that
+// is the last connection; an error of the drain's accept is returned then.
 @(require_results)
 server_run :: proc (s: ^Server) -> loop.Error {
 	if s == nil || !s.initialized {
 		return .Invalid
 	}
-	return loop.loop_run(&s.lp)
+	err := loop.loop_run(&s.lp)
+	if err == .None {
+		err = s.drain_error
+	}
+	return err
 }
 
 @(private)
 stop_job :: proc (l: ^loop.Loop, data: rawptr) {
 	_ = data
+	// A hard stop ends a drain: what is left is closed here, so unfinished requests hear on_aborted.
+	if s := cast(^Server)l.user_data; s != nil && s.draining {
+		close_all_conns(s)
+	}
 	loop.loop_stop(l)
 }
 

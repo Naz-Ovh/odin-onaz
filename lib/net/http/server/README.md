@@ -23,8 +23,8 @@ connections retain no request-sized state.
   `response_end_with_body`; `Host`-independent status/body handling includes
   automatic `Date` and `Content-Length`, and HEAD suppresses the body.
 - **Low-level building blocks:** `server_init`, `server_listen`,
-  `server_local_port`, `server_run`, `server_stop`, `server_loop`,
-  `server_connection_count`, `server_destroy`. A `Handler` has
+  `server_local_port`, `server_run`, `server_drain`, `server_stop`,
+  `server_loop`, `server_connection_count`, `server_destroy`. A `Handler` has
   `on_request`, `on_body(data, last)`, `on_writable` and `on_aborted`;
   `response_status`, `response_header`, `response_write` (chunked when no
   length is known), `response_end`, `response_end_with_body` give direct
@@ -90,6 +90,27 @@ connections retain no request-sized state.
   `Expect: 100-continue` is answered after `on_request` unless the handler
   already started a response.
 
+## Graceful stop
+
+`server_drain(&s)` is safe from any thread. On the loop thread it takes the
+clients that already wait in the listener's kernel queue, then closes the
+listener. A connection with no request in progress is closed at once. A
+connection with a request in progress finishes it: an answer whose head is not
+sent yet says `Connection: close`, and the connection ends after the answer.
+Pipelined requests behind it are not started. `server_run` returns `.None` when
+the last connection is gone, or the first error of the accept.
+
+- A client that connected but has sent nothing yet is closed at the next timer
+  tick (up to 4 s), because its first request may still be on its way.
+- The connection ends with a FIN, as after any `Connection: close`. The loop
+  closes the socket when the client closes too.
+- Upgraded connections are left alone; `server_stop` ends them.
+- `server_stop` is still the hard stop. After a drain it closes what is left,
+  and `on_aborted` fires once for each unfinished request.
+- The cost on the request path is one test of `Conn_State.draining` where
+  `fill_request` sets `close_after`. The flag shares a cache line with `seq`,
+  which that function already loads.
+
 ## Unix sockets
 
 Open the socket file with `loop.unix_open(path, mode)`, call
@@ -132,6 +153,7 @@ main :: proc() {
 | types.odin | Public options, handler/request/upgrade types, defaults and the Server struct |
 | server.odin | Server lifecycle, listen/run/stop, multi-core serve wrapper |
 | connection.odin | Small persistent Conn_State, pooled Conn_Extra, loop callbacks, connection list, timers, close/abort |
+| drain.odin | `server_drain`: graceful stop, and the close of what is left on a hard stop |
 | input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
 | response.odin | Corked response writer, Content-Length/chunked framing, pending buffer and backpressure |
 | response_head.odin | Response header storage and single-write head/head+body assembly |
@@ -142,6 +164,7 @@ main :: proc() {
 | http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |
 | server_test.odin, features_test.odin, timeout_test.odin, body_timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
+| drain_test.odin | Graceful stop: idle, slow upload, pipelined, large answer, queued clients, hard stop after a drain |
 | send_file_test.odin | sendfile streaming, ranges, ETag/If-Range, path safety and abort fd tests |
 | ../../tools/bench_http_server/main.odin | Keep-alive throughput and idle RSS benchmark |
 

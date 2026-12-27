@@ -320,7 +320,8 @@ fill_request :: proc (
 	}
 	x.resp.active = true
 	x.resp.is_head = x.req.is_head
-	x.resp.close_after = !keep_alive
+	// c.draining is the one extra check of a drain: it sits beside c.seq, already loaded here.
+	x.resp.close_after = !keep_alive || c.draining
 	x.body_remaining = 0
 	x.chunk_dec = {}
 	x.body_present = false
