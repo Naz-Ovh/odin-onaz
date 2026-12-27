@@ -51,18 +51,21 @@ rig_stop :: proc(r: ^Rig) {
 
 // Probe is an exchange that records what it sees.
 Probe :: struct {
-	x:                Exchange,
-	status:           int,
-	heads, ends:      int,
-	writables:        int,
-	err:              Error,
-	head_text, body:  [dynamic]u8,
-	counter:          ^int, // Counts the ended exchanges.
-	on_head_hook:     proc(p: ^Probe),
-	on_body_hook:     proc(p: ^Probe),
-	on_end_hook:      proc(p: ^Probe),
-	on_writable_hook: proc(p: ^Probe),
-	user:             rawptr,
+	x:                   Exchange,
+	status:              int,
+	heads, ends:         int,
+	head_dones:          int,
+	body_at_head_done:   int, // Body bytes seen when on_head_done ran.
+	writables:           int,
+	err:                 Error,
+	head_text, body:     [dynamic]u8,
+	counter:             ^int, // Counts the ended exchanges.
+	on_head_hook:        proc(p: ^Probe),
+	on_head_done_hook:   proc(p: ^Probe),
+	on_body_hook:        proc(p: ^Probe),
+	on_end_hook:         proc(p: ^Probe),
+	on_writable_hook:    proc(p: ^Probe),
+	user:                rawptr,
 }
 
 probe_free :: proc(p: ^Probe) {
@@ -73,14 +76,14 @@ probe_free :: proc(p: ^Probe) {
 // probe_get prepares a probe for a request without a body. The caller starts it.
 probe_get :: proc(p: ^Probe, path: string, method := "GET") {
 	p.x.method, p.x.path = method, path
-	p.x.on_head, p.x.on_body, p.x.on_end, p.x.on_writable = probe_head, probe_body, probe_end, probe_writable
+	p.x.on_head, p.x.on_head_done, p.x.on_body, p.x.on_end, p.x.on_writable = probe_head, probe_head_done, probe_body, probe_end, probe_writable
 	p.x.data = p
 }
 
 probe_reset :: proc(p: ^Probe) {
 	clear(&p.head_text)
 	clear(&p.body)
-	p.status, p.heads, p.ends, p.writables, p.err = 0, 0, 0, 0, .None
+	p.status, p.heads, p.ends, p.head_dones, p.body_at_head_done, p.writables, p.err = 0, 0, 0, 0, 0, 0, .None
 }
 
 probe_head :: proc(x: ^Exchange, status: int, reason: string, headers: []parse.Header) {
@@ -95,6 +98,15 @@ probe_head :: proc(x: ^Exchange, status: int, reason: string, headers: []parse.H
 	}
 	if p.on_head_hook != nil {
 		p.on_head_hook(p)
+	}
+}
+
+probe_head_done :: proc(x: ^Exchange) {
+	p := cast(^Probe)x.data
+	p.head_dones += 1
+	p.body_at_head_done = len(p.body)
+	if p.on_head_done_hook != nil {
+		p.on_head_done_hook(p)
 	}
 }
 

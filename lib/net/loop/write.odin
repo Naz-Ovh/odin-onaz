@@ -65,6 +65,11 @@ cork :: proc(l: ^Loop, s: Socket) -> Error {
 	return .None
 }
 
+// is_corked tells whether s is the socket that cork batches now.
+is_corked :: proc(l: ^Loop, s: Socket) -> bool {
+	return l != nil && s != 0 && l.corked == s
+}
+
 @(private, require_results)
 flush :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, more: bool) -> Error {
 	data := l.buffers.cork[:l.cork_len]

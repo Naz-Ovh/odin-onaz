@@ -141,6 +141,22 @@ client_destroy :: proc(c: ^Client) {
 	}
 }
 
+// client_close_idle closes every kept idle connection and leaves running exchanges alone.
+// A server that drains calls it so kept connections do not hold its loop open.
+client_close_idle :: proc(c: ^Client) {
+	if c == nil || c.lp == nil || c.closing {
+		return
+	}
+	for &t in c.targets {
+		for len(t.idle) > 0 {
+			s := pop_idle(&t)
+			if conn := conn_of(c.lp, s); conn != nil {
+				close_conn(c, conn, s)
+			}
+		}
+	}
+}
+
 // client_stats counts the connections and exchanges of the client.
 client_stats :: proc(c: ^Client) -> (s: Stats) {
 	if c == nil || c.lp == nil {
@@ -202,6 +218,19 @@ emit_head :: proc(c: ^Client, x: ^Exchange, status: int, reason: string, headers
 	life := c.life
 	life.depth += 1
 	x.on_head(x, status, reason, headers)
+	return leave(life)
+}
+
+// emit_head_done runs the end-of-the-head-read callback. It returns false when the callback
+// destroyed the client: the caller must then touch nothing of the client.
+@(private)
+emit_head_done :: proc(c: ^Client, x: ^Exchange) -> bool {
+	if x.on_head_done == nil {
+		return true
+	}
+	life := c.life
+	life.depth += 1
+	x.on_head_done(x)
 	return leave(life)
 }
 

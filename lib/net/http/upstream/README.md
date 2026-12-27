@@ -23,14 +23,14 @@ err = upstream.start(&c, &x) // Then run the loop. on_end tells the result.
 
 ## API
 
-- `client_init(c, l, targets, options, allocator) -> Error`, `client_destroy(c)`, `client_stats(c)`.
+- `client_init(c, l, targets, options, allocator) -> Error`, `client_destroy(c)`, `client_close_idle(c)`, `client_stats(c)`, `validate_targets(targets, allocator) -> Error`.
 - `start(c, x, target := -1) -> Error`. `-1` lets the client choose the target.
 - `send_body(x, data, last) -> (sent_all, err)`, `pause(x)`, `resume(x)`, `abort(x)`.
 - Targets: `http://127.0.0.1:3000`, `http://[::1]:80`, `unix:/path`, or `http://name:port`
   (the name is resolved once, at init). `https` returns `.Unsupported_Scheme`.
 - `Exchange` fields you set: `method`, `path`, `headers`, `has_body`, `body_bytes`
-  (`nil` with a body means chunked), `on_head`, `on_body`, `on_end`, `on_writable`, `data`.
-  Keep the exchange at one address from `start` until `on_end` has run.
+  (`nil` with a body means chunked), `on_head`, `on_head_done`, `on_body`, `on_end`,
+  `on_writable`, `data`. Keep the exchange at one address from `start` until `on_end` has run.
 
 ## Rules of use
 
@@ -39,6 +39,9 @@ err = upstream.start(&c, &x) // Then run the loop. on_end tells the result.
   Every error after `start` accepted the exchange comes through `on_end(x, err)`, on the next
   turn of the loop, never inside a call of this API.
 - `on_end` is called exactly once. After `abort` no callback runs.
+- Head strings from `on_head` stay valid until `on_head_done` runs (when the answer is not
+  finished in the read that brought the head) or until `on_end` runs when it is finished in
+  that read. Copy or send them by then; after that read they may point at reused memory.
 - `send_body` takes all of `data`. If `sent_all` is `false`, send no more until
   `on_writable`, which is called once for each such return. A piece is at most `MAX_PIECE`
   (1 MiB); a bigger one gets `.Too_Large` and the exchange stays alive.
@@ -130,7 +133,7 @@ Run: `odin run lib/net/http/upstream/bench -collection:onaz=lib -o:speed` (add `
 | send.odin | Request writing and `send_body` |
 | response.odin | Answer head, framing and body steps |
 | request.odin | Request checks and head writer |
-| target.odin | Target parsing, name resolve, target choice |
+| target.odin, validate.odin | Target parsing, name resolve, target choice; startup check of targets |
 | *_test.odin | A scripted fake target on the same loop, and the tests below |
 | bench/ | Speed and memory program |
 

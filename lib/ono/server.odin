@@ -375,6 +375,17 @@ worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
 			}
 			req.user_data = nil
 		},
+		on_writable = proc(srv: ^server.Server, req: ^server.Request) {
+			_ = srv
+			raw := req.user_data
+			if raw == nil || (cast(^Req_User_Kind)raw)^ != .Late {
+				return
+			}
+			slot := cast(^Late_Slot)raw
+			if slot.writable != nil {
+				slot.writable(slot.writable_data)
+			}
+		},
 	}
 }
 
@@ -410,13 +421,14 @@ worker_resources_release :: proc(w: ^Loop_Worker($S)) {
 	if w.live_loop != nil {
 		live_loop_close(w.live_loop)
 	}
+	// Middleware loops may own connections (a proxy client), so free them before the loop.
+	mw_loop_run_destroy(&w.loop_run)
 	if w.server.initialized {
 		server.server_destroy(&w.server)
 	}
 	if w.late_loop != nil {
 		late_loop_free_all(w.late_loop)
 	}
-	mw_loop_run_destroy(&w.loop_run)
 	worker_cleanup_pool(w)
 	if w.arena_ready && w.arena != nil {
 		req_arena_destroy(&w.arena.arena)
@@ -456,6 +468,12 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	if err != .None {
 		worker_resources_release(w)
 		w.err = err
+		sync.atomic_store(&w.ready, 1)
+		return
+	}
+	if serr := mw_loop_run_start(&w.loop_run, &w.server.lp); serr != .None {
+		worker_resources_release(w)
+		w.err = serr
 		sync.atomic_store(&w.ready, 1)
 		return
 	}

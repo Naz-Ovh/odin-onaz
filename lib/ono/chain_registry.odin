@@ -6,6 +6,7 @@ import cache_core "onaz:ono/middleware/cache"
 import compress_core "onaz:ono/middleware/compress"
 import idempotency_core "onaz:ono/middleware/idempotency"
 import metrics_core "onaz:ono/middleware/metrics"
+import proxy_core "onaz:ono/middleware/proxy"
 import secure_headers_core "onaz:ono/middleware/secure_headers"
 import session_core "onaz:ono/middleware/session"
 
@@ -32,6 +33,7 @@ Middleware :: union($State: typeid) {
 	middleware.Jwt,
 	middleware.Language,
 	middleware.Metrics,
+	middleware.Proxy,
 	middleware.Rate,
 	middleware.Request_Id,
 	middleware.Secure_Headers,
@@ -83,6 +85,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "language", language_run, middleware.language_prepare(v, env))
 	case middleware.Metrics:
 		return mw_add(root, out, "metrics", metrics_run, metrics_core.prepare(v, env))
+	case middleware.Proxy:
+		return mw_add(root, out, "proxy", proxy_run, proxy_core.prepare(v, env))
 	case middleware.Rate:
 		return mw_add(root, out, "rate", rate_run, middleware.rate_prepare(v, env))
 	case middleware.Request_Id:

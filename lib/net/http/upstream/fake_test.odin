@@ -267,7 +267,8 @@ fake_send :: proc(fc: ^Fake_Conn) {
 		assert(err == .None && n == 1)
 		fc.pos += 1
 		if fc.pos < len(fc.out) {
-			terr := loop.timer_start(f.l, &fc.timer, 0)
+			// One millisecond per byte, so the client reads a byte at a time.
+			terr := loop.timer_start(f.l, &fc.timer, 1)
 			assert(terr == .None)
 			return
 		}

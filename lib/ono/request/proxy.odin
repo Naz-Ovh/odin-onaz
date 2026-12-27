@@ -121,6 +121,11 @@ ip_is_mapped :: proc(addr: net.Address) -> bool {
 
 range_has :: proc(r: Trusted_Range, addr: net.Address) -> bool {
 	bytes, v6 := ip_bytes(addr)
+	return range_has_bytes(r, bytes, v6)
+}
+
+// range_has_bytes tells if address bytes are inside the network of r.
+range_has_bytes :: proc(r: Trusted_Range, bytes: [16]u8, v6: bool) -> bool {
 	if v6 != r.v6 {
 		return false
 	}
@@ -149,8 +154,9 @@ header_token_char :: proc "contextless" (ch: u8) -> bool {
 }
 
 is_trusted :: proc(env: ^Request_Env, addr: net.Address) -> bool {
+	bytes, v6 := ip_bytes(addr)
 	for r in env.trusted {
-		if range_has(r, addr) {
+		if range_has_bytes(r, bytes, v6) {
 			return true
 		}
 	}

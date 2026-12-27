@@ -193,8 +193,12 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	slot.after_armed = false
 	aborted := slot.aborted
 	cancelled := slot.cancelled
+	cancel, cancel_data := late_cancel_take_locked(slot)
 	sync.mutex_unlock(&ll.mu)
 	ll.current_slot = nil
+	if cancel != nil {
+		cancel(cancel_data)
+	}
 	if after && ll.lp != nil && loop.timer_active(&slot.after_timer) {
 		loop.timer_stop(ll.lp, &slot.after_timer)
 	}
@@ -210,9 +214,6 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		late_slot_release(slot)
 		return
 	}
-	late_detach_req(slot)
-	c := cast(^Ctx(S))&slot.ctx
-	c._cursor = 0
 	status := slot.timeout_status
 	if status == 0 {
 		status = 504
@@ -221,8 +222,29 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	if len(message) == 0 {
 		message = "Gateway Timeout"
 	}
+	c := cast(^Ctx(S))&slot.ctx
+	if c.stream_active || c._stream_open {
+		// The answer head already went out: never write a second one. Cut the stream instead.
+		late_timeout_cut(slot, status)
+		late_slot_release(slot)
+		return
+	}
+	late_detach_req(slot)
+	c._cursor = 0
 	late_finish_ctx(slot, c, Http_Error{status = status, message = message})
 	late_slot_release(slot)
+}
+
+// late_timeout_cut ends a timed-out late answer whose stream already started by closing the socket.
+@(private)
+late_timeout_cut :: proc(slot: ^Late_Slot, status: u16) {
+	r := &slot.ctx.request
+	late_detach_req(slot)
+	if r.raw_server != nil {
+		loop.close(&r.raw_server.lp, r.raw_resp.sock)
+	}
+	r.stream_active = false
+	hooks_finish(r, status, r._stream_state.bytes)
 }
 
 // late_run runs run once on the loop of the request with the moved context. Its result is the
@@ -534,10 +556,14 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 		return
 	}
 	slot.raw_req = nil
+	cancel, cancel_data := late_cancel_take_locked(slot)
 	if state == .Posted {
 		slot.aborted = true
 		slot.stopped = ll.stopping
 		sync.mutex_unlock(&ll.mu)
+		if cancel != nil {
+			cancel(cancel_data)
+		}
 		if ll.lp != nil {
 			if loop.timer_active(&slot.timer) {
 				loop.timer_stop(ll.lp, &slot.timer)
@@ -552,13 +578,21 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 		slot.aborted = true
 		slot.stopped = ll.stopping
 		sync.mutex_unlock(&ll.mu)
+		if cancel != nil {
+			cancel(cancel_data)
+		}
 		return
 	}
 	slot.state = .Running
+	slot.aborted = true
 	after := slot.after_armed
 	slot.after_armed = false
-	stopped := ll.stopping
+	slot.stopped = ll.stopping
+	hold := slot.hold
 	sync.mutex_unlock(&ll.mu)
+	if cancel != nil {
+		cancel(cancel_data)
+	}
 	if ll.lp != nil {
 		if loop.timer_active(&slot.timer) {
 			loop.timer_stop(ll.lp, &slot.timer)
@@ -567,8 +601,8 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 			loop.timer_stop(ll.lp, &slot.after_timer)
 		}
 	}
-	if slot.landed && !slot.cancelled {
-		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+	if hold > 0 {
+		return
 	}
-	late_slot_release(slot)
+	late_finish_abort(slot)
 }

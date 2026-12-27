@@ -110,8 +110,14 @@ Exchange :: struct {
 	headers:      []parse.Header,
 	body_bytes:   Maybe(u64), // nil with has_body: the body is sent in chunks.
 	has_body:     bool,
-	// The answer head. The strings live only until the callback returns. Called once.
+	// The answer head. Its strings stay valid until on_head_done runs, or until on_end
+	// runs when the answer ends in the same read; after that read they may be gone.
+	// Called once.
 	on_head:      proc(x: ^Exchange, status: int, reason: string, headers: []parse.Header),
+	// The read that brought the head ends and the answer is not finished: send the head
+	// on now (its strings are still valid here) or copy it. Called once, only in that
+	// case, after on_body of that read when one ran.
+	on_head_done: proc(x: ^Exchange),
 	// A piece of the decoded answer body. It lives only until the callback returns.
 	on_body:      proc(x: ^Exchange, data: []u8),
 	// Exactly once, last. Not called after abort.
@@ -131,10 +137,12 @@ Exchange :: struct {
 	left:         u64, // Bytes left of the answer body, or of the request body.
 	req_left:     u64,
 	head_size:    u32, // An upper bound for the request head.
-	status:       u16,
-	target:       u16,
-	attempts:     u8,
-	err:          Error,
+	status:        u16,
+	// body_finished is true during on_body when that piece ends the whole answer body.
+	body_finished: bool,
+	target:        u16,
+	attempts:      u8,
+	err:           Error,
 	phase:        Phase,
 	req_mode:     Req_Mode,
 	framing:      Framing,

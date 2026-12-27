@@ -96,6 +96,13 @@ Late_Slot :: struct {
 	block:       ^Block_State, // The blocking handler state, nil for a late answer.
 	timeout_status:  u16,
 	timeout_message: string,
+	// Optional hooks of built-in middleware whose answer is driven by a callback on the loop.
+	cancel:        proc(data: rawptr),
+	cancel_data:   rawptr,
+	writable:      proc(data: rawptr),
+	writable_data: rawptr,
+	hold:          int, // Callbacks that can close the client socket run while this is above zero.
+	finish_done:   bool, // A direct finish completed and waits for its last hold to drop.
 }
 
 // Late_Loop is the stable per-loop control block that Late values refer to. It lives as long
@@ -273,6 +280,12 @@ late_slot_clear :: proc(slot: ^Late_Slot) {
 	slot.post = {}
 	slot.timeout_status = 0
 	slot.timeout_message = ""
+	slot.cancel = nil
+	slot.cancel_data = nil
+	slot.writable = nil
+	slot.writable_data = nil
+	slot.hold = 0
+	slot.finish_done = false
 	slot.ctx._block = nil
 }
 
@@ -486,6 +499,12 @@ late_pool_stop_requests :: proc(ll: ^Late_Loop, lp: ^loop.Loop) {
 		if slot == nil || slot.state == .Free {
 			continue
 		}
+		if slot.cancel != nil {
+			cancel, data := slot.cancel, slot.cancel_data
+			slot.cancel, slot.cancel_data = nil, nil
+			cancel(data)
+		}
+		slot.writable, slot.writable_data = nil, nil
 		if lp != nil {
 			if loop.timer_active(&slot.timer) {
 				loop.timer_stop(lp, &slot.timer)

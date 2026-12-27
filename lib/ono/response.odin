@@ -253,6 +253,15 @@ stream_begin :: proc(r: ^Request, status: u16, content_type := "") -> bool {
 	return true
 }
 
+// stream_flush_head sends the head that stream_begin prepared to the client at once.
+@(private)
+stream_flush_head :: proc(r: ^Request) -> bool {
+	if r == nil || !r.stream_active {
+		return false
+	}
+	return server.response_flush_head(r.raw_resp)
+}
+
 // write sends a chunk of a streamed response.
 write :: proc(r: ^Request, data: []u8) -> (int, server.Response_Error) {
 	if r == nil || !r.stream_active {

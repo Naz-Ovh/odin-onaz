@@ -33,6 +33,7 @@ start :: proc(c: ^Client, x: ^Exchange, target := -1) -> Error {
 	x.dec, x.left, x.req_left = {}, 0, left
 	x.head_size, x.status, x.target, x.attempts = u32(size), 0, u16(index), 0
 	x.err, x.req_mode, x.framing, x.flags = .None, mode, .None, flags
+	x.body_finished = false
 	if target < 0 {
 		x.flags += {.Auto_Target}
 	}
@@ -121,16 +122,17 @@ drop_exchange :: proc(c: ^Client, x: ^Exchange) {
 }
 
 // finish ends an exchange from an event of the loop. A connection that is clean goes back
-// to the idle list when `reuse` is set. on_end is the last thing that happens.
+// to the idle list when `reuse` is set. on_end is the last thing that happens. It returns
+// false when on_end destroyed the client.
 @(private)
-finish :: proc(c: ^Client, x: ^Exchange, err: Error, reuse: bool) {
+finish :: proc(c: ^Client, x: ^Exchange, err: Error, reuse: bool) -> bool {
 	t := &c.targets[x.target]
 	detach(c, x, reuse)
 	active_unlink(c, x)
 	t.open -= 1
 	x.phase = .Idle
 	pump(c, t)
-	_ = emit_end(c, x, err)
+	return emit_end(c, x, err)
 }
 
 // detach stops the timer, frees the buffers, leaves every queue and lets go of the connection.

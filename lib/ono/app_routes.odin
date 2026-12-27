@@ -3,6 +3,7 @@ package ono
 import "core:fmt"
 import "core:mem"
 import "core:strings"
+import "onaz:ono/middleware"
 
 // app_error returns the first problem found while routes, groups or hosts were registered, in plain
 // words, or an empty string when all is well. start returns .Invalid while there is one.
@@ -192,15 +193,60 @@ route_add :: proc (
 	return true
 }
 
+// proxy_absent is the handler behind a route whose proxy was skipped. The proxy answers otherwise.
+@(private)
+proxy_absent :: proc(c: ^Ctx($S)) -> Res {
+	_ = c
+	return text(404, "Not Found\n")
+}
+
+// proxy_route_add registers a route whose last step is the proxy config.
+@(private)
+proxy_route_add :: proc(
+	a: ^App($S),
+	method: string,
+	any_method: bool,
+	pattern: string,
+	cfg: middleware.Proxy,
+	mws: []Middleware(S),
+	name: string,
+) -> bool {
+	root := app_root(a)
+	if root == nil {
+		return false
+	}
+	list, err := make([]Middleware(S), len(mws) + 1, root.allocator)
+	if err != nil {
+		app_note(root, "route", pattern, "out of memory")
+		return false
+	}
+	copy(list, mws)
+	list[len(mws)] = cfg
+	ok := route_add(a, method, any_method, pattern, proxy_absent, list, name)
+	delete(list, root.allocator)
+	return ok
+}
+
 // all registers handler for every method, also methods that no other route names, such as PURGE.
 // On one path the route of the exact method wins over it. A non-empty name is for url_for.
-all :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+all :: proc{all_route, all_proxy}
+
+@(private)
+all_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "", true, pattern, handler, mws, name)
+}
+
+@(private)
+all_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "", true, pattern, cfg, mws, name)
 }
 
 // on registers handler for each method of methods on each of patterns. A method is any HTTP token,
 // such as "GET" or "PURGE". Only the first route gets the name.
-on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+on :: proc{on_route, on_proxy}
+
+@(private)
+on_route :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
 		app_note(root, "route", "on", "it needs at least one method and one pattern")
 		return
@@ -214,32 +260,97 @@ on :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: 
 	}
 }
 
-get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+on_proxy :: proc(a: ^App($S), methods: []string, patterns: []string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
+		app_note(root, "route", "on", "it needs at least one method and one pattern")
+		return
+	}
+	first := name
+	for method in methods {
+		for pattern in patterns {
+			_ = proxy_route_add(a, method, false, pattern, cfg, mws, first)
+			first = ""
+		}
+	}
+}
+
+get :: proc{get_route, get_proxy}
+post :: proc{post_route, post_proxy}
+put :: proc{put_route, put_proxy}
+patch :: proc{patch_route, patch_proxy}
+del :: proc{del_route, del_proxy}
+head :: proc{head_route, head_proxy}
+options :: proc{options_route, options_proxy}
+
+@(private)
+get_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "GET", false, pattern, handler, mws, name)
 }
 
-post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+get_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "GET", false, pattern, cfg, mws, name)
+}
+
+@(private)
+post_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "POST", false, pattern, handler, mws, name)
 }
 
-put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+post_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "POST", false, pattern, cfg, mws, name)
+}
+
+@(private)
+put_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PUT", false, pattern, handler, mws, name)
 }
 
-patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+put_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "PUT", false, pattern, cfg, mws, name)
+}
+
+@(private)
+patch_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PATCH", false, pattern, handler, mws, name)
 }
 
-del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+patch_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "PATCH", false, pattern, cfg, mws, name)
+}
+
+@(private)
+del_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "DELETE", false, pattern, handler, mws, name)
 }
 
-head :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+del_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "DELETE", false, pattern, cfg, mws, name)
+}
+
+@(private)
+head_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "HEAD", false, pattern, handler, mws, name)
 }
 
-options :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+@(private)
+head_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "HEAD", false, pattern, cfg, mws, name)
+}
+
+@(private)
+options_route :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "OPTIONS", false, pattern, handler, mws, name)
+}
+
+@(private)
+options_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Middleware(S), name := "") {
+	_ = proxy_route_add(a, "OPTIONS", false, pattern, cfg, mws, name)
 }
 
 // get_blocking registers a GET route whose handler runs on a blocking thread. Its arguments are

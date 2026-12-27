@@ -96,6 +96,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | `middleware.Jwt` | Verifies a JWT with one key or a replaceable `middleware.Jwt_Keys` set; the claims are on the context. |
 | `middleware.Language` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | `middleware.Metrics` | Request counters per loop and a Prometheus page at `/metrics`. |
+| `middleware.Proxy` | Passes requests to another HTTP server on the same loop, with kept connections and streamed answers. |
 | `middleware.Rate` | Limits requests per key across all loops. |
 | `middleware.Request_Id` | An ID for each request, in the answer and from `middleware.request_id(c)`. |
 | `middleware.Secure_Headers` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `secure_headers.CSP_NONCE` and `secure_headers.nonce(c)` for per-request nonces. |
@@ -800,6 +801,81 @@ main :: proc() {
   destroy the outer app before the inner one (`app_destroy` frees only the
   outer app's data). Do not start or change the inner app while the outer app
   runs.
+
+### Reverse proxy
+
+`middleware.Proxy` passes a request on to another HTTP server. It can be a
+route middleware, or the last step of a route call:
+
+```odin
+ono.all(&app, "/api/*", middleware.Proxy{
+	targets = []string{"http://127.0.0.1:3000"},
+	strip_prefix = "/api",
+})
+```
+
+Targets are `http://host:port`, `http://[::1]:80` or `unix:/path`. Names are
+resolved at startup, and an `https` target fails `start` with a clear
+`app_error`, because the loop has no TLS client yet. A WebSocket request
+(`Upgrade: websocket`) gets `501` for now.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `targets` | required | HTTP or Unix targets; several targets take turns by the fewest open requests. A target that cannot connect is left out for 5 seconds. |
+| `strip_prefix` | `""` | Path prefix removed before the request is sent, when it matches at a segment boundary. |
+| `add_prefix` | `""` | Path prefix put in front of the encoded path. |
+| `host` | `""` | `""` uses the host of the target; `"keep"` uses the Host of the client; any other text is that Host. |
+| `connect_timeout_ms` | 5000 | Time from start until the request is on a connection. Negative turns it off. |
+| `answer_timeout_seconds` | 30 | Longest silence while the target owes bytes. Negative turns it off. |
+| `max_idle`, `max_connections` | 16, 256 | Kept connections and open connections for each target and loop. |
+| `on_request` | nil | `proc(r: ^Request, up: ^middleware.Proxy_Request)`; change the method, path (with query) and headers before they are sent. |
+| `on_response` | nil | `proc(r: ^Request, down: ^middleware.Proxy_Response)`; change the status and headers before they reach the client. |
+| `skip` | nil | Pass the request to the next handler when it returns true. |
+
+`middleware.Proxy_Request` has `method`, `path` (the whole target, with its query) and
+`headers: [dynamic]Header_Pair`. `middleware.Proxy_Response` has `status` and
+`headers: [dynamic]Header_Pair`. Headers may be appended, removed or changed.
+The slices and their texts live in the request arena until the request ends.
+
+Every target connection belongs to the request loop of the matching worker:
+there is no thread and no blocking call. Kept connections are reused; a stale
+one is replaced once, without the client noticing, when no answer byte has
+arrived and the method is safe to repeat (`GET`, `HEAD`, `OPTIONS`, `PUT`,
+`DELETE`) or nothing was sent. A small complete answer (up to 8 KiB that
+arrives with its head in one piece) is sent as one normal `Body` with `Content-Length`, not
+streamed. When the head arrives before the rest of the answer, the client gets the head
+at once and the answer is streamed. Larger answers are streamed in pieces. A client that writes slowly
+pauses the target by pausing its socket, and a target that sends slowly simply
+sends slower pieces; only the unaccepted part of the current piece is held.
+That held buffer grows in powers of two from 4 KiB, capped at 512 KiB (the
+largest piece that the loop receive buffer can deliver). The answer end waits
+until every held byte goes out, for a good end and for a broken one alike.
+Lengths, chunks, 1xx, 204, 304 and `HEAD` are handled by the upstream client.
+
+`502` is answered when no target can be reached or the answer breaks before its head
+went out (after the head, the stream is cut instead), `503`
+with `Retry-After: 1` when the target connection limit and wait queue are full,
+and `504` when it takes too long. They go through the error handler like any
+other `Http_Error`. A client that leaves aborts the request at the target.
+`shutdown` waits for running proxy answers and closes kept target connections
+so the loop can end; `stop` cuts them. A `middleware.Timeout` limit that
+passes before the answer started answers with its status and message. One that
+passes after a stream started cuts the stream and the connection, and never
+writes a second head.
+
+The outgoing request head is built from the checked parts. `Connection` and the
+names it lists, `Keep-Alive`, `Proxy-*`, `TE`, `Trailer`, `Transfer-Encoding`,
+`Upgrade`, `Expect: 100-continue` and `Content-Length` are removed in both
+directions, and exactly one of length or chunks is sent. Connection header
+lists are read once, have at most 32 names, and skip work when they only name
+`keep-alive` or `close`; more names get a `400`. The client's own `Connection`
+names are removed before the proxy adds its own headers, so a client can never
+remove them. `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` are
+set from the peer, the transport (`http`) and the Host; values sent by the
+client are only kept when `App_Options.trusted_proxies` lists its peer. An
+answer with two different lengths, or with both length and chunks, is a `502`.
+The path is sent as the client sent it, still encoded; `..` after percent
+decoding may not leave `add_prefix`, and such a path is a `400`.
 
 ## Late answers
 
@@ -2295,7 +2371,8 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `testing.odin`, `testing_wire.odin`, `routes.odin` | The test client and its wire helpers, and route listing through `Route_Info`. |
 | `live.odin`, `live_loop.odin`, `live_slot.odin`, `live_push.odin`, `live_msg.odin`, `live_beat.odin` | Live streams: the public calls, the work of each loop, open and end, slow clients, shared encoded pieces, and heartbeats. |
 | `channel.odin`, `channel_member.odin`, `channel_registry.odin` | Channels: history, send and join, membership on each loop, and the records and their limit. |
-| `late.odin`, `late_pool.odin`, `late_move.odin`, `late_arena.odin` | Late replies: deferring an answer, the pooled slots, moving a request between loops, and the late arena. |
+| `late.odin`, `late_pool.odin`, `late_move.odin`, `late_arena.odin`, `late_hook.odin` | Late replies: deferring an answer, the pooled slots, moving a request between loops, the late arena, and the optional cancel and writable hooks of a deferred answer. |
+| `proxy_run.odin`, `proxy_stream.odin` | Reverse proxy on the loop: forwarding one request through the upstream client, and answer streaming, backpressure and timeout cutting. |
 | `blocking.odin`, `blocking_loop.odin`, `blocking_cancel.odin` | Blocking handlers: `blocking`, `get_blocking` and the others, pool start, cancellation and `on_cancel`; per-loop blocking slots, order checks, cleanup and wakeups. |
 | `ws_types.odin`, `ws_route.odin`, `ws_conn.odin` | WebSocket routes: connection types, settings and send results; registration, upgrade, origin and protocol checks; and making a connection and copying request data into it. |
 | `ws_loop.odin`, `ws_jobs.odin`, `ws_arena.odin` | Per-loop WebSocket state and connection slots, the job queue of other threads, and the request arena pool and sweep. |
@@ -2317,6 +2394,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `middleware/metrics/` | Metrics: the per-loop counter table and the Prometheus text writer. |
 | `middleware/secure_headers/` | Security headers: settings, the CSP builder, header writing, and the per-request nonce. |
 | `middleware/session/` | Sessions: encrypted cookies, the bounded shared memory store, and the per-request data calls. |
+| `middleware/proxy/` | Reverse proxy: settings check, targets, header rules, and building the request and answer heads from a `Request` alone. |
 | `middleware/openapi/`, `openapi.odin` | OpenAPI document construction in the subpackage, and registration and serving in `openapi.odin`. |
 | `router/router.odin`, `router/method.odin` | Router API: add, compile and match, with method bits, the `Allow` text, and the HEAD fallback. |
 | `router/pattern.odin`, `router/build.odin`, `router/param.odin` | Pattern check and tokens, parameter storage, and the prefix tree built at compile time. |

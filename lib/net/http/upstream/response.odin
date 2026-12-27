@@ -30,8 +30,12 @@ answer_data :: proc(c: ^Client, x: ^Exchange, s: loop.Socket, data: []u8) {
 	data := data
 	for {
 		step := Step.Final
+		head_now := false
 		if .Answered not_in x.flags {
 			step = head_step(c, x, s, serial, &data)
+			if step == .Final {
+				head_now = true
+			}
 		}
 		if step == .Final {
 			step = body_step(c, x, s, serial, &data)
@@ -40,16 +44,32 @@ answer_data :: proc(c: ^Client, x: ^Exchange, s: loop.Socket, data: []u8) {
 		case .Info:
 			continue
 		case .Final, .Need_More:
+			if head_now {
+				// The head strings die with this read: the caller sends or copies them now.
+				if !emit_head_done(c, x) || !still_ours(c, s, x, serial) {
+					return
+				}
+				clear_head(c, x)
+			}
 			retime(c, x)
 		case .Done:
 			// Bytes after a complete answer, or a request that is not complete, forbid reuse.
 			reuse := .Keep_Alive in x.flags && len(data) == 0 && .Early not_in x.flags
+			deferred := take_head_buf(x)
+			alloc := c.allocator
 			finish(c, x, .None, reuse)
+			free_bytes(deferred, alloc)
 		case .Gone:
 		case .Bad:
+			deferred := take_head_buf(x)
+			alloc := c.allocator
 			finish(c, x, .Bad_Answer, false)
+			free_bytes(deferred, alloc)
 		case .No_Memory:
+			deferred := take_head_buf(x)
+			alloc := c.allocator
 			finish(c, x, .Out_Of_Memory, false)
+			free_bytes(deferred, alloc)
 		}
 		return
 	}
@@ -130,7 +150,8 @@ head_step :: proc(c: ^Client, x: ^Exchange, s: loop.Socket, serial: u32, data: ^
 	if !still_ours(c, s, x, serial) {
 		return .Gone
 	}
-	clear_head(c, x)
+	// The head buffer stays alive: body and end callbacks of this read may still read
+	// the head strings. answer_data frees it when the read is handled.
 	return .Final
 }
 
@@ -140,42 +161,62 @@ clear_head :: proc(c: ^Client, x: ^Exchange) {
 	x.head_buf, x.head_len = nil, 0
 }
 
+// take_head_buf detaches the partial-head buffer of x, so the caller can free it after
+// the callbacks of this read have read the head strings.
+@(private)
+take_head_buf :: proc(x: ^Exchange) -> []u8 {
+	buf := x.head_buf
+	x.head_buf, x.head_len = nil, 0
+	return buf
+}
+
 // frame_answer decides how the body ends and whether the connection can be used again.
-// It refuses an answer with two lengths, or with a length and chunks.
+// It refuses an answer with two lengths, or with a length and chunks. One walk over the
+// headers folds the length, the transfer coding and the Connection tokens together.
 @(private)
 frame_answer :: proc(x: ^Exchange, line: ^parse.Response_Line, headers: []parse.Header) -> bool {
-	length, ok := parse.parse_content_length(headers)
-	if !ok {
-		return false
-	}
+	seen_length := false
+	length_value: u64
 	// The client never sends TE, so the only coding that may come is exactly one `chunked`,
 	// counted over all Transfer-Encoding lines. Any other coding cannot be undone here.
 	te_present, te_items := false, 0
 	closing, keep := false, false
 	for h in headers {
-		if fold_equal(h.name, "transfer-encoding") {
-			te_present = true
-			rest := h.value
-			for len(rest) > 0 {
-				if !fold_equal(next_token(&rest), "chunked") {
+		switch len(h.name) {
+		case 10:
+			if fold_equal(h.name, "connection") {
+				rest := h.value
+				for len(rest) > 0 {
+					token := next_token(&rest)
+					closing ||= fold_equal(token, "close")
+					keep ||= fold_equal(token, "keep-alive")
+				}
+			}
+		case 14:
+			if fold_equal(h.name, "content-length") {
+				value, parsed := parse.parse_u64_decimal(h.value)
+				if !parsed || (seen_length && value != length_value) {
 					return false
 				}
-				te_items += 1
+				seen_length, length_value = true, value
 			}
-			if len(h.value) == 0 {
-				return false
-			}
-		} else if hop_class(h.name) == .Connection {
-			rest := h.value
-			for len(rest) > 0 {
-				token := next_token(&rest)
-				closing ||= fold_equal(token, "close")
-				keep ||= fold_equal(token, "keep-alive")
+		case 17:
+			if fold_equal(h.name, "transfer-encoding") {
+				te_present = true
+				rest := h.value
+				for len(rest) > 0 {
+					if !fold_equal(next_token(&rest), "chunked") {
+						return false
+					}
+					te_items += 1
+				}
+				if len(h.value) == 0 {
+					return false
+				}
 			}
 		}
 	}
-	_, has_length := length.(u64)
-	if te_present && (has_length || te_items != 1) {
+	if te_present && (seen_length || te_items != 1) {
 		return false
 	}
 	code := line.status
@@ -184,9 +225,9 @@ frame_answer :: proc(x: ^Exchange, line: ^parse.Response_Line, headers: []parse.
 		x.framing = .None
 	case te_present:
 		x.framing = .Chunked
-	case has_length:
+	case seen_length:
 		x.framing = .Length
-		x.left, _ = length.(u64)
+		x.left = length_value
 	case:
 		x.framing = .Until_Close
 	}
@@ -234,6 +275,7 @@ body_step :: proc(c: ^Client, x: ^Exchange, s: loop.Socket, serial: u32, data: ^
 		piece, data^ = data^, nil
 	}
 	if len(piece) > 0 {
+		x.body_finished = step == .Done
 		if !emit_body(c, x, piece) || !still_ours(c, s, x, serial) {
 			return .Gone
 		}

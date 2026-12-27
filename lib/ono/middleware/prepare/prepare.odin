@@ -3,9 +3,17 @@ package prepare
 import "core:mem"
 import "core:strings"
 import "core:sync"
+import "onaz:net/loop"
 
+// Loop_Part is the per-loop part of a built-in middleware. make runs on the loop thread when the
+// middleware first asks for its state in a request; start runs at loop startup for parts that need
+// setup before any request; drain runs at shutdown for parts that hold extra connections; sweep
+// runs at each timeout sweep; destroy runs while the loop is still alive, after the last
+// connection is gone.
 Loop_Part :: struct {
 	make:    proc(data: rawptr, allocator: mem.Allocator) -> rawptr,
+	start:   proc(data: rawptr, state: rawptr, lp: ^loop.Loop) -> loop.Error,
+	drain:   proc(data, state: rawptr),
 	sweep:   proc(data, state: rawptr),
 	destroy: proc(data, state: rawptr, allocator: mem.Allocator),
 	// label runs at startup with all route patterns of the app that serves; Route_Pattern.series is an index into them.

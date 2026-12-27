@@ -350,6 +350,12 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 		mount_mark_started(root, -1)
 		return nil, werr
 	}
+	if lerr := mw_loop_run_start(&w.loop_run, &w.server.lp); lerr != .None {
+		worker_resources_release(w)
+		test_client_release(t)
+		mount_mark_started(root, -1)
+		return nil, lerr
+	}
 	worker_loop_start(w)
 	w.server.lp.sweep_data = w
 	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {

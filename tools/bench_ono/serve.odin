@@ -398,6 +398,26 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Ws_Echo:
 		ono.ws(&app, "/ws", ono.Ws_Handlers(Bench_State){message = bench_ws_message})
+	case .Proxy:
+		target_app := new(ono.App(Bench_State))
+		if target_app == nil {
+			fmt.eprintln("proxy target allocation failed")
+			return false
+		}
+		target_app^ = ono.app_init(Bench_State, state^)
+		ono.get(target_app, "/users/:id", ono_user_ready)
+		target_rs, terr := ono.start(target_app, "127.0.0.1", 0, 1)
+		if terr != .None {
+			fmt.eprintln("proxy target start failed:", terr)
+			return false
+		}
+		url_buf: [64]u8
+		target_url := fmt.bprintf(url_buf[:], "http://127.0.0.1:%d", target_rs.port)
+		ono.all(&app, "/users/*", middleware.Proxy{
+			targets = []string{target_url},
+			max_idle = 64,
+			max_connections = 256,
+		})
 	case .Raw_Text, .Raw_Param_Ready:
 		return false
 	}

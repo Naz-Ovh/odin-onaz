@@ -529,6 +529,29 @@ response_write :: proc (h: Response_Handle, data: []u8) -> (written: int, err: R
 	return written, err
 }
 
+// response_flush_head sends a prepared head to the client at once, before any body byte.
+// It returns false when nothing is prepared, for a HEAD answer, or when the send failed.
+@(require_results)
+response_flush_head :: proc (h: Response_Handle) -> bool {
+	_, c, x, ok := validate_handle(h)
+	if !ok || x.resp.is_head {
+		return false
+	}
+	if x.resp.head_sent {
+		return true
+	}
+	if !prepare_write_mode(c) {
+		return false
+	}
+	did := cork_begin(c)
+	err := flush_head(c)
+	cork_end(c, did)
+	if err != .None || c.closed || c.extra != x {
+		return false
+	}
+	return true
+}
+
 @(private)
 append_trailer :: proc (c: ^Conn_State) -> bool {
 	return out_emit_str(c, "0\r\n\r\n")

@@ -38,6 +38,9 @@ shutdown :: proc(rs: ^Running_Server($State), seconds := 10) -> bool {
 			clean = false
 		}
 		ws_worker_close_all(w, 1001, "going away")
+		if !queue_drain(w, start, limit) {
+			clean = false
+		}
 	}
 	clean = wait_loops_end(rs, start, limit) && clean
 	// What is left is stopped here; a stop after a drain closes the connections one by one.
@@ -60,6 +63,28 @@ call_loop :: proc(
 		err := call(s)
 		if err != .Capacity || sync.atomic_load(running) == 0 || time.tick_since(start) >= limit {
 			return err
+		}
+		thread.yield()
+	}
+}
+
+// mw_drain_job runs the drain hook of middleware loop parts on their loop thread.
+@(private)
+mw_drain_job :: proc(l: ^loop.Loop, data: rawptr) {
+	_ = l
+	mw_loop_run_drain(cast(^Loop_Run)data)
+}
+
+// queue_drain asks the loop thread to run mw_loop_run_drain, retrying a full job queue.
+@(private, require_results)
+queue_drain :: proc(w: ^Loop_Worker($S), start: time.Tick, limit: time.Duration) -> bool {
+	for {
+		err := loop.loop_defer(&w.server.lp, mw_drain_job, rawptr(&w.loop_run))
+		if err == .None || err == .Invalid || err == .Closed {
+			return true
+		}
+		if err != .Capacity || sync.atomic_load(&w.running) == 0 || time.tick_since(start) >= limit {
+			return false
 		}
 		thread.yield()
 	}

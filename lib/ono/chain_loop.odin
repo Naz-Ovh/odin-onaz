@@ -2,6 +2,7 @@ package ono
 
 import ono_request "onaz:ono/request"
 import "core:mem"
+import "onaz:net/loop"
 import prep "onaz:ono/middleware/prepare"
 // Loop_Part is the per-loop part of a built-in middleware. make runs on the loop thread when the
 // middleware first asks for its state in a request; sweep runs at each timeout sweep; destroy runs
@@ -43,6 +44,51 @@ mw_loop_run_init :: proc(run: ^Loop_Run, parts: []Loop_Part_Entry, allocator: me
 	}
 	run.states = states
 	return true
+}
+
+// mw_loop_run_start makes and starts the parts that need startup setup, before any request runs.
+@(private, require_results)
+mw_loop_run_start :: proc(run: ^Loop_Run, lp: ^loop.Loop) -> loop.Error {
+	if run == nil || lp == nil {
+		return .Invalid
+	}
+	for entry in run.parts {
+		if entry.part.start == nil {
+			continue
+		}
+		state := run.states[entry.slot]
+		if state == nil {
+			if entry.part.make == nil {
+				return .Invalid
+			}
+			state = entry.part.make(entry.data, run.allocator)
+			run.states[entry.slot] = state
+		}
+		if state == nil {
+			return .Allocation
+		}
+		if err := entry.part.start(entry.data, state, lp); err != .None {
+			return err
+		}
+	}
+	return .None
+}
+
+// mw_loop_run_drain lets the parts that hold extra connections drop their idle ones for shutdown.
+@(private)
+mw_loop_run_drain :: proc(run: ^Loop_Run) {
+	if run == nil {
+		return
+	}
+	for entry in run.parts {
+		if entry.part.drain == nil {
+			continue
+		}
+		state := run.states[entry.slot]
+		if state != nil {
+			entry.part.drain(entry.data, state)
+		}
+	}
 }
 
 // mw_loop_run_sweep flushes what waits on the states this loop has made.
