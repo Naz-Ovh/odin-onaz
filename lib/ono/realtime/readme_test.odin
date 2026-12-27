@@ -1,6 +1,7 @@
 package realtime
 
 import "core:testing"
+import "core:time"
 import "onaz:ono"
 
 // The examples of README.md: the complete program, compiled and run here.
@@ -137,4 +138,60 @@ test_realtime_readme_topics_program :: proc(t: ^testing.T) {
 	testing.expectf(t, sok && seq < 9007199254740992, "price sequence %d is usable", seq)
 	testing.expect(t, publish(&app, "prices/AAPL", "tick", Rd_Price{at = 2, cents = 27156}, "AAPL"), "second price publish")
 	rt_expect_tick_seq(t, &c, "prices/AAPL", seq + 1, `{"at":2,"cents":27156}`)
+}
+
+// Rd_Note is the note payload of the README users program.
+Rd_Note :: struct {
+	text: string,
+}
+
+// rd_user_opened identifies the connection as its path id in the README users program.
+rd_user_opened :: proc(ws: ^ono.Ws(Rd_State)) {
+	id, ok := ono.ws_param(ws, "id")
+	if ok {
+		_ = identify(ws, id)
+	}
+}
+
+// rd_user_ping answers with the current user of the connection in the README users program.
+rd_user_ping :: proc(ws: ^ono.Ws(Rd_State), n: Rd_Note) {
+	_ = n
+	_ = emit(ws, "pong", Rd_Note{text = user(ws)})
+}
+
+@(test)
+test_realtime_readme_users_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	events(&app, "/live/:id", Events(Rd_State) {
+		on                   = {on("ping", rd_user_ping)},
+		open                 = rd_user_opened,
+		max_user_connections = 4,
+	})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	c, ok := rt_open(t, rs.port, "/live/alice")
+	defer rt_close_cli(&c)
+	if !ok {
+		return
+	}
+	rt_send_text(t, &c, `{"event":"ping","data":{"text":"hi"}}`)
+	rt_expect_text(t, &c, `{"event":"pong","data":{"text":"alice"}}`)
+	testing.expect_value(t, online(&app, "alice"), 1)
+	testing.expect(t, publish_user(&app, "alice", "note", Rd_Note{text = "hello"}), "alice note")
+	rt_expect_text(t, &c, `{"event":"note","data":{"text":"hello"}}`)
+	testing.expectf(t, !publish_user(&app, "bob", "note", Rd_Note{text = "hello"}), "bob has nobody")
+	u_client_close_now(&c)
+	for _ in 0 ..< 400 {
+		if online(&app, "alice") == 0 {
+			break
+		}
+		time.sleep(5 * time.Millisecond)
+	}
+	testing.expect_value(t, online(&app, "alice"), 0)
 }

@@ -314,6 +314,7 @@ ws_conn_on_close :: proc(ws: ^Ws($S), c: ^ws_server.Conn, code: u16, reason: []u
 			route.handlers.close(ws, code, string(reason))
 		}
 	}
+	ws_users_conn_closed(ws)
 	ws_topics_conn_closed(ws)
 	ws_conn_detach(ws)
 	ws_conn_defer_free(ws)

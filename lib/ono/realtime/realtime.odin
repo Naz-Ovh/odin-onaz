@@ -38,13 +38,15 @@ Limit :: struct {
 
 // Events configures one realtime route. on holds the handlers from on, on_checked, ask and ask_checked.
 // open and close run like the callbacks of ono.ws. limit is zero for no limit. max_open_questions 0 uses DEFAULT_MAX_OPEN_QUESTIONS.
+// max_user_connections caps the open connections of one user on all loops; 0 is no limit.
 Events :: struct($S: typeid) {
-	on:                 []Handler(S),
-	open:               proc(ws: ^ono.Ws(S)),
-	close:              proc(ws: ^ono.Ws(S), code: u16, reason: string),
-	drain:              proc(ws: ^ono.Ws(S)),
-	limit:              Limit,
-	max_open_questions: int,
+	on:                   []Handler(S),
+	open:                 proc(ws: ^ono.Ws(S)),
+	close:                proc(ws: ^ono.Ws(S), code: u16, reason: string),
+	drain:                proc(ws: ^ono.Ws(S)),
+	limit:                Limit,
+	max_open_questions:   int,
+	max_user_connections: int,
 }
 
 // Handler is one event or question of a route, made by on, on_checked, ask or ask_checked. Build it only with those procs.
@@ -313,6 +315,9 @@ route_prepare :: proc(a: ^ono.App($S), pattern: string, cfg: Events(S)) -> (rout
 	if cfg.max_open_questions < 0 || cfg.max_open_questions > MAX_OPEN_QUESTIONS_LIMIT {
 		return nil, "max_open_questions is out of range"
 	}
+	if cfg.max_user_connections < 0 {
+		return nil, "max_user_connections cannot be negative"
+	}
 	for h in cfg.on {
 		if len(h.name) == 0 {
 			return nil, "an event name is empty"
@@ -335,6 +340,7 @@ route_prepare :: proc(a: ^ono.App($S), pattern: string, cfg: Events(S)) -> (rout
 		drain          = cfg.drain,
 		limit          = cfg.limit,
 		max_questions  = cfg.max_open_questions,
+		max_user_conns = cfg.max_user_connections,
 	}
 	if r.max_questions == 0 {
 		r.max_questions = DEFAULT_MAX_OPEN_QUESTIONS

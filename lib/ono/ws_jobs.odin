@@ -18,6 +18,14 @@ ws_loop_drop_job :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 		ws_topic_pub_release(rawptr(tpub))
 		return
 	}
+	if job.user_pub != nil {
+		upub := job.user_pub
+		if !job.inline {
+			job.user_pub = nil
+		}
+		ws_user_pub_release(rawptr(upub))
+		return
+	}
 	if job.publish == nil {
 		return
 	}
@@ -259,6 +267,12 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			ws_topic_pub_run(l, tpub)
 			ws_topic_pub_release(rawptr(tpub))
 		}
+	case .User_Publish:
+		upub := job.user_pub
+		if upub != nil {
+			ws_user_pub_run(l, upub)
+			ws_user_pub_release(rawptr(upub))
+		}
 	case .Close_All:
 		ws_server.close_all(l.ws, job.code, string(job.data))
 	case .Send_Text, .Send_Binary, .Close:
@@ -276,7 +290,7 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			_, _ = ws_server.send_binary(conn, job.data)
 		case .Close:
 			_ = ws_server.end(conn, job.code, string(job.data))
-		case .Publish, .Topic_Publish, .Close_All:
+		case .Publish, .Topic_Publish, .User_Publish, .Close_All:
 		}
 	}
 }

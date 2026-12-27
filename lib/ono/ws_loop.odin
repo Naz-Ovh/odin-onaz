@@ -13,6 +13,7 @@ Ws_Job_Kind :: enum u8 {
 	Close,
 	Publish,
 	Topic_Publish,
+	User_Publish,
 	Close_All,
 }
 
@@ -29,6 +30,7 @@ Ws_Job :: struct {
 	data:       []u8,
 	publish:    ^Ws_Publish,
 	topic_pub:  ^Ws_Topic_Pub,
+	user_pub:   ^Ws_User_Pub,
 	skip:       rawptr,
 	loop:       ^Ws_Loop, // The loop an inline publication job belongs to.
 	inline:     bool, // The job lives inside its publication block and is not freed alone.
@@ -79,6 +81,7 @@ Ws_Loop :: struct {
 	topic_dead_head: ^Ws_Topic_Member, // Unlinked ruled members freed at the turn end; loop thread only.
 	topic_refused_parts: [dynamic]^Ws_Topic_Part, // Parts with refused publications waiting; guarded by mutex.
 	topic_refused_dirty: u32, // Atomic: non-zero while topic_refused_parts may be non-empty.
+	users:             ^Ws_Loop_Users, // Identified users of this loop, made at its first identify; loop thread only.
 	sweeps:          u64,
 	scratch:         Req_Arena,
 	scratch_ready:   bool,
@@ -304,6 +307,7 @@ ws_dead_unlink :: proc(l: ^Ws_Loop, node: rawptr) {
 // ws_loop_reset releases everything a stopped loop held.
 @(private)
 ws_loop_reset :: proc(l: ^Ws_Loop) {
+	ws_user_loop_reset(l)
 	ws_loop_reap_dead(l)
 	box := l.arena_free
 	for box != nil {

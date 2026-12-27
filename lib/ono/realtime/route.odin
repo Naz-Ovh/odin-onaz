@@ -16,6 +16,7 @@ Route :: struct($S: typeid) {
 	drain:         proc(ws: ^ono.Ws(S)),
 	limit:         Limit,
 	max_questions: int,
+	max_user_conns: int,
 	max_name_len:  int,
 	entries:       []Handler(S),
 	table:         []Hash_Entry,

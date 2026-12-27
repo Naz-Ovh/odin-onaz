@@ -3,14 +3,15 @@
 Typed events over the WebSocket routes of `onaz:ono`. An event handler gets one
 decoded value, a question handler gets one decoded value and its return value
 answers the question. This package is the first realtime piece: typed events
-and questions, plus topics with history and rules for slow readers. Presence,
-users and spaces come later.
+and questions, plus topics with history and rules for slow readers, and direct
+messages to one user on every connection. Presence and spaces come later.
 
 A complete small program:
 
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 import "onaz:ono/realtime"
 
@@ -75,11 +76,9 @@ main :: proc() {
 		limit = {messages_per_second = 50, bytes_per_second = 64 * 1024, action = .Close},
 	}, ono.Ws_Options{})
 
-	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -126,6 +125,7 @@ like `ono.ws`: the middleware chain runs first, and `opts` is `ono.Ws_Options`.
 | `drain` | nil | Runs when backpressure drains, like `ono.ws`. |
 | `limit` | zero | Incoming token bucket per connection. Zero fields mean no limit. |
 | `max_open_questions` | 64 | Most questions of one connection waiting for a late answer. |
+| `max_user_connections` | 0 | Most open connections of one user on all loops. 0 is no limit. |
 
 | Field of `limit` | Meaning |
 | --- | --- |
@@ -135,7 +135,8 @@ like `ono.ws`: the middleware chain runs first, and `opts` is `ono.Ws_Options`.
 
 Wrong settings are startup errors in `ono.app_error`, like every other route:
 no handler, a handler with an empty or duplicate name, a nil handler, a
-negative limit, or `max_open_questions` outside `0..1024`.
+negative limit, a negative `max_user_connections`, or `max_open_questions`
+outside `0..1024`.
 
 ## Sending
 
@@ -236,10 +237,13 @@ One example: live prices, where only the newest value of each symbol waits.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 import "onaz:ono/realtime"
 
 State :: struct {}
+
+app: ono.App(State)
 
 Price :: struct {
 	at:    i64,
@@ -250,13 +254,15 @@ opened :: proc(ws: ^ono.Ws(State)) {
 	_ = realtime.join(ws, "prices/AAPL")
 }
 
+// One encoding for all members; the newest AAPL price waits for a slow one.
 tick :: proc(ws: ^ono.Ws(State), p: Price) {
-	_ = ws
-	_ = p
+	if !realtime.publish(&app, "prices/AAPL", "tick", p, "AAPL") {
+		fmt.eprintln("a loop refused the price")
+	}
 }
 
 main :: proc() {
-	app := ono.app_init(State, State{})
+	app = ono.app_init(State, State{})
 	defer ono.app_destroy(&app)
 
 	realtime.topic(&app, "prices/*", realtime.Topic{
@@ -268,14 +274,77 @@ main :: proc() {
 		open = opened,
 	})
 
-	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
 	}
-	defer ono.stop(&rs)
+}
+```
 
-	// From any thread: one encoding, the newest AAPL price waits for a slow member.
-	_ = realtime.publish(&app, "prices/AAPL", "tick", Price{at = 1, cents = 27155}, "AAPL")
+## Users
+
+`realtime.identify(ws, user_id)` marks a connection as one connection of a
+user. The id is 1 to 128 bytes of text; identifying again with another id
+replaces the old one, and a failed identify keeps it. `realtime.user(ws)`
+returns the current id, or an empty string. Both run on the loop thread:
+`identify` in `open`, in handlers and in `drain`, `user` also in `close`. A route that never identifies allocates
+nothing for users.
+
+```odin
+// From any thread: every connection of the user on all loops gets the event,
+// encoded once. False when nobody is connected or a loop queue is full.
+ok := realtime.publish_user(&app, "alice", "note", Note{text = "hello"})
+n := realtime.online(&app, "alice") // Open connections of the user now.
+```
+
+When a connection's socket output waits too long, a user message to it is
+dropped, exactly like a direct send to that connection. Other connections of
+the user still get it.
+
+A complete small program. The user comes from the URL here; a real server takes
+it from a checked session or token, because anybody can write any URL:
+
+```odin
+package main
+
+import "core:fmt"
+import "onaz:ono"
+import "onaz:ono/realtime"
+
+State :: struct {}
+
+app: ono.App(State)
+
+Note :: struct {
+	text: string,
+}
+
+opened :: proc(ws: ^ono.Ws(State)) {
+	id, ok := ono.ws_param(ws, "id")
+	if !ok || !realtime.identify(ws, id) {
+		ono.ws_close(ws, 1008, "no user or too many connections")
+	}
+}
+
+// A note goes to every open connection of the same user, on every device.
+note :: proc(ws: ^ono.Ws(State), n: Note) {
+	if !realtime.publish_user(&app, realtime.user(ws), "note", n) {
+		fmt.eprintln("a loop refused the note")
+	}
+}
+
+main :: proc() {
+	app = ono.app_init(State, State{})
+	defer ono.app_destroy(&app)
+
+	realtime.events(&app, "/live/:id", realtime.Events(State) {
+		on                   = {realtime.on("note", note)},
+		open                 = opened,
+		max_user_connections = 4,
+	})
+
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
 }
 ```
 
