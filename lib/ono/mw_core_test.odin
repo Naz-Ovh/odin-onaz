@@ -600,3 +600,40 @@ test_valid_settings_start :: proc(t: ^testing.T) {
 		testing.expectf(t, err == .None && !has_text, "case %d: error %v, has text %v", i, err, has_text)
 	}
 }
+
+// core_setup_cors registers settings that live on its own stack.
+@(private)
+core_setup_cors :: #force_no_inline proc(a: ^App(Test_State)) {
+	use(a, Cors_Config{allow_origins = []string{"https://a.example", "https://b.example"}})
+}
+
+@(private)
+core_overwrite_stack :: #force_no_inline proc() -> int {
+	junk: [4096]u8
+	for &b, i in junk {
+		b = u8(i * 7 + 1)
+	}
+	sum := 0
+	for b in junk {
+		sum += int(b)
+	}
+	return sum
+}
+
+@(test)
+test_settings_may_live_on_the_stack_of_a_setup_procedure :: proc(t: ^testing.T) {
+	app := app_init(Test_State, Test_State{})
+	defer app_destroy(&app)
+	core_setup_cors(&app)
+	testing.expect(t, core_overwrite_stack() > 0)
+	get(&app, "/x", core_ok)
+	rs, err := start(&app, "127.0.0.1", 0, 1)
+	testing.expectf(t, err == .None, "start: %v (%s)", err, app_error(&app))
+	if err != .None {
+		return
+	}
+	defer stop(&rs)
+	res := raw_request(rs.port, "GET /x HTTP/1.1\r\nHost: x\r\nOrigin: https://b.example\r\nConnection: close\r\n\r\n")
+	origin, _ := resp_header(&res, "Access-Control-Allow-Origin")
+	testing.expect_value(t, origin, "https://b.example")
+}

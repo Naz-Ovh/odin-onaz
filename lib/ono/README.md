@@ -310,8 +310,9 @@ ono.use(&app, mw_log, ono.Timing_Config{no_server_timing = true}, ono.Cors_Confi
 **Settings.** A settings struct has `skip: Skip` and its own fields. The zero
 value is safe and does the usual thing. A wrong setting (such as an origin with
 a path) is not an error at the call. It becomes an `app_error` text, and
-`start` returns `.Invalid`. The settings are checked and turned into prepared
-data once, in `app_compile`. At request time the middleware only reads that
+`start` returns `.Invalid`. The settings are checked, copied and turned into
+prepared data once, inside the call that registers them, so they may live on
+the stack of a setup procedure. At request time the middleware only reads that
 data, so a request pays no check for them.
 
 **Skip.** `Skip :: proc(r: ^Request) -> bool`. When it returns true, the
@@ -334,8 +335,9 @@ ono.use(&app, ono.except(&app, is_health, auth, ono.Cors_Config{}))
 ono.use(&app, ono.some(&app, basic_auth, bearer_auth))
 ```
 
-The app keeps the parts and frees them in `app_destroy`, so a combination can be
-stored and used in more than one place. `&app` may also be a group of the app.
+The parts are prepared at once in memory of the app, so a combination can be
+stored and used in more than one place until `app_destroy`. `&app` may also be a
+group of the app.
 
 **Your own middleware** is a plain procedure. Code after `next(c)` keeps working
 as it always did:
@@ -379,6 +381,7 @@ arena and never drops one. `add_vary(c, "Origin")` merges a `Vary` token.
 
 1. `<Name>_Config`, with `skip` and a safe zero value.
 2. `<name>_prepare(cfg, env: ^Prepare_Env) -> Prepared`. It checks the settings,
+   copies each slice and text that it keeps (`clone_texts` for a list),
    allocates its data with `prepared_new(env, Data)` and returns a problem text
    for a wrong setting.
 3. `<name>_run(c: ^Ctx($S), data: rawptr) -> Res`. It reads its data, does its

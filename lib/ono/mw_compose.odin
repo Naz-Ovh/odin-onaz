@@ -1,60 +1,88 @@
 package ono
 
 // Combinations of middleware: every, except and some. Each returns a Middleware that use, group and the
-// route procedures take, and that another combination takes too. The app keeps the parts until
-// app_destroy, so the returned value may be stored and used more than once.
+// route procedures take, and that another combination takes too. The parts are prepared at once in
+// memory of the app, so the returned value may be stored and used more than once until app_destroy.
 
-// Compose_Kind tells how the parts of a combination work together.
-Compose_Kind :: enum u8 {
-	Every,
-	Except,
-	Some,
-}
-
-// Compose is the value that every, except and some return.
+// Compose is the value that every, except and some return: the prepared steps of their parts.
 Compose :: struct($State: typeid) {
-	kind:  Compose_Kind,
-	skip:  Skip,
-	parts: []Middleware(State),
+	entries: []Chain_Entry(State),
+	broken:  bool, // A part could not be prepared; the app that made it has the reason.
 }
 
 // every runs all parts in order, as if they were written one after the other.
 every :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
-	return compose_make(a, .Every, nil, mws)
+	root := app_root(a)
+	if root == nil {
+		return nil
+	}
+	env, ok := prepare_env(root)
+	if !ok {
+		return Compose(S){broken = true}
+	}
+	list := make([dynamic]Chain_Entry(S), 0, len(mws), env.allocator)
+	return compose_made(&list, compose_parts(root, mws, &env, &list))
 }
 
 // except runs the parts unless skip says true for the request; then none of them runs.
 except :: proc(a: ^App($S), skip: Skip, mws: ..Middleware(S)) -> Middleware(S) {
-	return compose_make(a, .Except, skip, mws)
+	root := app_root(a)
+	if root == nil {
+		return nil
+	}
+	if skip == nil {
+		app_note(root, "middleware", "except", "the skip procedure is nil")
+		return Compose(S){broken = true}
+	}
+	env, ok := prepare_env(root)
+	if !ok {
+		return Compose(S){broken = true}
+	}
+	list := make([dynamic]Chain_Entry(S), 0, len(mws) + 1, env.allocator)
+	data, p := prepared_new(&env, Guard_Data)
+	if !mw_add(root, &list, "except", guard_run, p) {
+		return Compose(S){broken = true}
+	}
+	data.skip = skip
+	ok = compose_parts(root, mws, &env, &list)
+	data.span = len(list) - 1
+	return compose_made(&list, ok)
 }
 
 // some tries the parts in order. A part lets the request pass when it calls next. The first one that
 // does wins, and the rest of the chain runs from there. When none does, the answer of the last part is
 // the answer. Headers that a failed part set are dropped.
 some :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
-	return compose_make(a, .Some, nil, mws)
-}
-
-// compose_make builds a combination. The parts are copied into memory of the app, because variadic
-// arguments live on the stack of the caller. Without memory it notes the problem, so start fails.
-@(private)
-compose_make :: proc(a: ^App($S), kind: Compose_Kind, skip: Skip, mws: []Middleware(S)) -> Middleware(S) {
 	root := app_root(a)
 	if root == nil {
 		return nil
 	}
-	parts, err := make([]Middleware(S), len(mws), root.allocator)
+	if len(mws) == 0 {
+		app_note(root, "middleware", "some", "it needs at least one middleware")
+		return Compose(S){broken = true}
+	}
+	env, ok := prepare_env(root)
+	if !ok {
+		return Compose(S){broken = true}
+	}
+	list := make([dynamic]Chain_Entry(S), 0, 1, env.allocator)
+	data, p := prepared_new(&env, Some_Data(S))
+	if !mw_add(root, &list, "some", some_run, p) {
+		return Compose(S){broken = true}
+	}
+	alts, err := make([][]Chain_Entry(S), len(mws), env.allocator)
 	if err != nil {
-		app_note(root, "middleware", "combination", "out of memory")
-		return nil
+		app_note(root, "middleware", "some", "out of memory")
+		return Compose(S){broken = true}
 	}
-	copy(parts, mws)
-	if _, aerr := append(&root.mw_parts, parts); aerr != nil {
-		delete(parts, root.allocator)
-		app_note(root, "middleware", "combination", "out of memory")
-		return nil
+	for part, i in mws {
+		alt := make([dynamic]Chain_Entry(S), 0, 2, env.allocator)
+		ok = mw_prepare_one(root, part, &env, &alt) && ok
+		ok = mw_add(root, &alt, "some", some_pass, Prepared{}) && ok
+		alts[i] = alt[:]
 	}
-	return Compose(S){kind = kind, skip = skip, parts = parts}
+	data.alts = alts
+	return compose_made(&list, ok)
 }
 
 // Guard_Data is the prepared data of the entry in front of the parts of an except.
@@ -70,18 +98,9 @@ Some_Data :: struct($State: typeid) {
 	alts: [][]Chain_Entry(State),
 }
 
-// compose_prepare appends the entries of a combination to out.
 @(private)
-compose_prepare :: proc(root: ^App($S), v: Compose(S), env: ^Prepare_Env, out: ^[dynamic]Chain_Entry(S)) -> bool {
-	switch v.kind {
-	case .Every:
-		return compose_parts(root, v.parts, env, out)
-	case .Except:
-		return except_prepare(root, v, env, out)
-	case .Some:
-		return some_prepare(root, v, env, out)
-	}
-	return true
+compose_made :: proc(list: ^[dynamic]Chain_Entry($S), ok: bool) -> Middleware(S) {
+	return Compose(S){entries = list[:], broken = !ok}
 }
 
 @(private)
@@ -93,47 +112,18 @@ compose_parts :: proc(root: ^App($S), parts: []Middleware(S), env: ^Prepare_Env,
 	return ok
 }
 
+// compose_add appends the steps of a combination to out.
 @(private)
-except_prepare :: proc(root: ^App($S), v: Compose(S), env: ^Prepare_Env, out: ^[dynamic]Chain_Entry(S)) -> bool {
-	if v.skip == nil {
-		app_note(root, "middleware", "except", "the skip procedure is nil")
+compose_add :: proc(root: ^App($S), v: Compose(S), out: ^[dynamic]Chain_Entry(S)) -> bool {
+	if v.broken {
+		app_note(root, "middleware", "combination", "one of its parts has a wrong setting")
 		return false
 	}
-	data, p := prepared_new(env, Guard_Data)
-	if !mw_add(root, out, "except", guard_run, p) {
+	if _, err := append(out, ..v.entries); err != nil {
+		app_note(root, "middleware", "combination", "out of memory")
 		return false
 	}
-	data.skip = v.skip
-	first := len(out)
-	ok := compose_parts(root, v.parts, env, out)
-	data.span = len(out) - first
-	return ok
-}
-
-@(private)
-some_prepare :: proc(root: ^App($S), v: Compose(S), env: ^Prepare_Env, out: ^[dynamic]Chain_Entry(S)) -> bool {
-	if len(v.parts) == 0 {
-		app_note(root, "middleware", "some", "it needs at least one middleware")
-		return false
-	}
-	data, p := prepared_new(env, Some_Data(S))
-	if !mw_add(root, out, "some", some_run, p) {
-		return false
-	}
-	alts, err := make([][]Chain_Entry(S), len(v.parts), env.allocator)
-	if err != nil {
-		app_note(root, "middleware", "some", "out of memory")
-		return false
-	}
-	ok := true
-	for part, i in v.parts {
-		list := make([dynamic]Chain_Entry(S), 0, 2, env.allocator)
-		ok = mw_prepare_one(root, part, env, &list) && ok
-		ok = mw_add(root, &list, "some", some_pass, Prepared{}) && ok
-		alts[i] = list[:]
-	}
-	data.alts = alts
-	return ok
+	return true
 }
 
 // guard_run is the entry in front of the parts of an except: it jumps over them when skip says so.

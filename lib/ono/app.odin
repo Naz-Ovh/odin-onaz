@@ -39,9 +39,9 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a.groups = make([dynamic]Group_Record(State), 0, 4, allocator)
 	a.static_mounts = make([dynamic]Static_Mount, 0, 2, allocator)
 	a.mw_items = make([dynamic]Mw_Item(State), 0, 4, allocator)
-	a.mw_parts = make([dynamic][]Middleware(State), 0, 0, allocator)
 	a.global_ids = make([dynamic]int, 0, 4, allocator)
 	a.mounts = make([dynamic]Mount_Record(State), 0, 0, allocator)
+	options_prepare(&a)
 	return a
 }
 
@@ -77,7 +77,7 @@ app_destroy :: proc(a: ^App($State)) {
 	delete(a.static_mounts)
 	delete(a.global_ids)
 	chains_destroy(a, alloc)
-	mw_items_destroy(a, alloc)
+	mw_items_destroy(a)
 	mounts_destroy(a, alloc)
 	hosts_destroy(a, alloc)
 	openapi_destroy(a, alloc)

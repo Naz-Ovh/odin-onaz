@@ -168,11 +168,10 @@ Ctx :: struct($State: typeid) {
 	jwt_verified:  bool,
 }
 
-// Mw_Item is one registered middleware, prepared once by app_compile. Groups and routes refer to it
+// Mw_Item is one registered middleware, prepared once by mw_register. Groups and routes refer to it
 // by index, so a middleware shared by several routes is one instance.
 @(private)
 Mw_Item :: struct($State: typeid) {
-	mw:      Middleware(State),
 	entries: []Chain_Entry(State),
 }
 
@@ -263,7 +262,6 @@ App :: struct($State: typeid) {
 	groups:                     [dynamic]Group_Record(State),
 	static_mounts:              [dynamic]Static_Mount,
 	mw_items:                   [dynamic]Mw_Item(State),
-	mw_parts:                   [dynamic][]Middleware(State), // The parts of every, except and some.
 	global_ids:                 [dynamic]int,
 	error_handler:              proc(c: ^Ctx(State), err: Http_Error) -> Res,
 	not_found_handler:          proc(c: ^Ctx(State)) -> Res,

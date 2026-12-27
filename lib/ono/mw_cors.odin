@@ -106,7 +106,11 @@ cors_mode :: proc(d: ^Cors_Data, cfg: Cors_Config, env: ^Prepare_Env) -> string 
 			return "out of memory"
 		}
 		for text, i in cfg.allow_origins {
-			entry, problem := cors_origin(text)
+			kept, cerr := strings.clone(text, env.allocator)
+			if cerr != nil {
+				return "out of memory"
+			}
+			entry, problem := cors_origin(kept)
 			if len(problem) > 0 {
 				return problem
 			}

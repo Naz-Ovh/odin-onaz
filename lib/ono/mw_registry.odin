@@ -24,7 +24,7 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 	case proc(c: ^Ctx(S)) -> Res:
 		return mw_add_plain(root, out, v)
 	case Compose(S):
-		return compose_prepare(root, v, env, out)
+		return compose_add(root, v, out)
 	case Cors_Config:
 		return mw_add(root, out, "cors", cors_run, cors_prepare(v, env))
 	case Language_Config:

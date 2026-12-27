@@ -108,16 +108,15 @@ routes_compile :: proc(root: ^App($S), routes: ^[dynamic]Route_Record(S)) -> boo
 	return ok
 }
 
-// app_compile prepares the middleware once, then flattens global, group and per-route middleware into
-// one contiguous slice per route and builds the fallback chains.
+// app_compile flattens global, group and per-route middleware into one contiguous slice per route
+// and builds the fallback chains.
 app_compile :: proc(a: ^App($S)) {
 	root := app_root(a)
 	if root == nil {
 		return
 	}
 	chains_destroy(root, root.allocator)
-	ok := mw_prepare_all(root)
-	ok = mounts_prepare(root) && ok
+	ok := mounts_prepare(root)
 	ok = routes_compile(root, &root.routes) && ok
 	for &host in root.hosts {
 		ok = routes_compile(root, &host.routes) && ok

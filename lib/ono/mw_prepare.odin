@@ -1,6 +1,7 @@
 package ono
 
 import "core:mem"
+import "core:strings"
 import vmem "core:mem/virtual"
 
 // PREP_BLOCK_BYTES is the size of one block of the arena that holds prepared data.
@@ -8,7 +9,8 @@ import vmem "core:mem/virtual"
 PREP_BLOCK_BYTES :: 64 * 1024
 
 // Prepare_Env is what a prepare procedure gets: where to put its data and the options of the app.
-// The allocator is an arena that app_compile frees as a whole, so a prepare procedure never frees.
+// The allocator is an arena that lives as long as the app, so a prepare procedure never frees.
+// Settings may point into the stack of the caller, so it copies each slice and text that it keeps.
 Prepare_Env :: struct {
 	allocator: mem.Allocator,
 	options:   ^App_Options,
@@ -63,33 +65,61 @@ mw_add_plain :: proc(root: ^App($S), out: ^[dynamic]Chain_Entry(S), plain: proc(
 	return true
 }
 
-// mw_prepare_all prepares every registered middleware once and builds the request environment.
-// The old prepared data is freed first, so start may be called again. It returns false on a problem.
+// prepare_env returns the place for prepared data. The arena is made with the first middleware.
 @(private)
-mw_prepare_all :: proc(root: ^App($S)) -> bool {
-	if root._prep_ready {
-		vmem.arena_destroy(&root._prep)
-		root._prep = {}
-		root._prep_ready = false
+prepare_env :: proc(root: ^App($S)) -> (env: Prepare_Env, ok: bool) {
+	if !root._prep_ready {
+		if err := vmem.arena_init_growing(&root._prep, PREP_BLOCK_BYTES); err != nil {
+			app_note(root, "middleware", "settings", "out of memory")
+			return {}, false
+		}
+		root._prep_ready = true
 	}
-	if err := vmem.arena_init_growing(&root._prep, PREP_BLOCK_BYTES); err != nil {
-		return false
+	return Prepare_Env{allocator = vmem.arena_allocator(&root._prep), options = &root.options}, true
+}
+
+// clone_texts copies a list of texts, so that settings may come from the stack of the caller.
+@(private)
+clone_texts :: proc(list: []string, allocator: mem.Allocator) -> (copied: []string, ok: bool) {
+	if len(list) == 0 {
+		return nil, true
 	}
-	root._prep_ready = true
-	alloc := vmem.arena_allocator(&root._prep)
-	env := Prepare_Env{allocator = alloc, options = &root.options}
-	ok := true
+	out, err := make([]string, len(list), allocator)
+	if err != nil {
+		return nil, false
+	}
+	for text, i in list {
+		if out[i], err = strings.clone(text, allocator); err != nil {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+// options_prepare copies the lists in the options of a new app and builds its request environment.
+@(private)
+options_prepare :: proc(root: ^App($S)) {
+	root._env.proxy_header = DEFAULT_PROXY_HEADER
+	o := &root.options
+	if len(o.trusted_proxies) == 0 && len(o.proxy_header) == 0 && len(o.cors.allow_origins) == 0 {
+		return
+	}
+	env, ok := prepare_env(root)
+	if !ok {
+		return
+	}
+	proxies, ok_proxies := clone_texts(o.trusted_proxies, env.allocator)
+	origins, ok_origins := clone_texts(o.cors.allow_origins, env.allocator)
+	header, err := strings.clone(o.proxy_header, env.allocator)
+	if !ok_proxies || !ok_origins || err != nil {
+		app_note(root, "App_Options", "lists", "out of memory")
+		return
+	}
+	o.trusted_proxies, o.cors.allow_origins, o.proxy_header = proxies, origins, header
 	problem: string
-	if root._env, problem = env_prepare(root.options, alloc); len(problem) > 0 {
+	if root._env, problem = env_prepare(root.options, env.allocator); len(problem) > 0 {
 		app_note(root, "App_Options", "trusted_proxies and proxy_header", problem)
-		ok = false
 	}
-	for &item in root.mw_items {
-		list := make([dynamic]Chain_Entry(S), 0, 2, alloc)
-		ok = mw_prepare_one(root, item.mw, &env, &list) && ok
-		item.entries = list[:]
-	}
-	return ok
 }
 
 // mw_is_nil tells if a registered value is nothing: a nil union or a nil procedure.
@@ -104,13 +134,17 @@ mw_is_nil :: proc(mw: Middleware($S)) -> bool {
 	return false
 }
 
-// mw_register keeps a middleware in the app and returns its index.
+// mw_register checks and prepares a middleware, keeps it in the app and returns its index. This happens
+// at once and not at startup, because the settings may live on the stack of the caller.
 @(private)
 mw_register :: proc(root: ^App($S), mw: Middleware(S)) -> (id: int, ok: bool) {
 	if mw_is_nil(mw) {
 		return 0, false
 	}
-	if _, err := append(&root.mw_items, Mw_Item(S){mw = mw}); err != nil {
+	env := prepare_env(root) or_return
+	list := make([dynamic]Chain_Entry(S), 0, 2, env.allocator)
+	mw_prepare_one(root, mw, &env, &list) or_return
+	if _, err := append(&root.mw_items, Mw_Item(S){entries = list[:]}); err != nil {
 		app_note(root, "middleware", "registration", "out of memory")
 		return 0, false
 	}
@@ -131,14 +165,9 @@ mw_register_all :: proc(root: ^App($S), ids: ^[dynamic]int, mws: []Middleware(S)
 	}
 }
 
-// mw_items_destroy frees the registered middleware, the parts of combinations and the prepared data.
+// mw_items_destroy frees the registered middleware and all prepared data.
 @(private)
-mw_items_destroy :: proc(root: ^App($S), allocator: mem.Allocator) {
-	for parts in root.mw_parts {
-		delete(parts, allocator)
-	}
-	delete(root.mw_parts)
-	root.mw_parts = nil
+mw_items_destroy :: proc(root: ^App($S)) {
 	delete(root.mw_items)
 	root.mw_items = nil
 	if root._prep_ready {
