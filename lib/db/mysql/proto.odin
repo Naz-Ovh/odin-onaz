@@ -26,6 +26,7 @@ Client_Config :: struct {
 	allow_load_data_local: bool,
 	connect_attrs:       []Connect_Attr,
 	tls_config:          tls.Client_Config,
+	timeout_ms:          i64, // blocking driver: longest wait for one socket read or write; 0 waits forever
 }
 
 // Event_Kind identifies what core_feed produced.

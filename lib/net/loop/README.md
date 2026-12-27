@@ -45,14 +45,19 @@ creation, the example announces the change and uses `echo_pair` and
   Keep the loop at a stable address and do not copy it. Call `loop_destroy`
   outside callbacks after all producers finish. Destruction drops remaining
   work and releases resources without invoking application callbacks.
+- Set `Loop.on_sweep` and `sweep_data` to run cold work, such as returning unused
+  memory, at the end of each 4-second timeout sweep. It adds no wakeup.
 - Set `Loop.pre`, `post` and `user_data` for iteration hooks. `loop_run` blocks
-  until no sockets or deferred callbacks remain, or `loop_stop` ends the batch.
+  until no sockets, deferred callbacks, posts or running timers remain, or
+  `loop_stop` ends the batch.
   A subsequent run can resume. `loop_run_once` takes milliseconds, with -1
   meaning indefinite. It also works without live sockets. Runs cannot nest.
-- Only `loop_wakeup` and `loop_defer` may cross threads. Wakeups coalesce.
-  Deferred jobs run in FIFO order on the owner. The bounded queue holds 256
-  jobs and returns `.Capacity` when full. The producer owns its data through
-  execution. Defer a callback that calls `loop_stop` to stop from another thread.
+- Only `loop_wakeup`, `loop_defer` and `loop_post` may cross threads. Wakeups
+  coalesce. Deferred jobs run in FIFO order on the owner. The bounded queue
+  holds 256 jobs and returns `.Capacity` when full. The producer owns its data
+  through execution. Defer a callback that calls `loop_stop` to stop from
+  another thread. For an answer that must never be refused, use `loop_post`
+  (see "Timers and posts").
 - Keep each `Context` immutable and alive through post. Use `listen` with
   optional reuse_port, `local_port` to read an ephemeral port, and `connect`
   with a resolved IPv4 or IPv6 `net.Endpoint`. Setup errors return directly.
@@ -65,6 +70,18 @@ creation, the example announces the change and uses `echo_pair` and
   POSIX Unix sockets. Unix sockets skip TCP options and use the local write
   path; on Windows and unsupported platforms these calls return
   `.Unsupported`.
+- A listener never ends the loop because the loop is busy. When every slot is
+  in use, or the system has no file handles or kernel memory left (`EMFILE`,
+  `ENFILE`, `ENOBUFS`, `ENOMEM`), the listener pauses: it is not watched, and
+  waiting clients stay in the kernel queue. None is accepted and then dropped.
+  It resumes when a slot is freed, or at the next 4-second sweep. A paused
+  loop costs no CPU beyond that sweep. An error that belongs to one incoming
+  connection (aborted, protocol or network errors) skips that connection. An
+  error of the listener itself still ends the loop. Cost: one `u32` per loop.
+- `unix_open(path, mode)` returns a `Unix_Listener`: a listening socket that
+  no loop owns, plus the identity of its file. `listen_shared(loop, ctx, &u)`
+  accepts from it, `unix_unlink` removes the file, and `unix_close` removes the
+  file and closes the socket. See "Shared Unix listeners".
 - `socket_pair` creates two connected AF_UNIX stream sockets on the same
   loop. Both get asynchronous `on_open` callbacks and use the same epoll
   dispatch, receive buffer, bounded queue, deadlines and close handling.
@@ -76,6 +93,22 @@ creation, the example announces the change and uses `echo_pair` and
   handle. `close` invalidates the handle before `on_close`. Extension data
   survives that callback and the remainder of dispatch. Closed records return
   to the free list after post. Outside dispatch reclamation follows on_close.
+- `rebind(l, s, ctx)` gives an open socket to another context (from `rebind.odin`):
+  events go to `ctx`, the extension is cleared to `ctx.ext_size` bytes, deadlines are
+  off, queued output stays. The old owner must not touch the extension afterwards.
+  A socket paused by `pause_read` is refused (`.Invalid`): call `resume_read` first.
+  `can_rebind` checks without changing anything and `context_of` returns the
+  context of a live socket. The HTTP server uses it to hand a connection to the
+  WebSocket server (`response_take_over`).
+- `pause_read(l, s)` stops reading from an open socket and `resume_read(l, s)` reads
+  again (from `read_pause.odin`). Writes, deadlines and close keep working. The bytes
+  stay in the kernel, so a slow receiver slows the sender. The `on_data` call that is
+  running is not cut short. A peer that closes during the pause loses nothing: after the
+  resume the waiting bytes arrive, then `on_end`. It sets `ended`, so the backends need no
+  extra check. On Linux a paused socket with nothing to write leaves epoll (epoll reports a
+  hang-up even with no interest), so the loop sleeps; a write that must wait puts it back.
+  On Windows a reset on a paused socket closes it, as the reset has dropped the bytes.
+  `ext_capacity(l)` returns the extension bytes of each socket.
 - `on_data` receives a mutable borrow of the loop's 512 KiB receive buffer with
   32 bytes of padding on both sides. The buffer is allocated with the loop
   allocator on the first receive, independently of the cork buffer. If that
@@ -121,6 +154,114 @@ creation, the example announces the change and uses `echo_pair` and
   write). The stride is
   the aligned header plus the aligned extension reservation. Include spare
   slots when budgeting. Allocator bookkeeping and kernel buffers are separate.
+
+## Timers and posts
+
+### Timers
+
+`Timer` is a struct the caller owns and keeps at a fixed address while it runs.
+The zero value is not running. Set `run` (and `data`), then call
+`timer_start(&l, &t, after_ms)`. Call it again to move a running timer.
+`timer_stop` cancels it and does nothing for a timer that is not running.
+`timer_active` tells whether it runs. These calls are for the owner thread only;
+from another thread `timer_start` returns `.Invalid`.
+
+- A timer never fires early and fires at most a few milliseconds late on an idle
+  loop (measured: about 1 ms). The time is rounded up to a whole millisecond.
+- The loop sleeps exactly until the next timer. It does not poll and has no
+  regular wakeup for timers. A timer far away costs a few wakeups on the way
+  (one for each level of the wheel it has to move down), not one per second.
+- The store is a timing wheel with 1 ms ticks: four levels of 64 slots and one
+  overflow list for timers more than about 4.6 hours away. Start and stop link
+  or unlink one record and set or clear one bit, no matter how many timers run.
+  Measured with 10,000 running timers: stop 4 ns, start 32 ns, and 20 to 25 ns
+  of the start is the clock.
+- `run` may start or stop any timer, also its own, and may close sockets.
+  The timer is no longer running when `run` starts, so `run` can start it again.
+  Timers with the same due millisecond run in no fixed order.
+- **A running timer keeps `loop_run` alive.** `loop_run` ends when no sockets,
+  queued jobs, waiting posts and running timers are left. A timer is work that
+  is still to do, like a queued job. Stop the timers that are no longer needed
+  when their socket closes, or the loop waits for them.
+- `after_ms` is 0 to `MAX_TIMER_MS` (2^40, about 35 years). Other values return
+  `.Invalid`. A time of 0 runs at the next loop turn.
+- `loop_stop` leaves the timers running; `loop_run` can resume. `loop_destroy`
+  forgets every running timer without calling it, so afterwards `timer_active`
+  is false for all of them and `timer_stop` is safe.
+- A loop without timers pays one compare for each turn of the loop.
+
+### Posts
+
+`Post` is a struct the caller owns and keeps alive until its `run` has been
+called. `loop_post(&l, &p)` may be called from any thread, also from a thread
+that belongs to another loop, and queues `p` to run on the loop's thread.
+It is a list link: it never allocates and is never refused for lack of room.
+That is the difference from `loop_defer`, whose queue holds 256 jobs.
+
+- Posts of one thread run in the order that thread posted them.
+- Only the post that finds the list empty wakes the loop. A burst of 1,000
+  posts costs one wake (tested). Measured: 22 ns for a post from another thread.
+- The loop runs the posts that wait when it starts a batch. A post that runs
+  and posts again is run in the next turn, after the sockets and timers had
+  their turn, so a chain of posts cannot starve them.
+- Waiting posts keep `loop_run` alive, like queued jobs.
+- Memory order: a poster links its post with a compare-and-swap with Release
+  order, and the loop takes the whole list with one Acquire exchange. So the
+  loop sees every field of a post that it takes. The wake needs no order of its
+  own: the list is read after the wake is read.
+- If the wake fails, `loop_post` returns `.System` but the post stays queued.
+  It runs at the latest at the next 4-second sweep.
+- After `loop_destroy`, and before `loop_init`, `loop_post` returns `.Closed`
+  and queues nothing. A post that is queued when `loop_destroy` runs is dropped
+  without running. `loop_destroy` also waits for a poster that is just waking
+  the loop, so no descriptor is closed under it. Even so, join posting threads
+  first, or count what is still out, if you must free the posts.
+- `loop_stop` does not close the list. Posts wait and run when the loop runs
+  again.
+
+## Shared Unix listeners
+
+`unix_open` prepares the path in this order, while holding a `flock` on the
+socket's directory:
+
+1. A path that is not a socket (also a symlink) is kept, and the result is
+   `.Invalid`.
+2. A socket that accepts a connection, or whose backlog is full, is kept, and
+   the result is `.System`.
+3. A socket that refuses connections is a leftover, and is removed.
+4. The new socket is bound, gets `mode` with `chmod`, and only then listens. No
+   client can connect before the rights are right.
+
+`unix_unlink` and `unix_close` remove the file only if its device and inode are
+still the ones `unix_open` made.
+
+The lock stops two starts, or a start and a stop, from interleaving. It is
+waited for at most about one second, then the call returns `.System`. A
+directory that cannot be opened is used without a lock. On macOS a live
+listener with a full backlog also refuses connections, so it is taken for a
+leftover.
+
+The path is kept as given. After the process changes its working directory, a
+relative path no longer finds the file, and the file stays.
+
+`listen_shared` gives the loop its own descriptor of the same socket. On Linux
+(`UNIX_SHARED`) it registers with `EPOLLEXCLUSIVE`, so one connection wakes one
+loop. The kernel chooses that loop, and the spread is uneven: a loop busy in a
+callback is passed over, but among idle loops some are picked far more often.
+On macOS, share one listener with one loop only. Windows returns
+`.Unsupported` from `unix_open`.
+
+Close a shared listener early with `close_shared`, not `close`. `loop_destroy`
+needs no special call.
+
+## Closing a listener without resetting clients
+
+Closing a listener resets every client that waits in its kernel queue.
+`drain_listener(l, s)` takes them first: it accepts until the queue is empty
+(each client gets `on_open` as usual), then closes the listener the way
+`close_shared` does, so it works for TCP and shared Unix listeners. A client the
+loop has no room for is still reset, and a paused listener is only closed. The
+first accept error is returned after the close.
 
 ## Backend and TLS boundary
 
@@ -173,7 +314,10 @@ post a nil-overlapped packet with `PostQueuedCompletionStatus`, coalesced
 under a mutex. Destruction closes every socket, then drains the port until
 no poll request is in flight before freeing the groups, AFD handles, port and
 the `WSAStartup` reference. Windows has no Unix socket backend here:
-`listen_unix` and `connect_unix` return `.Unsupported`.
+`listen_unix`, `connect_unix` and `unix_open` return `.Unsupported`.
+
+IPv6 listeners clear `IPV6_V6ONLY` on every backend, so `::` also accepts IPv4
+clients.
 
 Sockets are `WSASocketW` with `WSA_FLAG_OVERLAPPED`, set nonblocking with
 `ioctlsocket` `FIONBIO` and `TCP_NODELAY`. Listeners always take
@@ -245,7 +389,12 @@ FreeBSD `SO_NOSIGPIPE` value.
 | File | Purpose |
 | --- | --- |
 | loop.odin | Ownership, hooks, deferred jobs and lifecycle |
+| timer.odin | `Timer` and the timing wheel behind it |
+| post.odin | `Post` and the lock-free list behind `loop_post` |
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
+| accept.odin | Accepting, pausing and resuming a listener, and `drain_listener` |
+| shared.odin | Unix listeners that several loops can accept from |
+| backend_linux_shared.odin, backend_darwin_shared.odin | Socket file rules, directory lock and listener sharing |
 | events.odin | Listen, connect, callbacks and deadline sweep |
 | write.odin | Bounded queue, cork, draining and shutdown |
 | sendfile.odin | Zero-copy file-to-socket streaming and TCP cork API |
@@ -258,7 +407,10 @@ FreeBSD `SO_NOSIGPIPE` value.
 | ffi_darwin.odin | Darwin socket option constants and integer setsockopt helper |
 | unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
-| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
+| rebind.odin | `rebind`, `can_rebind`, `context_of`: hand a socket to another context |
+| read_pause.odin, read_pause_test.odin | `pause_read`, `resume_read`, `ext_capacity` and their tests |
+| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin, shared_linux_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
+| timer_test.odin, post_test.odin, post_linux_test.odin, stress_test.odin | Timers against a model, posts from many threads, and a stress test with four loops and a work pool |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |
 
 ## Verification
@@ -286,11 +438,12 @@ raises the soft nofile limit when needed. For idle memory it measures the
 difference between median-of-five smaps_rollup RSS readings before setup and
 with 10,000 connections held in one process. Both ends are counted. The idle
 contexts use zero extension and queue bytes. Linux amd64 layout is 64 bytes
-per record and 16,768 fixed bytes before shared buffers. The receive and cork
+per record and 18,904 fixed bytes before shared buffers (`size_of(Loop)`; the
+timer wheel and post list added 2,120 of them). The receive and cork
 buffers add 524,352 and 16,384 bytes only once allocated. With 20,001 slots
-and idle connections this is 1,296,832 bytes or 64.84 bytes per connected
+and idle connections this is 1,298,968 bytes or 64.95 bytes per connected
 endpoint including the loop and one reserved listener slot; with both buffers
-live it is 1,837,568 bytes. This is reserved storage. Untouched pages may not
+live it is 1,839,704 bytes. This is reserved storage. Untouched pages may not
 be resident.
 Use the benchmark output for measured RSS and check its transport label.
 Throughput counts verified round trips of 64 or 4096 bytes at 1, 100 and 1000

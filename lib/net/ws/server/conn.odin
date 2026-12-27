@@ -66,14 +66,11 @@ conn_close_timeout :: #force_inline proc(c: ^Conn) -> int {
 EMPTY_HANDLERS: Handlers
 
 // conn_handlers returns the live handler table for c: the server's
-// options table for server connections, or the connection's own copy
-// (inside Conn_Ext) for clients.
+// options table or one given to adopt for server connections, or the
+// connection's own copy (inside Conn_Ext) for clients.
 conn_handlers :: #force_inline proc(c: ^Conn) -> ^Handlers {
-	if c.server != nil {
-		return &c.server.opts.handlers
-	}
-	if c.ext != nil {
-		return &c.ext.handlers
+	if c.handlers != nil {
+		return c.handlers
 	}
 	return &EMPTY_HANDLERS
 }
@@ -111,7 +108,7 @@ ensure_codec :: proc(c: ^Conn) -> bool {
 	}
 	max_message := c.ext.max_payload
 	if c.server != nil {
-		max_message = c.server.opts.max_payload
+		max_message = c.max_payload
 	}
 	copts := wc.Options{max_message = max_message}
 	if cerr := wc.codec_init(&e.codec, c.role, copts, e.allocator); cerr != .None {
@@ -128,6 +125,9 @@ release_ext :: proc(c: ^Conn) {
 		return
 	}
 	a := e.allocator
+	if c.handlers == &e.handlers {
+		c.handlers = nil
+	}
 	if e.codec_initialized {
 		wc.codec_destroy(&e.codec)
 	}
@@ -386,17 +386,11 @@ hook_open_server :: proc(l: ^loop.Loop, s: loop.Socket) {
 		loop.close(l, s)
 		return
 	}
-	nc := new_conn(l, s, srv.allocator)
+	nc := new_server_conn(srv, l, s)
 	if nc == nil {
 		loop.close(l, s)
 		return
 	}
-	nc.server = srv
-	nc.role = .Server
-	nc.bp_limit = srv.opts.max_backpressure
-	nc.close_on_bp = srv.opts.close_on_backpressure_limit
-	nc.idle_secs = srv.opts.idle_timeout_secs
-	nc.ping_on_idle = srv.opts.ping_on_idle
 	if !store_conn(l, s, nc) {
 		free_conn(nc)
 		loop.close(l, s)
@@ -511,6 +505,23 @@ new_conn :: proc(l: ^loop.Loop, s: loop.Socket, allocator: runtime.Allocator) ->
 	}
 	c^ = Conn{loop_ptr = l, sock = s, state = .Handshake}
 	return c
+}
+
+// new_server_conn allocates the Conn of a server socket in handshake state, with the server's settings.
+new_server_conn :: proc(srv: ^Server, l: ^loop.Loop, s: loop.Socket) -> ^Conn {
+	nc := new_conn(l, s, srv.allocator)
+	if nc == nil {
+		return nil
+	}
+	nc.server = srv
+	nc.role = .Server
+	nc.handlers = &srv.opts.handlers
+	nc.max_payload = srv.opts.max_payload
+	nc.bp_limit = srv.opts.max_backpressure
+	nc.close_on_bp = srv.opts.close_on_backpressure_limit
+	nc.idle_secs = srv.opts.idle_timeout_secs
+	nc.ping_on_idle = srv.opts.ping_on_idle
+	return nc
 }
 
 free_conn :: proc(c: ^Conn) {

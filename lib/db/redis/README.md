@@ -32,6 +32,8 @@ pool.odin (lock-free fixed-slot LIFO connection pool policy)
   stack, FIFO waiters, generational handles, lifetime jitter, idle/lifetime
   sweep and reserve slots. All time is passed as `now_ms: i64`; checkout and
   return allocate nothing.
+- `socket_blocking.odin`: the blocking driver's socket reads and writes,
+  `timeout_ms` and dead connections.
 - `driver_blocking.odin`: thin blocking `Conn` over 16 KiB read and 4 KiB
   write buffers (grow and shrink back) with TLS 1.3 support through
   `onaz:crypto/tls`. Startup authenticates, sends `HELLO 3` when requested
@@ -74,5 +76,10 @@ if err := r.set(&c, "key", "value"); err == .None {
   parser tape itself borrows the input slice until the next parse call.
 - Blocking TLS 1.3 supports `Connect_Options.quantum_safe` for
   X25519MLKEM768, with per-handshake state allocation and cleanup.
-- `timeout_ms` is stored on connections; the blocking and async loop
-  transports currently do not arm OS socket timeouts.
+- `Connect_Options.timeout_ms` is the longest wait for one socket read or
+  write of the blocking driver, from the open TCP connection on (TLS and login
+  included, dialing excluded). `0`, the default, waits forever; a negative value
+  is `.Invalid_Argument`. The async loop driver does not use it.
+- After `.Timeout` the socket is closed, so a late reply is never read. Later
+  calls return `.Closed`; call `close` as usual. The pool does no I/O: when
+  `c.socket_open` is false, `pool_discard` the handle instead of releasing it.

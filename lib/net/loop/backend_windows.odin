@@ -144,7 +144,10 @@ win_poll_for :: proc(l: ^Loop, s: Socket) -> (r: ^Win_Poll, err: Error) {
 win_arm :: proc(l: ^Loop, r: ^Win_Poll, p: ^Slot) -> Error {
 	mask: u32 = AFD_LOCAL_CLOSE | AFD_ABORT | AFD_CONNECT_FAIL
 	if p.kind == .Listener {
-		mask |= AFD_ACCEPT
+		// A paused listener is ended: it asks for no accept.
+		if !p.ended {
+			mask |= AFD_ACCEPT
+		}
 	} else if want_read(l, p) {
 		mask |= AFD_RECEIVE | AFD_DISCONNECT
 	}
@@ -187,6 +190,19 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> (err: Error) 
 	return win_arm(l, r, p)
 }
 
+// backend_pause stops the events of a listener, which is marked ended: it asks for no accept.
+// A poll that is already waiting may still complete once. Dispatch then ignores it.
+@(require_results)
+backend_pause :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return backend_watch(l, s, p, false)
+}
+
+// backend_resume watches a paused listener again; the caller has cleared ended.
+@(require_results)
+backend_resume :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	return backend_watch(l, s, p, false)
+}
+
 @(require_results)
 win_complete :: proc(l: ^Loop, r: ^Win_Poll) -> Error {
 	b := &l.backend
@@ -219,6 +235,11 @@ win_complete :: proc(l: ^Loop, r: ^Win_Poll) -> Error {
 	return result
 }
 
+// backend_now reads the monotonic clock in nanoseconds.
+backend_now :: proc "contextless" () -> i64 {
+	return i64(time.tick_diff(time.Tick{}, time.tick_now()))
+}
+
 SWEEP_INTERVAL :: 4 * time.Second
 
 @(require_results)
@@ -239,11 +260,12 @@ backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
 	// A busy port may never time out. Advance by whole periods even then,
 	// preserving the fractional remainder across long pauses and callbacks.
 	ticks := time.tick_since(b.last_tick) / SWEEP_INTERVAL
+	swept := Error.None
 	if ticks > 0 {
 		b.last_tick = time.tick_add(b.last_tick, ticks * SWEEP_INTERVAL)
-		sweep(l, u64(ticks))
+		swept = sweep(l, u64(ticks))
 	}
-	result := Error.None
+	result := swept
 	for event in b.events[:n] {
 		if event.lpOverlapped == nil {
 			sync.mutex_lock(&b.wake_lock)

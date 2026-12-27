@@ -95,6 +95,8 @@ structs; `v.parse_json` / `v.parse_kv` parse and bind in one pass.
   the release sweep below (first parallel row where multicore wins is 128 items
   for all three batch ops).
 
+* **JSON Schema export:** `onaz:valo/schema_export` writes these rules as a JSON Schema (draft 2020-12) and lists what a schema cannot say.
+
 ## Measured release benchmark
 
 `tools/bench_valo` on Linux amd64, Intel Core i3-10100 @ 3.60 GHz (4 cores / 8

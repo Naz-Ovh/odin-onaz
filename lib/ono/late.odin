@@ -1,0 +1,518 @@
+package ono
+
+import "base:runtime"
+import "core:sync"
+import "onaz:net/loop"
+
+// DEFAULT_LATE_TIMEOUT_SECONDS is the time a late answer may wait when App_Options leaves it 0.
+DEFAULT_LATE_TIMEOUT_SECONDS :: 30
+
+// DEFAULT_MAX_LATE is the number of waiting late answers per loop when App_Options leaves it 0.
+DEFAULT_MAX_LATE :: 10_000
+
+// Late names one waiting answer. It may be copied and used from any thread while the app lives.
+Late :: struct($State: typeid) {
+	loop:       ^Late_Loop,
+	slot:       u32,
+	generation: u64,
+}
+
+// later is what a handler returns after defer_reply: the answer will come through late_run or the time limit.
+later :: proc() -> Res {
+	return Later{}
+}
+
+// defer_reply reserves a late answer for this request. timeout_seconds 0 takes
+// App_Options.late_timeout_seconds; a negative value or a full loop returns false.
+defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bool) {
+	if c == nil || c._loops == nil || c._loops.late_loop == nil || timeout_seconds < 0 {
+		return {}, false
+	}
+	ll := c._loops.late_loop
+	if !ll.active {
+		return {}, false
+	}
+	if ll.current_slot == nil && c._cursor == 0 {
+		return {}, false // Only while the chain or a late_run procedure runs.
+	}
+	ms := late_timeout_ms(ll.options, timeout_seconds)
+	if ms <= 0 {
+		return {}, false
+	}
+	if raw := ll.current_slot; raw != nil {
+		slot := cast(^Late_Slot)raw
+		if slot.ctrl == ll && !slot.landed && slot.state == .Waiting {
+			return Late(S){loop = ll, slot = u32(slot.index), generation = slot.generation}, true
+		}
+		if slot.ctrl == ll && slot.landed {
+			sync.mutex_lock(&ll.mu)
+			if slot.state != .Running || !ll.active {
+				sync.mutex_unlock(&ll.mu)
+				return {}, false
+			}
+			slot.generation = late_next_generation_locked(ll)
+			slot.state = .Waiting
+			slot.cancelled = false
+			slot.aborted = false
+			slot.after_armed = false
+			slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
+			slot.saved_cursor = c._cursor
+			slot.saved_frame = rawptr(c._frame)
+			gen := slot.generation
+			sync.mutex_unlock(&ll.mu)
+			if !late_arm_timer_s(c, slot, ms) {
+				sync.mutex_lock(&ll.mu)
+				if slot.state == .Waiting {
+					slot.state = .Running
+				}
+				sync.mutex_unlock(&ll.mu)
+				return {}, false
+			}
+			return Late(S){loop = ll, slot = u32(slot.index), generation = gen}, true
+		}
+	}
+	max_late := 0
+	if ll.options != nil {
+		max_late = ll.options.max_late
+	}
+	slot := late_slot_acquire(ll, max_late)
+	if slot == nil {
+		return {}, false
+	}
+	slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
+	slot.saved_cursor = c._cursor
+	slot.saved_frame = rawptr(c._frame)
+	if !late_copy_head(c, slot) {
+		late_slot_release(slot)
+		return {}, false
+	}
+	ll.current_slot = rawptr(slot)
+	if !late_arm_timer_s(c, slot, ms) {
+		ll.current_slot = nil
+		late_slot_release(slot)
+		return {}, false
+	}
+	return Late(S){loop = ll, slot = u32(slot.index), generation = slot.generation}, true
+}
+
+// late_timeout_ms turns the setting into timer milliseconds and applies the default.
+@(private)
+late_timeout_ms :: proc(options: ^App_Options, timeout_seconds: int) -> i64 {
+	seconds := timeout_seconds
+	if seconds == 0 {
+		if options != nil && options.late_timeout_seconds > 0 {
+			seconds = options.late_timeout_seconds
+		} else {
+			seconds = DEFAULT_LATE_TIMEOUT_SECONDS
+		}
+	}
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds > int(loop.MAX_TIMER_MS / 1000) {
+		return loop.MAX_TIMER_MS
+	}
+	return i64(seconds) * 1000
+}
+
+// late_arm_timer_s starts the time limit of one reserved slot on the loop thread.
+@(private)
+late_arm_timer_s :: proc(c: ^Ctx($S), slot: ^Late_Slot, ms: i64) -> bool {
+	lp := &c.raw_server.lp
+	slot.timer.data = slot
+	slot.timer.run = proc(l: ^loop.Loop, t: ^loop.Timer) {
+		_ = l
+		late_timeout_slot(cast(^Late_Slot)t.data, S)
+	}
+	if loop.timer_start(lp, &slot.timer, ms) != .None {
+		slot.timer.run = nil
+		slot.timer.data = nil
+		return false
+	}
+	return true
+}
+
+// late_timeout_slot answers with 504 through the error handler and hooks when the limit passes.
+@(private)
+late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
+	if slot == nil {
+		return
+	}
+	ll := slot.ctrl
+	sync.mutex_lock(&ll.mu)
+	if slot.state != .Waiting {
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
+	slot.state = .Running
+	after := slot.after_armed
+	slot.after_armed = false
+	aborted := slot.aborted
+	cancelled := slot.cancelled
+	sync.mutex_unlock(&ll.mu)
+	ll.current_slot = nil
+	if after && ll.lp != nil && loop.timer_active(&slot.after_timer) {
+		loop.timer_stop(ll.lp, &slot.after_timer)
+	}
+	if cancelled {
+		late_slot_release(slot)
+		return
+	}
+	if aborted {
+		late_detach_req(slot)
+		if slot.landed {
+			hooks_finish(&slot.ctx.request, 503 if slot.stopped else 499, 0)
+		}
+		late_slot_release(slot)
+		return
+	}
+	late_detach_req(slot)
+	c := cast(^Ctx(S))&slot.ctx
+	c._cursor = 0
+	late_finish_ctx(slot, c, Http_Error{status = 504, message = "Gateway Timeout"})
+	late_slot_release(slot)
+}
+
+// late_run runs run once on the loop of the request with the moved context. Its result is the
+// answer. It posts and never runs inside the caller, also when called on the loop thread.
+late_run :: proc(late: Late($S), run: proc(c: ^Ctx(S), data: rawptr) -> Res, data: rawptr = nil) -> bool {
+	if late.loop == nil || run == nil {
+		return false
+	}
+	ll := late.loop
+	sync.mutex_lock(&ll.mu)
+	if !ll.active || ll.lp == nil {
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
+	if slot == nil || slot.state != .Waiting || slot.after_armed {
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	slot.run_proc = transmute(Late_Run_Proc)run
+	slot.run_data = data
+	slot.state = .Posted
+	slot.post.data = slot
+	slot.post.run = proc(l: ^loop.Loop, p: ^loop.Post) {
+		_ = l
+		late_post_slot(cast(^Late_Slot)p.data, S)
+	}
+	err := loop.loop_post(ll.lp, &slot.post)
+	if err == .Closed || err == .Invalid {
+		slot.state = .Waiting
+		slot.run_proc = nil
+		slot.run_data = nil
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	sync.mutex_unlock(&ll.mu)
+	return true
+}
+
+// late_run_after runs run once on the loop after milliseconds. Loop thread only.
+late_run_after :: proc(late: Late($S), milliseconds: int, run: proc(c: ^Ctx(S), data: rawptr) -> Res, data: rawptr = nil) -> bool {
+	if late.loop == nil || run == nil || milliseconds < 0 || i64(milliseconds) > loop.MAX_TIMER_MS {
+		return false
+	}
+	ll := late.loop
+	sync.mutex_lock(&ll.mu)
+	if !ll.active || ll.lp == nil {
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
+	if slot == nil || slot.state != .Waiting || slot.after_armed {
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	slot.run_proc = transmute(Late_Run_Proc)run
+	slot.run_data = data
+	slot.after_armed = true
+	sync.mutex_unlock(&ll.mu)
+	slot.after_timer.data = slot
+	slot.after_timer.run = proc(l: ^loop.Loop, t: ^loop.Timer) {
+		_ = l
+		late_after_fired(cast(^Late_Slot)t.data, S)
+	}
+	if loop.timer_start(ll.lp, &slot.after_timer, i64(milliseconds)) != .None {
+		sync.mutex_lock(&ll.mu)
+		if slot.after_armed && slot.run_proc == transmute(Late_Run_Proc)run {
+			slot.after_armed = false
+			slot.run_proc = nil
+			slot.run_data = nil
+		}
+		sync.mutex_unlock(&ll.mu)
+		slot.after_timer.run = nil
+		slot.after_timer.data = nil
+		return false
+	}
+	return true
+}
+
+// late_after_fired moves a scheduled late_run_after slot to the post path on the loop thread.
+@(private)
+late_after_fired :: proc(slot: ^Late_Slot, $S: typeid) {
+	ll := slot.ctrl
+	sync.mutex_lock(&ll.mu)
+	if slot.state != .Waiting || !slot.after_armed {
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
+	slot.after_armed = false
+	slot.state = .Posted
+	sync.mutex_unlock(&ll.mu)
+	late_post_slot(slot, S)
+}
+
+// late_post_slot runs the claimed late_run callback on the loop thread.
+@(private)
+late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
+	if slot == nil {
+		return
+	}
+	ll := slot.ctrl
+	if ll.lp != nil {
+		if loop.timer_active(&slot.timer) {
+			loop.timer_stop(ll.lp, &slot.timer)
+		}
+		// A late_run that came first also ends a late_run_after that still waits.
+		if loop.timer_active(&slot.after_timer) {
+			loop.timer_stop(ll.lp, &slot.after_timer)
+		}
+	}
+	sync.mutex_lock(&ll.mu)
+	if slot.state != .Posted {
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
+	cancelled := slot.cancelled
+	aborted := slot.aborted
+	slot.state = .Running
+	sync.mutex_unlock(&ll.mu)
+	if cancelled {
+		late_slot_release(slot)
+		return
+	}
+	if aborted {
+		if slot.landed {
+			hooks_finish(&slot.ctx.request, 503 if slot.stopped else 499, 0)
+		}
+		late_slot_release(slot)
+		return
+	}
+	c := cast(^Ctx(S))&slot.ctx
+	c._chain = transmute([]Chain_Entry(S))slot.saved_chain
+	c._cursor = slot.saved_cursor
+	c._frame = cast(^Some_Frame(S))slot.saved_frame
+	ll.current_slot = rawptr(slot)
+	run := transmute(proc(c: ^Ctx(S), data: rawptr) -> Res)slot.run_proc
+	res := run(c, slot.run_data)
+	ll.current_slot = nil
+	_, res_later := res.(Later)
+	keep_waiting := false
+	post_queued := false
+	stop_timer := false
+	sync.mutex_lock(&ll.mu)
+	state := slot.state
+	aborted = slot.aborted
+	stopped := slot.stopped
+	if res_later && (state == .Waiting || state == .Posted) {
+		if aborted && state == .Waiting {
+			slot.state = .Running
+			stop_timer = true
+			aborted = true
+		} else {
+			keep_waiting = true
+		}
+	} else if res_later {
+		res = Http_Error{status = 500, message = "deferred reply not prepared"}
+	} else if state == .Waiting {
+		slot.state = .Running
+		stop_timer = true
+	} else if state == .Posted {
+		slot.cancelled = true
+		post_queued = true
+		stop_timer = true
+	}
+	sync.mutex_unlock(&ll.mu)
+	if keep_waiting {
+		return
+	}
+	if stop_timer && ll.lp != nil && loop.timer_active(&slot.timer) {
+		loop.timer_stop(ll.lp, &slot.timer)
+	}
+	if aborted && !post_queued {
+		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+		late_slot_release(slot)
+		return
+	}
+	late_detach_req(slot)
+	c._cursor = 0
+	late_finish_ctx(slot, c, res)
+	if !post_queued {
+		late_slot_release(slot)
+	}
+}
+
+// late_gone tells from any thread if nobody waits for this answer any more.
+late_gone :: proc(late: Late($S)) -> bool {
+	if late.loop == nil {
+		return true
+	}
+	ll := late.loop
+	sync.mutex_lock(&ll.mu)
+	defer sync.mutex_unlock(&ll.mu)
+	if !ll.active {
+		return true
+	}
+	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
+	if slot == nil {
+		return true
+	}
+	return slot.cancelled || slot.aborted || slot.state == .Free
+}
+
+// late_ctx returns the moved context on the loop, or nil when the request has ended.
+late_ctx :: proc(late: Late($S)) -> ^Ctx(S) {
+	if late.loop == nil {
+		return nil
+	}
+	ll := late.loop
+	sync.mutex_lock(&ll.mu)
+	defer sync.mutex_unlock(&ll.mu)
+	if !ll.active {
+		return nil
+	}
+	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
+	if slot == nil || !slot.landed {
+		return nil
+	}
+	return cast(^Ctx(S))&slot.ctx
+}
+
+// late_request_waiting tells from a request on the loop if a deferred reply is active for it.
+@(private)
+late_request_waiting :: proc(r: ^Request) -> bool {
+	if r == nil || r._loops == nil || r._loops.late_loop == nil {
+		return false
+	}
+	return r._loops.late_loop.current_slot != nil
+}
+
+// late_finish_ctx sends the final answer through the error handler, on_answer and on_finish.
+@(private)
+late_finish_ctx :: proc(slot: ^Late_Slot, c: ^Ctx($S), outcome: Res) {
+	res := outcome
+	if e, is_err := res.(Http_Error); is_err {
+		if c._root != nil && c._root.error_handler != nil {
+			res = c._root.error_handler(c, e)
+		}
+		if e2, still := res.(Http_Error); still && slot.outer_error != nil {
+			res = slot.outer_error(slot, e2)
+		}
+	}
+	if c._hooks == nil {
+		_, _ = flush_outcome(c, res)
+		return
+	}
+	flush_with_hooks(c, &res)
+}
+
+// late_cancel_reserved drops a slot whose request was answered at once instead.
+@(private)
+late_cancel_reserved :: proc(ll: ^Late_Loop) -> bool {
+	if ll == nil || ll.current_slot == nil {
+		return false
+	}
+	slot := cast(^Late_Slot)ll.current_slot
+	ll.current_slot = nil
+	if slot.ctrl != ll {
+		return false
+	}
+	sync.mutex_lock(&ll.mu)
+	state := slot.state
+	if state == .Posted {
+		slot.cancelled = true
+		sync.mutex_unlock(&ll.mu)
+		if ll.lp != nil {
+			if loop.timer_active(&slot.timer) {
+				loop.timer_stop(ll.lp, &slot.timer)
+			}
+			if loop.timer_active(&slot.after_timer) {
+				loop.timer_stop(ll.lp, &slot.after_timer)
+			}
+		}
+		return true
+	}
+	if state != .Waiting {
+		sync.mutex_unlock(&ll.mu)
+		return false
+	}
+	slot.state = .Running
+	slot.after_armed = false
+	sync.mutex_unlock(&ll.mu)
+	if ll.lp != nil {
+		if loop.timer_active(&slot.timer) {
+			loop.timer_stop(ll.lp, &slot.timer)
+		}
+		if loop.timer_active(&slot.after_timer) {
+			loop.timer_stop(ll.lp, &slot.after_timer)
+		}
+	}
+	late_slot_release(slot)
+	return true
+}
+
+// late_on_abort ends a waiting late request because the client left. The loop calls it once.
+@(private)
+late_on_abort :: proc(slot: ^Late_Slot) {
+	if slot == nil || slot.ctrl == nil {
+		return
+	}
+	ll := slot.ctrl
+	sync.mutex_lock(&ll.mu)
+	state := slot.state
+	if state == .Free {
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
+	slot.raw_req = nil
+	if state == .Posted {
+		slot.aborted = true
+		slot.stopped = ll.stopping
+		sync.mutex_unlock(&ll.mu)
+		if ll.lp != nil {
+			if loop.timer_active(&slot.timer) {
+				loop.timer_stop(ll.lp, &slot.timer)
+			}
+			if loop.timer_active(&slot.after_timer) {
+				loop.timer_stop(ll.lp, &slot.after_timer)
+			}
+		}
+		return
+	}
+	if state == .Running {
+		slot.aborted = true
+		slot.stopped = ll.stopping
+		sync.mutex_unlock(&ll.mu)
+		return
+	}
+	slot.state = .Running
+	after := slot.after_armed
+	slot.after_armed = false
+	stopped := ll.stopping
+	sync.mutex_unlock(&ll.mu)
+	if ll.lp != nil {
+		if loop.timer_active(&slot.timer) {
+			loop.timer_stop(ll.lp, &slot.timer)
+		}
+		if after && loop.timer_active(&slot.after_timer) {
+			loop.timer_stop(ll.lp, &slot.after_timer)
+		}
+	}
+	if slot.landed && !slot.cancelled {
+		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+	}
+	late_slot_release(slot)
+}

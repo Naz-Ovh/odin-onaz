@@ -24,8 +24,14 @@ long_timeout :: proc(l: ^Loop, s: Socket, minutes: int) -> Error {
 	return .None
 }
 
-@(private = "package")
-sweep :: proc(l: ^Loop, ticks: u64) {
+// sweep also tries paused listeners again. Only that can fail, and it ends the loop.
+@(private = "package", require_results)
+sweep :: proc(l: ^Loop, ticks: u64) -> (err: Error) {
+	// A post whose wake failed is found here, so it waits 4 s at most.
+	run_posts(l)
+	if l.paused_top != 0 {
+		err = resume_listeners(l)
+	}
 	minutes := ticks / 15 + (l.phase + ticks % 15) / 15
 	l.phase = (l.phase + ticks % 15) % 15
 	limit := l.used
@@ -54,6 +60,10 @@ sweep :: proc(l: ^Loop, ticks: u64) {
 			p.queue = nil
 		}
 	}
+	if l.on_sweep != nil {
+		l.on_sweep(l, l.sweep_data)
+	}
+	return err
 }
 
 // listen opens a nonblocking listener. Port zero requests an ephemeral port.
@@ -132,22 +142,6 @@ local_port :: proc(l: ^Loop, s: Socket) -> (int, Error) {
 	return backend_port(p.fd)
 }
 
-@(private, require_results)
-accept_ready :: proc(l: ^Loop, listener: ^Slot) -> Error {
-	for listener.kind == .Listener {
-		fd, accepted := backend_accept(listener.fd) or_return
-		if !accepted {
-			break
-		}
-		ctx := listener.ctx
-		s := adopt(l, ctx, fd, .Open, listener.local) or_return
-		if ctx.on_open != nil {
-			ctx.on_open(l, s)
-		}
-	}
-	return .None
-}
-
 @(private = "package")
 want_read :: proc(l: ^Loop, p: ^Slot) -> bool {
 	return !p.ended && p.kind != .Connecting && p.kind != .Paired &&
@@ -214,7 +208,7 @@ dispatch_other :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot,
 			close(l, s)
 			return .System
 		}
-		return accept_ready(l, p)
+		return accept_ready(l, s, p)
 	case .Connecting, .Paired:
 		if p.kind == .Connecting && !backend_connected(p.fd) {
 			if p.ctx.on_connect_error != nil {
@@ -258,8 +252,14 @@ dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error 
 		if err := receive(l, s, p, fault); err != .None {
 			return err
 		}
-	} else if fault {
+	} else if fault && (!p.paused || PAUSED_FAULT_IS_FATAL) {
 		close(l, s)
 	}
 	return .None
 }
+
+// A hang-up on a paused socket keeps the bytes that wait in the kernel, so it does not close the
+// socket (see pause_read). On Windows a fault is a reset, which has dropped those bytes already,
+// and a poll that reports it again at once would spin: there the socket is closed.
+@(private = "file")
+PAUSED_FAULT_IS_FATAL :: ODIN_OS == .Windows

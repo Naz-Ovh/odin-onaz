@@ -1,7 +1,6 @@
 package ono
 
 import "core:mem"
-import vmem "core:mem/virtual"
 import "core:net"
 import "base:runtime"
 import "core:sync"
@@ -11,98 +10,34 @@ import "onaz:net/http/parse"
 import "onaz:net/http/server"
 import "onaz:net/loop"
 
-Pending_Req :: struct {
-	next_free:  ^Pending_Req,
-	worker:     rawptr,
-	head_bytes: [dynamic]u8,
-	headers:    [dynamic]parse.Header,
-	body:       [dynamic]u8,
-	method:     string,
-	path:       string,
-	query:      string,
-}
+// ARENA_KEEP_BYTES is the committed arena a quiet loop may hold on to; ordinary responses fit.
+@(private)
+ARENA_KEEP_BYTES :: 256 * 1024
 
 Loop_Worker :: struct($State: typeid) {
 	app:          ^App(State),
 	allocator:    mem.Allocator,
 	endpoint:     net.Endpoint,
 	reuse_port:   bool,
-	arena:        vmem.Arena,
+	arena:        ^Arena_Box,
 	arena_alloc:  runtime.Allocator,
 	arena_ready:  bool,
+	late_loop:    ^Late_Loop,
 	server:       server.Server,
 	pending_all:  [dynamic]^Pending_Req,
 	pending_free: ^Pending_Req,
+	sweeps:       u64,
+	dispatched:   bool, // A request used the arena since the last sweep.
 	bound_port:   int,
-	err:          loop.Error,
+	err:          loop.Error, // Why the loop could not start.
+	end_err:      loop.Error, // How the loop ended. Atomic: the owner reads it while others run.
+	// Every loop posts this when it ends. It lives in worker 0, so it costs no allocation.
+	ended_sema:   sync.Sema,
+	ended:        ^sync.Sema,
 	ready:        int,
 	running:      int,
-}
-
-@(private)
-worker_alloc_pending :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p := new(Pending_Req, w.allocator)
-	if p == nil {
-		return nil
-	}
-	p^ = Pending_Req{
-		head_bytes = make([dynamic]u8, 0, 4096, w.allocator),
-		headers = make([dynamic]parse.Header, 0, 16, w.allocator),
-		body = make([dynamic]u8, 0, 16384, w.allocator),
-	}
-	append(&w.pending_all, p)
-	return p
-}
-
-@(private)
-worker_pending_acquire :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p := w.pending_free
-	if p != nil {
-		w.pending_free = p.next_free
-		p.next_free = nil
-	} else {
-		p = worker_alloc_pending(w)
-		if p == nil {
-			return nil
-		}
-	}
-	clear(&p.head_bytes)
-	clear(&p.headers)
-	clear(&p.body)
-	p.method = ""
-	p.path = ""
-	p.query = ""
-	p.worker = nil
-	return p
-}
-
-@(private)
-worker_pending_release :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
-	if w == nil || p == nil {
-		return
-	}
-	if cap(p.body) > 64 * 1024 {
-		delete(p.body)
-		p.body = make([dynamic]u8, 0, 16384, w.allocator)
-	}
-	p.next_free = w.pending_free
-	w.pending_free = p
-}
-
-@(private)
-worker_cleanup_pool :: proc(w: ^Loop_Worker($S)) {
-	for p in w.pending_all {
-		if p == nil {
-			continue
-		}
-		delete(p.head_bytes)
-		delete(p.headers)
-		delete(p.body)
-		free(p, w.allocator)
-	}
-	delete(w.pending_all)
-	w.pending_all = nil
-	w.pending_free = nil
+	loop_run:     Loop_Run,
+	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
 }
 
 @(private)
@@ -153,56 +88,93 @@ dispatch_request :: proc (
 	query: string,
 	headers: []parse.Header,
 	body_data: []u8,
+	pending: ^Pending_Req = nil,
 ) {
 	if w == nil || w.app == nil {
 		return
 	}
 	root := w.app
-	defer vmem.arena_free_all(&w.arena)
-	params := [MAX_PARAMS]Param{}
-	allow_buf := [128]u8{}
-	mres := router_match(&root.router, method, path, &params, allow_buf[:])
-	chain: []proc(c: ^Ctx(S)) -> Res = nil
-	allow := ""
-	switch mres.status {
-	case .Found:
-		if mres.route_index >= 0 && mres.route_index < len(root.routes) {
-			chain = root.routes[mres.route_index].chain
-		} else {
-			chain = root.not_found_chain
+	w.dispatched = true
+	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
+	ctx: Ctx(S) = ---
+	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	client_path := path
+	m := match_request(root, method, path, query, headers, &ctx.params, allow_buf[:], w.arena_alloc)
+	if m.redirect != nil {
+		if !url_redirect_dispatch(w, req, m.redirect, m.method, m.path, client_path, query, headers, body_data, pending) {
+			req_arena_free_all(&w.arena.arena)
 		}
-	case .Method_Not_Allowed:
-		chain = root.method_not_allowed_chain
-		allow = mres.allow
-	case .Not_Found:
-		chain = root.not_found_chain
+		return
 	}
-	ctx := Ctx(S){
-		app = &root.state,
-		arena = w.arena_alloc,
-		method = method,
-		path = path,
-		query = query,
-		body = body_data,
-		req_headers = headers,
-		params = params,
-		param_count = mres.param_count,
-		raw_resp = req.resp,
-		raw_server = req.server,
-		_root = root,
-		_chain = chain,
-		_cursor = 0,
-		_allow = allow,
-	}
+	ctx_begin(&ctx, w, req, m.method, m.path, client_path, query, headers, body_data)
+	ctx.param_count, ctx._pattern, ctx._allow, ctx._chain = m.mres.param_count, m.pattern, m.allow, m.chain
 	res := next(&ctx)
-	if e, is_err := res.(Http_Error); is_err {
-		if root.error_handler != nil {
-			handled := root.error_handler(&ctx, e)
-			flush_outcome(&ctx, handled)
-			return
+	if w.late_loop != nil && w.late_loop.current_slot != nil {
+		if _, is_later := res.(Later); is_later {
+			if late_move(w, &ctx, req, pending) {
+				return
+			}
+			_ = late_cancel_reserved(w.late_loop)
+			res = Http_Error{status = 500, message = "deferred reply out of memory"}
+		} else {
+			_ = late_cancel_reserved(w.late_loop)
 		}
 	}
-	flush_outcome(&ctx, res)
+	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
+		res = root.error_handler(&ctx, e)
+	}
+	if ctx._hooks == nil {
+		_, _ = flush_outcome(&ctx, res)
+		req_arena_free_all(&w.arena.arena)
+		return
+	}
+	flush_with_hooks(&ctx, &res)
+	req_arena_free_all(&w.arena.arena)
+}
+
+// ctx_begin sets every field of a new context that is read before a handler or middleware writes it.
+@(private)
+ctx_begin :: #force_inline proc(
+	ctx: ^Ctx($S),
+	w: ^Loop_Worker(S),
+	req: ^server.Request,
+	method, path, client_path, query: string,
+	headers: []parse.Header,
+	body: []u8,
+) {
+	root := w.app
+	ctx.method, ctx.path, ctx._full_path, ctx.query = method, path, client_path, query
+	ctx.body, ctx.req_headers, ctx.param_count = body, headers, 0
+	ctx.arena, ctx.raw_resp, ctx.raw_server = w.arena_alloc, req.resp, req.server
+	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
+	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, nil
+	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, "", false, {}
+	ctx._form = nil
+	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
+	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
+	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
+}
+
+// flush_with_hooks sends the final answer between the answer hooks and the finish hooks. An Http_Error
+// that nobody handled becomes its plain Body first, so a hook always sees a Body.
+@(private)
+flush_with_hooks :: proc(r: ^Request, res: ^Res) {
+	if e, is_err := res.(Http_Error); is_err {
+		res^ = error_body(e)
+	}
+	if !r.stream_active && !r._stream_open {
+		hooks_answer(r, res)
+	}
+	status, body_bytes := flush_outcome(r, res^)
+	hooks_finish(r, status, body_bytes)
+}
+
+// worker_send_no_memory answers 500, or closes the connection if the engine cannot answer.
+@(private)
+worker_send_no_memory :: proc(req: ^server.Request) {
+	if !server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n")) {
+		loop.close(&req.server.lp, req.sock)
+	}
 }
 
 @(private)
@@ -216,14 +188,25 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 	}
 	p := worker_pending_acquire(w)
 	if p == nil {
-		_ = server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n"))
+		worker_send_no_memory(req)
 		return
 	}
 	if !copy_pending_request(w, p, req) {
 		worker_pending_release(w, p)
-		_ = server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n"))
+		worker_send_no_memory(req)
 		return
 	}
+	if w.app._body_limits {
+		limited := limited_pending(p)
+		body_limit_head(w, req, limited)
+		if length, ok := req.content_length.(u64); ok && length > limited.body_limit {
+			message := limited.body_message
+			worker_pending_release(w, p)
+			body_reject(req, message)
+			return
+		}
+	}
+	p.kind = .Pending
 	req.user_data = rawptr(p)
 }
 
@@ -233,31 +216,98 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	if p == nil {
 		return
 	}
+	if w.app._body_limits {
+		limited := limited_pending(p)
+		if u64(len(data)) > limited.body_limit - u64(len(p.body)) {
+			message := limited.body_message
+			worker_pending_release(w, p)
+			req.user_data = nil
+			body_reject(req, message)
+			return
+		}
+	}
 	if len(data) > 0 {
-		append(&p.body, ..data)
+		if _, aerr := append(&p.body, ..data); aerr != nil {
+			// With no slot attached, later pieces and aborts of this request are ignored.
+			worker_pending_release(w, p)
+			req.user_data = nil
+			worker_send_no_memory(req)
+			return
+		}
 	}
 	if !last {
 		return
 	}
-	dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:])
-	worker_pending_release(w, p)
+	// Detached first: a failed send aborts the request inside dispatch, which must not free the slot.
 	req.user_data = nil
+	dispatch_request(w, req, p.method, p.path, p.query, p.headers[:], p.body[:], p)
+	worker_pending_release(w, p)
 }
 
+// worker_on_sweep gives back what went unused since the last sweep; it runs on the loop thread.
 @(private)
-worker_run :: proc(w: ^Loop_Worker($S)) {
-	w.pending_all = make([dynamic]^Pending_Req, 0, 4, w.allocator)
-	if aerr := vmem.arena_init_growing(&w.arena); aerr != .None {
-		w.err = .Allocation
-		sync.atomic_store(&w.ready, 1)
-		return
+worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
+	worker_sweep_pool(w)
+	mw_loop_run_sweep(&w.loop_run)
+	if !w.dispatched && w.arena != nil &&
+	   req_arena_committed(&w.arena.arena) > ARENA_KEEP_BYTES {
+		req_arena_destroy(&w.arena.arena)
+		// A failed init leaves an empty arena, which takes a block at its next checked allocation.
+		_ = req_arena_init(&w.arena.arena, w.allocator)
 	}
+	if w.late_loop != nil {
+		late_pool_sweep(w.late_loop)
+		w.late_loop.sweeps += 1
+	}
+	w.dispatched = false
+	w.sweeps += 1
+}
+
+// worker_prepare gives a worker its per-loop middleware state, the pending request pool and the arena.
+@(private)
+worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
+	if !mw_loop_run_init(&w.loop_run, w.app._loop_tree[:], w.allocator) {
+		return .Allocation
+	}
+	perr: mem.Allocator_Error
+	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
+	if perr != nil {
+		worker_resources_release(w)
+		return .Allocation
+	}
+	if w.late_loop == nil {
+		ll, ok := late_loop_create(&w.app._late_loops, &w.app._late_mu, w.allocator)
+		if !ok {
+			worker_resources_release(w)
+			return .Allocation
+		}
+		w.late_loop = ll
+	}
+	w.loop_run.late_loop = w.late_loop
+	box, bok := late_arena_create(w.allocator)
+	if !bok {
+		worker_resources_release(w)
+		return .Allocation
+	}
+	w.arena = box
 	w.arena_ready = true
-	w.arena_alloc = vmem.arena_allocator(&w.arena)
+	w.arena_alloc = req_arena_allocator(&box.arena)
 	if warm := worker_alloc_pending(w); warm != nil {
 		worker_pending_release(w, warm)
 	}
-	handler := server.Handler{
+	return .None
+}
+
+// worker_loop_start joins the control block of a worker to its initialized loop.
+@(private)
+worker_loop_start :: proc(w: ^Loop_Worker($S)) {
+	late_loop_start(w.late_loop, w, &w.server.lp, &w.app.options)
+}
+
+// worker_handler builds the server callbacks that drive a worker loop.
+@(private)
+worker_handler :: proc(w: ^Loop_Worker($S)) -> server.Handler {
+	return server.Handler{
 		user_data = w,
 		on_request = proc(srv: ^server.Server, req: ^server.Request) {
 			_ = srv
@@ -278,10 +328,17 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		},
 		on_aborted = proc(srv: ^server.Server, req: ^server.Request) {
 			_ = srv
-			p := cast(^Pending_Req)req.user_data
-			if p == nil {
+			raw := req.user_data
+			if raw == nil {
 				return
 			}
+			kind := (cast(^Req_User_Kind)raw)^
+			if kind == .Late {
+				req.user_data = nil
+				late_on_abort(cast(^Late_Slot)raw)
+				return
+			}
+			p := cast(^Pending_Req)raw
 			ww := cast(^Loop_Worker(S))p.worker
 			if ww != nil {
 				worker_pending_release(ww, p)
@@ -289,22 +346,69 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 			req.user_data = nil
 		},
 	}
-	options := server.Server_Options{
+}
+
+// worker_server_options copies the engine limits of the app for one worker server.
+@(private)
+worker_server_options :: proc(w: ^Loop_Worker($S)) -> server.Server_Options {
+	return server.Server_Options{
 		capacity = w.app.options.capacity,
 		max_backpressure = w.app.options.max_backpressure,
 		max_head_bytes = w.app.options.max_head_bytes,
-		max_body_bytes = w.app.options.max_body_bytes,
+		max_body_bytes = max(u64) if w.app._body_limits else w.app.options.max_body_bytes,
 		max_pending_bytes = w.app.options.max_pending_bytes,
 		idle_timeout_seconds = w.app.options.idle_timeout_seconds,
 		header_timeout_seconds = w.app.options.header_timeout_seconds,
 		reuse_port = w.reuse_port,
-		handler = handler,
+		handler = worker_handler(w),
 	}
+}
+
+// worker_resources_release is the one place that frees the server, late answers, per-loop state,
+// pending slots and arena of a worker.
+@(private)
+worker_resources_release :: proc(w: ^Loop_Worker($S)) {
+	if w.late_loop != nil {
+		late_loop_close(w.late_loop)
+		if w.server.initialized {
+			late_pool_stop_requests(w.late_loop, &w.server.lp)
+		} else {
+			late_pool_stop_requests(w.late_loop, nil)
+		}
+	}
+	if w.server.initialized {
+		server.server_destroy(&w.server)
+	}
+	if w.late_loop != nil {
+		late_loop_free_all(w.late_loop)
+	}
+	mw_loop_run_destroy(&w.loop_run)
+	worker_cleanup_pool(w)
+	if w.arena_ready && w.arena != nil {
+		req_arena_destroy(&w.arena.arena)
+		free(w.arena, w.allocator)
+		w.arena = nil
+		w.arena_ready = false
+	}
+}
+
+@(private)
+worker_run :: proc(w: ^Loop_Worker($S)) {
+	if err := worker_prepare(w); err != .None {
+		w.err = err
+		sync.atomic_store(&w.ready, 1)
+		return
+	}
+	options := worker_server_options(w)
 	err := server.server_init(&w.server, options, w.allocator)
 	if err == .None {
-		err = server.server_listen(&w.server, w.endpoint, w.reuse_port)
+		if w.unix != nil {
+			err = server.server_listen_unix(&w.server, w.unix)
+		} else {
+			err = server.server_listen(&w.server, w.endpoint, w.reuse_port)
+		}
 	}
-	if err == .None {
+	if err == .None && w.unix == nil {
 		port, perr := server.server_local_port(&w.server)
 		if perr != .None {
 			err = perr
@@ -313,51 +417,25 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		}
 	}
 	if err != .None {
-		if w.server.initialized {
-			server.server_destroy(&w.server)
-		}
-		worker_cleanup_pool(w)
-		if w.arena_ready {
-			vmem.arena_destroy(&w.arena)
-			w.arena_ready = false
-		}
+		worker_resources_release(w)
 		w.err = err
 		sync.atomic_store(&w.ready, 1)
 		return
 	}
+	worker_loop_start(w)
 	w.err = .None
+	w.server.lp.sweep_data = w
+	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {
+		_ = l
+		worker_on_sweep(cast(^Loop_Worker(S))data)
+	}
 	sync.atomic_store(&w.running, 1)
 	sync.atomic_store(&w.ready, 1)
-	_ = server.server_run(&w.server)
+	sync.atomic_store(&w.end_err, server.server_run(&w.server))
 	sync.atomic_store(&w.running, 0)
-	if w.server.initialized {
-		server.server_destroy(&w.server)
-	}
-	worker_cleanup_pool(w)
-	if w.arena_ready {
-		vmem.arena_destroy(&w.arena)
-		w.arena_ready = false
-	}
-}
-
-@(private)
-endpoint_from_host :: proc(host: string, port: int) -> (net.Endpoint, bool) {
-	if port < 0 || port > 65535 {
-		return {}, false
-	}
-	addr: net.IP4_Address
-	if len(host) == 0 || host == "0.0.0.0" {
-		addr = net.IP4_Any
-	} else if host == "localhost" {
-		addr = net.IP4_Loopback
-	} else {
-		parsed, ok := net.parse_ip4_address(host)
-		if !ok {
-			return {}, false
-		}
-		addr = parsed
-	}
-	return net.Endpoint{address = addr, port = port}, true
+	worker_resources_release(w)
+	// Last, so that the owner never joins a thread that is still cleaning up.
+	sync.sema_post(w.ended)
 }
 
 @(private)
@@ -398,13 +476,14 @@ init_workers :: proc(
 	ep: net.Endpoint,
 	reuse: bool,
 	allocator: mem.Allocator,
-) {
+) -> bool {
 	for i in 0 ..< len(workers) {
 		workers[i].app = root
 		workers[i].allocator = allocator
 		workers[i].endpoint = ep
 		workers[i].reuse_port = reuse
 	}
+	return true
 }
 
 @(private)
@@ -462,7 +541,55 @@ first_bound_port :: proc(workers: []Loop_Worker($S)) -> int {
 	return 0
 }
 
+// launch_workers starts count loops, on unix when it is set and on ep otherwise, and returns
+// once every loop is ready. On failure it releases everything, unix included.
+@(private)
+launch_workers :: proc(
+	root: ^App($State),
+	ep: net.Endpoint,
+	unix: ^loop.Unix_Listener,
+	count: int,
+	reuse: bool,
+	allocator: mem.Allocator,
+) -> (Running_Server(State), loop.Error) {
+	workers := make([]Loop_Worker(State), count, allocator)
+	threads := make([]^thread.Thread, count, allocator)
+	if !init_workers(workers, root, ep, reuse, allocator) {
+		delete(workers, allocator)
+		delete(threads, allocator)
+		return {}, .Allocation
+	}
+	for &w in workers {
+		w.unix = unix
+	}
+	rs := Running_Server(State){
+		app = root,
+		workers = workers,
+		threads = threads,
+		port = ep.port,
+		loop_count = count,
+		allocator = allocator,
+		started = true,
+		unix = unix,
+		path = loop.unix_path(unix),
+	}
+	for &w in workers {
+		w.ended = &workers[0].ended_sema
+	}
+	spawn_workers(workers, threads)
+	failed, fail_err := wait_workers_ready(workers)
+	if failed {
+		stop(&rs)
+		return rs, fail_err
+	}
+	if rs.port == 0 {
+		rs.port = first_bound_port(workers)
+	}
+	return rs, .None
+}
+
 // start launches loop_count worker loops and returns once every loop is ready.
+// host is an IPv4 or IPv6 address or "localhost"; "::" also serves IPv4 clients.
 start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_Server(State), loop.Error) {
 	rs: Running_Server(State)
 	if a == nil {
@@ -473,6 +600,9 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 		return rs, .Invalid
 	}
 	app_compile(root)
+	if cerr := app_compile_error(root); cerr != .None {
+		return rs, cerr
+	}
 	count, reuse := resolve_launch_count(loops)
 	ep, ep_ok := endpoint_from_host(host, port)
 	if !ep_ok {
@@ -489,40 +619,50 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	if allocator.procedure == nil {
 		allocator = context.allocator
 	}
-	workers := make([]Loop_Worker(State), count, allocator)
-	threads := make([]^thread.Thread, count, allocator)
-	init_workers(workers, root, ep, reuse, allocator)
-	rs = Running_Server(State){
-		app = root,
-		workers = workers,
-		threads = threads,
-		port = ep.port,
-		loop_count = count,
-		allocator = allocator,
-		started = true,
-	}
-	spawn_workers(workers, threads)
-	failed, fail_err := wait_workers_ready(workers)
-	if failed {
-		stop(&rs)
-		return rs, fail_err
-	}
-	if rs.port == 0 {
-		rs.port = first_bound_port(workers)
-	}
-	return rs, .None
+	mount_mark_started(root, 1)
+	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
-// stop signals every running loop and joins its worker thread.
-stop :: proc(rs: ^Running_Server($State)) {
+// server_error reports the first error with which a loop of the running server ended, looking at
+// the loops in order, and .None while all is well. Call it from the thread that owns rs.
+@(require_results)
+server_error :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if rs == nil || !rs.started {
-		return
+		return .None
+	}
+	for i in 0 ..< min(rs.loop_count, len(rs.workers)) {
+		if err := sync.atomic_load(&rs.workers[i].end_err); err != .None {
+			return err
+		}
+	}
+	return .None
+}
+
+// stop signals every running loop and joins its worker thread. It cuts every connection at once;
+// shutdown lets the running requests finish first.
+stop :: proc(rs: ^Running_Server($State)) {
+	_ = stop_and_report(rs)
+}
+
+// stop_and_report does what stop does and returns server_error, read after every loop has ended.
+@(private, require_results)
+stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
+	if rs == nil || !rs.started {
+		return .None
+	}
+	// The file goes before the loops, so no new client queues on a closing server.
+	// A file left behind is replaced by the next start.
+	if rs.unix != nil {
+		_ = loop.unix_unlink(rs.unix)
 	}
 	for i in 0 ..< rs.loop_count {
 		if i >= len(rs.workers) {
 			break
 		}
 		w := &rs.workers[i]
+		if w.late_loop != nil {
+			late_loop_mark_stopping(w.late_loop)
+		}
 		if sync.atomic_load(&w.running) != 0 {
 			_ = server.server_stop(&w.server)
 		}
@@ -538,24 +678,36 @@ stop :: proc(rs: ^Running_Server($State)) {
 			rs.threads[i] = nil
 		}
 	}
+	err := server_error(rs)
+	if rs.unix != nil {
+		_ = loop.unix_close(rs.unix) // Reports only the removal tried above.
+		free(rs.unix, rs.allocator)
+	}
+	if rs.app != nil {
+		mount_mark_started(rs.app, -1)
+	}
 	delete(rs.workers, rs.allocator)
 	delete(rs.threads, rs.allocator)
 	rs^ = {}
+	return err
 }
 
 // listen blocks after starting the server; stop has no handle from here, so
-// it is a convenience for a long-lived foreground process.
+// it is a convenience for a long-lived foreground process. It returns .None after a
+// normal stop, or the error with which a loop ended.
 listen :: proc(a: ^App($State), host: string, port: int, loops := 0) -> loop.Error {
 	rs, err := start(a, host, port, loops)
 	if err != .None {
 		return err
 	}
-	if len(rs.threads) > 0 && rs.threads[0] != nil {
-		t0 := rs.threads[0]
-		thread.join(t0)
-		thread.destroy(t0)
-		rs.threads[0] = nil
+	return serve_until_exit(&rs)
+}
+
+// serve_until_exit waits for any loop to end, stops the rest and returns the first error.
+@(private)
+serve_until_exit :: proc(rs: ^Running_Server($State)) -> loop.Error {
+	if len(rs.workers) > 0 {
+		sync.sema_wait(&rs.workers[0].ended_sema)
 	}
-	stop(&rs)
-	return .None
+	return stop_and_report(rs)
 }

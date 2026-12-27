@@ -31,7 +31,10 @@ Slot :: struct {
 	gen, next: u32,
 	kind: Kind,
 	short, long: u8,
-	ended, closing, shut, waiting, local: bool,
+	// ended: no more reads. For a listener it means paused, so it is not watched.
+	// paused: ended was set by pause_read, not by the peer (see read_pause.odin).
+	// detached: epoll does not watch the descriptor now (a paused socket with nothing to write).
+	ended, closing, shut, waiting, local, paused, detached: bool,
 }
 
 @(private = "package")
@@ -196,6 +199,10 @@ reclaim :: proc(l: ^Loop) {
 		if p.gen != max(u32) {
 			l.free_head = i
 		}
+	}
+	if l.paused_top != 0 {
+		// A failure is kept: the listener stays paused and the next sweep tries again and reports it.
+		_ = resume_listeners(l)
 	}
 }
 

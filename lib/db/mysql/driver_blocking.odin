@@ -68,35 +68,6 @@ conn_destroy :: proc(c: ^Conn) {
 }
 
 @(private)
-conn_flush_tx :: proc(c: ^Conn) -> Error {
-	sent := 0
-	for sent < c.tx_len {
-		n, serr := net.send_tcp(c.sock, c.tx[sent:c.tx_len])
-		if serr != .None || n <= 0 {
-			return .IO_Error
-		}
-		sent += n
-	}
-	c.tx_len = 0
-	return .None
-}
-
-@(private)
-conn_read_some :: proc(c: ^Conn) -> Error {
-	constant :: 16384
-	need := c.rx_len + constant
-	if len(c.rx) < need {
-		resize(&c.rx, need)
-	}
-	n, rerr := net.recv_tcp(c.sock, c.rx[c.rx_len:need])
-	if rerr != .None || n <= 0 {
-		return .IO_Error
-	}
-	c.rx_len += n
-	return .None
-}
-
-@(private)
 conn_shift_rx :: proc(c: ^Conn, consumed: int) {
 	if consumed <= 0 {
 		return
@@ -188,6 +159,9 @@ conn_connect :: proc(c: ^Conn, host: string, port: int, cfg: Client_Config) -> E
 	if c.has_sock || c.connected {
 		return .Invalid_State
 	}
+	if cfg.timeout_ms < 0 {
+		return .Invalid_Argument
+	}
 	if c.allocator.procedure == nil {
 		if ierr := conn_init(c); ierr != .None {
 			return ierr
@@ -222,10 +196,13 @@ conn_connect :: proc(c: ^Conn, host: string, port: int, cfg: Client_Config) -> E
 	if len(c.tx) < 65536 {
 		resize(&c.tx, 65536)
 	}
-	if perr := conn_pump(c, nil, nil, true); perr != .None {
+	perr := conn_arm_timeouts(c, cfg.timeout_ms)
+	if perr == .None {
+		perr = conn_pump(c, nil, nil, true)
+	}
+	if perr != .None {
 		conn_release_hybrid(c)
-		net.close(c.sock)
-		c.has_sock = false
+		conn_drop(c)
 		core_destroy(&c.core)
 		return perr
 	}
@@ -249,9 +226,7 @@ conn_close :: proc(c: ^Conn) {
 				_ = conn_flush_tx(c)
 			}
 		}
-		net.close(c.sock)
-		c.has_sock = false
-		c.connected = false
+		conn_drop(c) // no-op when the flush above already timed out and closed it
 	}
 	conn_release_hybrid(c)
 }

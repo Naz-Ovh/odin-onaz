@@ -13,6 +13,7 @@ DEFAULT_MAX_CARRY_BYTES :: 64 * 1024
 DEFAULT_MAX_PENDING_BYTES :: 64 * 1024
 DEFAULT_IDLE_TIMEOUT_SECONDS :: 30
 DEFAULT_HEADER_TIMEOUT_SECONDS :: 10
+DEFAULT_BODY_TIMEOUT_SECONDS :: 60
 
 // Request_Proc is called once when a complete request head has been parsed.
 // The Request view is zero-copy: method, target, path, query, headers and
@@ -29,7 +30,10 @@ Body_Proc :: proc(server: ^Server, req: ^Request, data: []u8, last: bool)
 // Writable_Proc resumes a handler after response_write returned
 // .Backpressure and the socket drained.
 Writable_Proc :: proc(server: ^Server, req: ^Request)
-// Aborted_Proc is called if the connection closes before response_end.
+// Aborted_Proc is called once when the engine ends a request its handler has not finished: a
+// rejected body (400 or 413), a client that left, or a closed connection. No other callback of
+// the request follows and the handler must not answer. It may run inside a callback of the same
+// request, for example when a send fails. server_destroy does not call it.
 Aborted_Proc :: proc(server: ^Server, req: ^Request)
 
 Handler :: struct {
@@ -58,8 +62,9 @@ Upgrade_Hooks :: struct {
 	on_close:    Upgrade_Socket_Proc,
 }
 
-// Server_Options zero fields take defaults. Negative idle/header timeouts
+// Server_Options zero fields take defaults. Negative idle/header/body timeouts
 // disable that timeout. Zero max_body_bytes uses DEFAULT_MAX_BODY_BYTES.
+// body_timeout_seconds is the longest gap between two reads of a body, not a limit on the upload.
 Server_Options :: struct {
 	capacity:               int,
 	max_backpressure:       int,
@@ -69,6 +74,7 @@ Server_Options :: struct {
 	max_pending_bytes:      int,
 	idle_timeout_seconds:   int,
 	header_timeout_seconds: int,
+	body_timeout_seconds:   int,
 	reuse_port:             bool,
 	handler:                Handler,
 	router:                 ^Router,
@@ -114,6 +120,8 @@ Request :: struct {
 // Initialize, listen and run it on the loop's owner thread. Use
 // server_stop from any thread to end server_run. Run one Server per
 // loop thread; pass reuse_port when several threads share an endpoint.
+// lp must stay the first field: the callbacks find the Server from the Loop
+// without a load (see server_of), so Loop.user_data is free for the application.
 Server :: struct {
 	lp:          loop.Loop,
 	ctx:         loop.Context,
@@ -124,6 +132,7 @@ Server :: struct {
 	conns:       [dynamic]^Conn_State,
 	extras:      [dynamic]^Conn_Extra,
 	extra_free:  ^Conn_Extra,
+	limbo:       ^Conn_Extra, // Extra of the last take-over whose buffers are still read; see take_over.odin.
 	listener:    loop.Socket,
 	headers_scratch: [parse.MAX_HEADERS]parse.Header,
 	date_sec:    i64,
@@ -132,7 +141,18 @@ Server :: struct {
 	allocator:   mem.Allocator,
 	initialized: bool,
 	listening:   bool,
+	local_listener: bool, // Listens on a Unix socket, which has no port.
+	draining:    bool, // server_drain ran on the loop thread; see drain.odin.
+	drain_error: loop.Error, // First error of the drain; server_run reports it.
 }
 
 // Endpoint is re-exported for callers that only import this package.
 Endpoint :: net.Endpoint
+
+#assert(offset_of(Server, lp) == 0)
+
+// server_of is the Server that owns l. Every loop of this package is the lp of a Server.
+@(private)
+server_of :: #force_inline proc "contextless" (l: ^loop.Loop) -> ^Server {
+	return cast(^Server)l
+}

@@ -58,6 +58,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 	if listening {
 		// Windows SO_REUSEADDR permits another process to hijack a bind.
 		// Keep exclusive ownership even when portable callers request reuse.
+		// An IPv6 listener also takes IPv4 clients; Windows defaults to IPv6 only.
+		if i32(addr.storage.ss_family) == i32(win.AF_INET6) {
+			off: i32
+			if win.setsockopt(sock, win.IPPROTO_IPV6, win.IPV6_V6ONLY, &off, size_of(off)) != 0 {
+				return {}, .System
+			}
+		}
 		one: i32 = 1
 		if win.setsockopt(sock, win.SOL_SOCKET, win.SO_EXCLUSIVEADDRUSE, &one, size_of(one)) != 0 ||
 		   win.bind(sock, &addr.storage, n) != 0 || win.listen(sock, 4096) != 0 {
@@ -82,6 +89,34 @@ backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
 }
 
 @(require_results)
+backend_unix_open :: proc(u: ^Unix_Listener, mode: os.Permissions) -> Error {
+	_, _ = u, mode
+	return .Unsupported
+}
+
+@(require_results)
+backend_unix_unlink :: proc(u: ^Unix_Listener) -> Error {
+	_ = u
+	return .Unsupported
+}
+
+@(require_results)
+backend_share :: proc(fd: FD) -> (FD, Error) {
+	_ = fd
+	return {}, .Unsupported
+}
+
+@(require_results)
+backend_exclusive :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	_, _, _ = l, s, p
+	return .Unsupported
+}
+
+backend_unwatch :: proc(l: ^Loop, p: ^Slot) {
+	_, _ = l, p
+}
+
+@(require_results)
 backend_port :: proc(fd: FD) -> (int, Error) {
 	addr: Win_Address
 	n: i32 = size_of(addr)
@@ -100,29 +135,52 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 	return 0, .System
 }
 
+// backend_peer reads the remote address of a socket: 4 or 16 bytes in network order.
+@(require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	addr: Win_Address
+	n: i32 = size_of(addr)
+	if win.getpeername(fd.sock, &addr.storage, &n) != 0 {
+		return .Other, .System
+	}
+	switch addr.storage.ss_family {
+	case u16(win.AF_INET):
+		s_addr := transmute([4]u8)addr.v4.sin_addr.s_addr
+		copy(raw[:], s_addr[:])
+		return .Ip4, .None
+	case u16(win.AF_INET6):
+		raw^ = addr.v6.sin6_addr.s6_addr
+		return .Ip6, .None
+	}
+	return .Other, .None
+}
+
 @(require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	return win_socket_error(fd.sock)
 }
 
 @(require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	for {
 		sock := win.accept(fd.sock, nil, nil)
 		if sock != win.INVALID_SOCKET {
 			if e := win_configure(sock); e != .None {
 				_ = win.closesocket(sock)
-				return {}, false, e
+				return {}, .Empty, e
 			}
-			return FD{sock = sock}, true, .None
+			return FD{sock = sock}, .Taken, .None
 		}
 		switch win.WSAGetLastError() {
 		case win.WSAEINTR, win.WSAECONNRESET, win.WSAECONNABORTED:
 			continue
 		case win.WSAEWOULDBLOCK:
-			return {}, false, .None
+			return {}, .Empty, .None
+		// No socket handle or buffer space left. The connection still waits in the queue.
+		case win.WSAEMFILE, win.WSAENOBUFS:
+			return {}, .Short, .None
 		case:
-			return {}, false, .System
+			return {}, .Empty, .System
 		}
 	}
 }
@@ -225,8 +283,8 @@ backend_pair :: proc() -> (pair: [2]FD, err: Error) {
 	if win.WSAPoll(&ready, 1, 5000) != 1 || ready.revents & win.POLLRDNORM == 0 {
 		return {}, .System
 	}
-	peer, accepted := backend_accept(listener) or_return
-	if !accepted {
+	peer, got := backend_accept(listener) or_return
+	if got != .Taken {
 		return {}, .System
 	}
 	defer if err != .None {

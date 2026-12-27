@@ -18,6 +18,7 @@ core is sans-I/O; the only OS code is the thin blocking driver over
 | `proto_command.odin` | Output framing through optional TLS and compression, command writers (`COM_QUERY`, `COM_STMT_*`, `COM_RESET_CONNECTION`, `COM_PING`, `COM_QUIT`) and local-infile writers. |
 | `pool.odin` | Fixed-array, lock-free per-loop pool with LIFO idle stack, FIFO waiters, generational `Pool_Handle`, PgBouncer defaults and 25% lifetime jitter. |
 | `driver_blocking.odin` | Low-tier `conn_*` API and high-tier `connect`/`close`/`exec`/`query_all` over `Core` + `core:net`. |
+| `socket_blocking.odin` | Blocking socket reads and writes, `timeout_ms` and dead connections. |
 | `driver_loop.odin` | Async `Async_Conn` over `onaz:net/loop` for TCP and Unix sockets, plus optional TLS through `Client_Config`. |
 | `driver_loop_io.odin` | Async transport buffers (8 KiB read, 2 KiB write, grow and shrink), pending writes and loop error mapping. |
 | `driver_loop_pool.odin` | Per-loop `Async_Pool` binding `Pool` policy to `Async_Conn` slots with `COM_RESET_CONNECTION` on release. |
@@ -50,6 +51,17 @@ core is sans-I/O; the only OS code is the thin blocking driver over
   Each connection reuses an 8 KiB receive buffer and a 2 KiB send buffer
   that grow for large packets and shrink back after use. `async_conn_close`
   sends `COM_QUIT` best effort; `async_conn_destroy` releases all memory.
+
+## Timeouts (blocking driver)
+
+`Client_Config.timeout_ms` is the longest wait for one socket read or write,
+from the open TCP connection on (TLS and login included, dialing excluded).
+`0`, the default, waits forever; a negative value is `.Invalid_Argument`.
+After `.Timeout` the socket is closed, so a late answer is never read. Later
+calls return `.Invalid_State`, and `close` still frees everything. A commit
+that timed out may or may not have been applied by the server. The pool does
+no I/O: when `conn.has_sock` is false, `pool_discard` the handle instead of
+returning it. The async driver does not use `timeout_ms`.
 
 ## Transactions, parameterized queries, sanitization and scanning
 

@@ -40,7 +40,13 @@ normalize_options :: proc (raw: Server_Options) -> (out: Server_Options, ok: boo
 	} else if out.header_timeout_seconds < 0 {
 		out.header_timeout_seconds = 0
 	}
-	if out.idle_timeout_seconds > 1020 || out.header_timeout_seconds > 1020 {
+	if out.body_timeout_seconds == 0 {
+		out.body_timeout_seconds = DEFAULT_BODY_TIMEOUT_SECONDS
+	} else if out.body_timeout_seconds < 0 {
+		out.body_timeout_seconds = 0
+	}
+	if out.idle_timeout_seconds > 1020 || out.header_timeout_seconds > 1020 ||
+	   out.body_timeout_seconds > 1020 {
 		return out, false
 	}
 	return out, true
@@ -79,7 +85,6 @@ server_init :: proc (s: ^Server, options: Server_Options, allocator := context.a
 		on_end = conn_end,
 		on_timeout = conn_timeout,
 	}
-	s.lp.user_data = s
 	s.initialized = true
 	return .None
 }
@@ -102,27 +107,53 @@ server_listen :: proc (s: ^Server, ep: net.Endpoint, reuse_port := false) -> loo
 	return .None
 }
 
+// server_listen_unix accepts from a listener made by loop.unix_open, which the caller closes
+// with loop.unix_close. On Linux several servers, one per thread, may share one listener.
+@(require_results)
+server_listen_unix :: proc (s: ^Server, listener: ^loop.Unix_Listener) -> loop.Error {
+	if s == nil || !s.initialized || s.listening {
+		return .Invalid
+	}
+	sock, err := loop.listen_shared(&s.lp, &s.ctx, listener)
+	if err != .None {
+		return err
+	}
+	s.listener = sock
+	s.listening = true
+	s.local_listener = true
+	return .None
+}
+
 // server_local_port reports the port bound by server_listen.
 @(require_results)
 server_local_port :: proc (s: ^Server) -> (int, loop.Error) {
-	if s == nil || !s.initialized || !s.listening {
+	if s == nil || !s.initialized || !s.listening || s.local_listener {
 		return 0, .Invalid
 	}
 	return loop.local_port(&s.lp, s.listener)
 }
 
-// server_run blocks on the loop until server_stop or no work remains.
+// server_run blocks on the loop until server_stop or no work remains. After server_drain that
+// is the last connection; an error of the drain's accept is returned then.
 @(require_results)
 server_run :: proc (s: ^Server) -> loop.Error {
 	if s == nil || !s.initialized {
 		return .Invalid
 	}
-	return loop.loop_run(&s.lp)
+	err := loop.loop_run(&s.lp)
+	if err == .None {
+		err = s.drain_error
+	}
+	return err
 }
 
 @(private)
 stop_job :: proc (l: ^loop.Loop, data: rawptr) {
 	_ = data
+	// A hard stop ends a drain: what is left is closed here, so unfinished requests hear on_aborted.
+	if s := server_of(l); s.draining {
+		close_all_conns(s)
+	}
 	loop.loop_stop(l)
 }
 

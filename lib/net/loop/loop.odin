@@ -1,4 +1,4 @@
-// Single-owner readiness loop. Cross-thread entry is limited to wakeup and defer.
+// Single-owner readiness loop. Cross-thread entry is limited to wakeup, defer and post.
 package loop
 
 import "core:mem"
@@ -82,6 +82,16 @@ Loop :: struct {
 	jobs: [256]Job,
 	head, pending: int,
 	initialized, stopped, running, dispatching: bool,
+	// Zero, or the highest slot that held a paused listener. Resume looks no further (see accept.odin).
+	paused_top: u32,
+	// on_sweep, when set, runs on the owner thread at the end of each timeout sweep (about every 4 s).
+	on_sweep: Hook,
+	sweep_data: rawptr,
+	timers: Wheel,
+	// Keep these two last. loop_destroy clears every field before them and leaves these
+	// to the atomic calls of threads that still post (see post.odin).
+	post_head: ^Post,
+	wakers: int,
 }
 
 // loop_init reserves stable slots including max_ext_size bytes of inline storage.
@@ -110,15 +120,19 @@ loop_init :: proc(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := c
 	l.buffers = {}
 	l.initialized = true
 	owner = rawptr(l)
+	post_start(l)
 	return .None
 }
 
-// loop_destroy cancels jobs and releases all descriptors without invoking callbacks.
-// Join producers first. Call outside dispatch on the owner thread.
+// loop_destroy cancels jobs, timers and posts and releases all descriptors without invoking
+// callbacks. Join producers first. Call outside dispatch on the owner thread.
+// Afterwards no timer is running and loop_post returns `.Closed`.
 loop_destroy :: proc(l: ^Loop) {
 	if l == nil || owner != l || l.dispatching {
 		return
 	}
+	post_close(l)
+	timers_reset(l)
 	for i in 0 ..< l.used {
 		p := slot(l, u32(i + 1))
 		if p.kind != .Free && p.kind != .Closed {
@@ -137,7 +151,7 @@ loop_destroy :: proc(l: ^Loop) {
 	}
 	delete(l.memory, l.allocator)
 	owner = nil
-	l^ = {}
+	mem.zero(l, int(offset_of(Loop, post_head)))
 }
 
 // loop_wakeup is thread-safe until destruction begins.
@@ -188,6 +202,8 @@ run_jobs :: proc(l: ^Loop) {
 		sync.mutex_unlock(&l.lock)
 		job.run(l, job.data)
 	}
+	// The same wake announces posts. The eventfd was read before this call.
+	run_posts(l)
 }
 
 // loop_stop completes the current iteration. The next loop_run may resume.
@@ -197,7 +213,7 @@ loop_stop :: proc(l: ^Loop) {
 	}
 }
 
-// loop_run waits until stop or no live sockets and no queued callbacks remain.
+// loop_run waits until stop or no live sockets, queued callbacks, posts and running timers remain.
 @(require_results)
 loop_run :: proc(l: ^Loop) -> Error {
 	if l == nil || owner != l || l.dispatching {
@@ -206,7 +222,7 @@ loop_run :: proc(l: ^Loop) -> Error {
 	l.running = true
 	defer l.running = false
 	l.stopped = false
-	for !l.stopped && (l.active > 0 || job_count(l) > 0) {
+	for !l.stopped && (l.active > 0 || job_count(l) > 0 || l.timers.count != 0 || post_pending(l)) {
 		if err := loop_run_once(l, -1); err != .None {
 			return err
 		}
@@ -226,9 +242,18 @@ loop_run_once :: proc(l: ^Loop, timeout_ms: i32) -> Error {
 	if l.pre != nil {
 		l.pre(l, l.user_data)
 	}
+	// A loop without timers pays this one compare. With timers the wait ends at the next one.
+	timed := l.timers.count != 0
 	err := Error.None
-	if !l.stopped && (!l.running || l.active > 0 || job_count(l) > 0) {
-		err = backend_wait(l, timeout_ms)
+	if !l.stopped && (!l.running || l.active > 0 || job_count(l) > 0 || timed || post_pending(l)) {
+		wait := timeout_ms
+		if timed {
+			wait = timer_wait(l, timeout_ms)
+		}
+		err = backend_wait(l, wait)
+	}
+	if timed {
+		timers_fire(l)
 	}
 	if l.post != nil {
 		l.post(l, l.user_data)

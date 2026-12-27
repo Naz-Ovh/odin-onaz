@@ -323,6 +323,13 @@ send_pub_frame :: proc(c: ^Conn, job: Pending_Publish) {
 		return
 	}
 	if c.deflate_on && len(frame) > hlen {
+		if frame[0] & 0x40 != 0 {
+			if over_limit(c) {
+				return
+			}
+			_ = raw_write(c, frame)
+			return
+		}
 		_, _ = send_message(c, job.kind, frame[hlen:])
 		return
 	}

@@ -5,9 +5,29 @@ import "core:mem"
 import "core:net"
 import "core:os"
 import "core:sys/linux"
+import "core:sys/posix"
 
 @(private = "package")
 FD :: linux.Fd
+
+// backend_now reads the monotonic clock in nanoseconds. libc resolves it through the vDSO,
+// so it costs no system call. core:sys/linux would make one.
+@(private = "package")
+backend_now :: proc "contextless" () -> i64 {
+	ts: posix.timespec
+	if posix.clock_gettime(.MONOTONIC, &ts) != .OK {
+		// Cannot happen: the clock exists and the pointer is valid.
+		panic_contextless("clock_gettime failed")
+	}
+	return i64(ts.tv_sec) * 1_000_000_000 + i64(ts.tv_nsec)
+}
+
+// Socket option level and name from <netinet/in.h>.
+@(private = "file")
+IPPROTO_IPV6 :: 41
+
+@(private = "file")
+IPV6_V6ONLY :: 26
 
 @(private = "package")
 Backend :: struct {
@@ -104,12 +124,77 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	if p.waiting || p.kind == .Connecting || p.kind == .Paired {
 		event.events += {.OUT}
 	}
+	if p.paused {
+		return watch_paused(l, p, &event)
+	}
 	op := linux.EPoll_Ctl_Opcode.MOD
 	if add {
 		op = .ADD
 	}
-	if linux.epoll_ctl(l.backend.epoll, op, p.fd, &event) != .NONE {
+	if e := linux.epoll_ctl(l.backend.epoll, op, p.fd, &event); e != .NONE {
+		return watch_error(e)
+	}
+	return .None
+}
+
+// watch_paused watches a socket that pause_read stopped. epoll always reports a hang-up, even
+// with no interest, so a socket with nothing to wait for leaves epoll and its bytes stay in the
+// kernel. It is added again when it has interest: a write that waits, or the resume (the caller
+// clears `paused` after this returns).
+@(private = "file")
+watch_paused :: #force_no_inline proc(l: ^Loop, p: ^Slot, event: ^linux.EPoll_Event) -> Error {
+	if event.events == {} {
+		if !p.detached {
+			if e := linux.epoll_ctl(l.backend.epoll, .DEL, p.fd, event); e != .NONE {
+				return .System
+			}
+			p.detached = true
+		}
+		return .None
+	}
+	op := linux.EPoll_Ctl_Opcode.MOD
+	if p.detached {
+		op = .ADD
+	}
+	if e := linux.epoll_ctl(l.backend.epoll, op, p.fd, event); e != .NONE {
+		return watch_error(e)
+	}
+	p.detached = false
+	return .None
+}
+
+// watch_error tells a shortage of kernel memory or watches from a failure that will not heal.
+@(private = "file")
+watch_error :: proc(e: linux.Errno) -> Error {
+	if e == .ENOMEM || e == .ENOSPC {
+		return .Allocation
+	}
+	return .System
+}
+
+// backend_pause stops all events of a listener. A shared descriptor is removed from this loop only.
+@(private = "package", require_results)
+backend_pause :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	_ = s
+	event: linux.EPoll_Event
+	if linux.epoll_ctl(l.backend.epoll, .DEL, p.fd, &event) != .NONE {
 		return .System
+	}
+	return .None
+}
+
+// backend_resume watches a paused listener again. EPOLLEXCLUSIVE cannot be changed, only added,
+// so it is added again here. Every Unix listener may be shared and so comes back exclusive.
+// For a descriptor that only this loop watches, that changes nothing.
+@(private = "package", require_results)
+backend_resume :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	event := linux.EPoll_Event{events = {.IN, .RDHUP}}
+	if p.local {
+		event.events = {.IN, .EXCLUSIVE}
+	}
+	event.data.u64 = u64(s)
+	if e := linux.epoll_ctl(l.backend.epoll, .ADD, p.fd, &event); e != .NONE {
+		return watch_error(e)
 	}
 	return .None
 }
@@ -123,7 +208,7 @@ backend_callback :: #force_no_inline proc(l: ^Loop, marker: u64) -> Error {
 		run_jobs(l)
 	case 1:
 		ticks := counter(b.timer) or_return
-		sweep(l, ticks)
+		return sweep(l, ticks)
 	case:
 	}
 	return .None
@@ -185,6 +270,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 		return 0, .System
 	}
 	if listening {
+		// An IPv6 listener also takes IPv4 clients, whatever the system default is.
+		if addr.family == .INET6 {
+			off: i32
+			if linux.setsockopt_base(sock, IPPROTO_IPV6, IPV6_V6ONLY, &off) != .NONE {
+				return 0, .System
+			}
+		}
 		if linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEADDR, &one) != .NONE ||
 		   (reuse && linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEPORT, &one) != .NONE) ||
 		   linux.bind(sock, &addr) != .NONE || linux.listen(sock, 4096) != .NONE {
@@ -251,6 +343,26 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 	return int(addr.port), .None
 }
 
+// backend_peer reads the remote address of a socket: 4 or 16 bytes in network order, or no bytes for Unix.
+@(private = "package", require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	addr: linux.Sock_Addr_Any
+	if linux.getpeername(fd, &addr) != .NONE {
+		return .Other, .System
+	}
+	#partial switch addr.family {
+	case .INET:
+		copy(raw[:], addr.sin_addr[:])
+		return .Ip4, .None
+	case .INET6:
+		raw^ = addr.sin6_addr
+		return .Ip6, .None
+	case .UNIX:
+		return .Unix, .None
+	}
+	return .Other, .None
+}
+
 @(private = "package", require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	value: i32
@@ -259,20 +371,25 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(private = "package", require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	addr: linux.Sock_Addr_Any
 	for {
 		// core:sys/linux.accept uses SYS_accept4. NODELAY is inherited.
 		client, err := linux.accept(fd, &addr, {.NONBLOCK, .CLOEXEC})
 		#partial switch err {
 		case .NONE:
-			return client, true, .None
-		case .EINTR, .ECONNABORTED, .EPROTO:
-			continue
+			return client, .Taken, .None
 		case .EAGAIN:
-			return 0, false, .None
+			return 0, .Empty, .None
+		// No handle or memory left. accept4 fails before it takes the connection, which waits.
+		case .EMFILE, .ENFILE, .ENOBUFS, .ENOMEM:
+			return 0, .Short, .None
+		// These belong to one connection. Linux passes network errors on through accept (see accept(2)).
+		case .EINTR, .ECONNABORTED, .EPROTO, .ENETDOWN, .ENOPROTOOPT, .EHOSTDOWN,
+		     .ENONET, .EHOSTUNREACH, .EOPNOTSUPP, .ENETUNREACH:
+			continue
 		case:
-			return 0, false, .System
+			return 0, .Empty, .System
 		}
 	}
 }

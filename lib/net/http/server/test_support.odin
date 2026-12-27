@@ -19,6 +19,7 @@ Test_Server :: struct {
 	ready:  int,
 	err:    loop.Error,
 	thread: ^thread.Thread,
+	done:   sync.Sema, // Posted by the server thread when server_run has returned and the server is gone.
 }
 
 @(private)
@@ -48,6 +49,7 @@ test_server_worker :: proc (data: rawptr) {
 		ts.err = server_run(&ts.srv)
 	}
 	server_destroy(&ts.srv)
+	sync.sema_post(&ts.done)
 }
 
 @(private)

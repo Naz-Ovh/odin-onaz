@@ -4,8 +4,9 @@ Hono-inspired, low-overhead web framework over `onaz:net/http/server`
 and `onaz:compress/zstd`. Handlers and middleware share one signature:
 `proc(c: ^ono.Ctx(State)) -> ono.Res`. A nil `Res` means success, so
 fallible extractors work with Odin's native `or_return`. The router is a
-read-only segment trie with static > `:param` > `*wildcard` precedence and
-zero allocations during match. Each loop owns a reusable `vmem.Arena`
+read-only table with static > rule > `:param` > `*` > `*wildcard` precedence and
+zero allocations during match (see [How route lookup works](#how-route-lookup-works)).
+Each loop owns a reusable `vmem.Arena`
 and a pooled `Pending_Req` slot; plaintext and `json_raw` bodyless
 requests take no per-request heap allocation.
 
@@ -72,13 +73,39 @@ ono.group_use(&g, mw_log)
 ono.get(&g, "/users/:id", echo_id)
 ```
 
-Built-in middlewares (ship with zero-config defaults, configurable via `App_Options` or `*_with`):
+Built-in middleware works with zero settings. Each one has a settings struct
+(`Cors_Config`, `Timing_Config`, …), and the struct goes straight
+into `use`, `group` or a route call. See [Middleware pattern](#middleware-pattern).
 
-| Middleware | Effect |
-| --- | --- |
-| `cors` / `cors_middleware` / `cors_with` | CORS headers using `App_Options.cors` (`*` default) or an explicit `Cors_Config`; OPTIONS preflight returns 204. |
-| `timing` / `timing_middleware` | Adds `X-Response-Time-Us` in microseconds. |
-| `zstd` / `zstd_middleware` / `zstd_with` | Compresses `Body` responses using `App_Options.zstd` (`ZSTD_MIN_BYTES` / `DEFAULT_LEVEL` defaults) or an explicit `Zstd_Config`, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
+| Middleware | Settings | Effect |
+| --- | --- | --- |
+| Access log | `Access_Log_Config` | Text or JSON lines from one buffer per loop, written when full, every 4 seconds and on stop. |
+| Basic auth | `Basic_Config` | HTTP Basic login; `basic_user(r)` returns the accepted name. |
+| Bearer auth | `Bearer_Config` | Token from a header, cookie or query; 401 when missing or wrong, 400 when malformed. |
+| Body limit | `Body_Limit_Config` | Refuses a body over the limit before it is read. The innermost limit wins. |
+| `cache` | `Cache_Config` | Keeps full `GET` answers per loop; sends `Age` and `X-Cache`. |
+| `compress` | `Compress_Config` | Negotiates `zstd` or `gzip` by `Accept-Encoding`; compressor state is reused per loop. |
+| `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
+| CSRF | `Csrf_Config` | Refuses a browser request with an unsafe method from a foreign site with 403. |
+| ETag | `Etag_Config` | `ETag`, and 304 for `If-None-Match`, for GET and HEAD answers with status 200. |
+| `idempotency` | `Idempotency_Config` | Keeps the first answer of a keyed request and replays it. |
+| IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
+| JWT auth | `Jwt_Config` | Verifies a JWT with one key or a replaceable `Jwt_Keys` set; the claims are on the context. |
+| Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
+| Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
+| Rate limit | `Rate_Config` | Limits requests per key across all loops. |
+| Request ID | `Request_Id_Config` | An ID for each request, in the answer and from `request_id(r)`. |
+| Security headers | `Secure_Headers_Config` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `CSP_NONCE` and `csp_nonce` for per-request nonces. |
+| Sessions | `Session_Config` | Encrypted cookie or bounded shared memory session; `session_get`, `session_set` and the other calls. |
+| `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
+| `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
+
+`cors`, `timing` and `zstd` are constants of their settings types.
+`cors` and `zstd` take their settings from `App_Options.cors` and
+`App_Options.zstd`, so older code keeps working. To set them for one place,
+pass a struct: `ono.use(&app, ono.Cors_Config{allow_origins = origins[:]})`.
+The procedures `cors_middleware`, `timing_middleware` and `zstd_middleware`
+still work when you call them yourself, but they cannot be passed to `use`.
 
 ```odin
 origins := [2]string{"https://app.example", "https://admin.example"}
@@ -97,10 +124,443 @@ app := ono.app_init(App_State, App_State{}, ono.App_Options{
 ono.use(&app, ono.cors, ono.zstd)
 ```
 
-For per-group overrides, wrap `ono.cors_with(c, cfg)` or `ono.zstd_with(c, cfg)`
-in a regular middleware proc. When scoping CORS to a group instead of global
-`ono.use`, add `ono.options(&g, "/*path", ...)` so preflight requests enter the
-group's middleware chain.
+For a group, pass the settings struct to `group` or `group_use`. When you scope
+CORS to a group instead of global `ono.use`, add `ono.options(&g, "/*path", ...)`
+so preflight requests enter the group's middleware chain.
+
+The old calls `cors_with(c, cfg)`, `timing_with(c, cfg)` and `zstd_with(c, cfg)`
+still work inside your own middleware procedure. They check the settings on every
+request, so a settings struct passed to `use` is faster.
+
+### Language
+
+`Language_Config` chooses one of its `supported` tags for each request. The
+first tag is the fallback. `ono.language(c)` returns the selected tag, and
+`ono.language_index(c)` returns its place in `supported`, ready for an `onaz:i18n`
+catalog in the same order. Without the middleware they return `""` and `0`.
+
+The middleware sends `Content-Language` with the selected supported tag and
+adds `Vary: Accept-Language` when the header source decided or could have
+decided. A client value is never copied into a header or cookie: only the text
+from `supported` is used. Empty, duplicate or invalid `supported` entries are
+an `app_error` at start.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `supported` | required | Supported tags in order, such as `"en"`, `"pt-BR"`; the first is the fallback. |
+| `from` | `Query, Cookie, Header` | Order of places to look: `.Path`, `.Query`, `.Cookie`, `.Header`. |
+| `path_param` | `"lang"` | Route parameter name for `.Path`. |
+| `query_name` | `"lang"` | Query key for `.Query`. |
+| `cookie_name` | `"lang"` | Cookie name for `.Cookie` and `remember`. |
+| `remember` | `false` | Keep a language from path or query in the cookie. |
+| `skip` | `nil` | Do nothing for a request when it returns true. |
+
+This example serves a list page with a layout, two languages from an `i18n`
+catalog and a language switch. `remember = true` saves the switch in the
+cookie, so later requests keep the language.
+
+```odin
+package main
+
+import "onaz:ono"
+import i18n "onaz:i18n"
+import tmpl "onaz:text/html_template"
+
+Row :: struct {
+	name: string,
+	qty:  int,
+}
+
+Lang_Link :: struct {
+	tag:  string,
+	name: string,
+}
+
+Page :: struct {
+	lang:  string,
+	title: string,
+	empty: string,
+	links: []Lang_Link,
+	rows:  []Row,
+}
+
+App_State :: struct {
+	catalog: i18n.Catalog,
+	view:    ^tmpl.View(Page),
+}
+
+products :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	links: [2]Lang_Link
+	for i in 0 ..< 2 {
+		info := i18n.lang_info(c.app.catalog, i)
+		links[i] = Lang_Link{tag = info.code, name = info.native_name}
+	}
+	page := Page{
+		lang = ono.language(c),
+		title = i18n.get(c.app.catalog, ono.language_index(c), 0),
+		empty = i18n.get(c.app.catalog, ono.language_index(c), 1),
+		links = links[:],
+		rows = []Row{{name = "apple", qty = 3}},
+	}
+	return ono.render(c, c.app.view, &page)
+}
+
+main :: proc() {
+	// catalog blob: codes, native names, then texts (en: Products / No products.,
+	// pt-BR: Produtos / Nenhum produto.)
+	blob := "enpt-BREnglishPortugueseProductsNo products.ProdutosNenhum produto."
+	code_offsets := [2]u32{0, 2}
+	code_lens := [2]u16{2, 5}
+	native_offsets := [2]u32{7, 14}
+	native_lens := [2]u16{7, 10}
+	rtl := [2]bool{false, false}
+	text_offsets := [4]u32{24, 32, 44, 52}
+	text_lens := [4]u16{8, 12, 8, 15}
+	catalog := i18n.Catalog{
+		blob = blob,
+		language_count = 2,
+		key_count = 2,
+		default_language = 0,
+		lang_code_offsets = code_offsets[:],
+		lang_code_lens = code_lens[:],
+		lang_native_offsets = native_offsets[:],
+		lang_native_lens = native_lens[:],
+		lang_rtl = rtl[:],
+		text_offsets = text_offsets[:],
+		text_lens = text_lens[:],
+	}
+
+	set: tmpl.Set
+	tmpl.set_init(&set)
+	defer tmpl.set_destroy(&set)
+	_, _ = tmpl.set_add(&set, "layout", `<!doctype html>
+<html lang="{{ lang }}">
+<head><title>{{#block title}}Site{{/block}}</title></head>
+<body>
+<nav>{{#each links as link}}<a href="?lang={{ link.tag }}">{{ link.name }}</a> {{/each}}</nav>
+{{#block body}}{{/block}}
+</body>
+</html>`)
+	_, _ = tmpl.set_add(&set, "products", `{{#extends layout}}
+{{#block title}}{{ title }}{{/block}}
+{{#block body}}
+<h1>{{ title }}</h1>
+<ul>
+{{#each rows as row}}<li>{{ row.name }} x {{ row.qty }}</li>{{else}}<li>{{ empty }}</li>{{/each}}
+</ul>
+{{/block}}`)
+	view, _, ok := tmpl.view_make(&set, "products", Page)
+	if !ok {
+		return
+	}
+	defer tmpl.view_destroy(&view)
+
+	supported := [2]string{"en", "pt-BR"}
+	app := ono.app_init(App_State, App_State{catalog = catalog, view = &view})
+	defer ono.app_destroy(&app)
+	ono.use(&app, ono.Language_Config{
+		supported = supported[:],
+		remember = true,
+	})
+	ono.get(&app, "/products", products)
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### CSRF protection
+
+`Csrf_Config` checks browser requests with unsafe methods. GET, HEAD and OPTIONS pass.
+A request with no Origin or Sec-Fetch-Site also passes. `Origin: null` is refused.
+
+| Setting | Meaning |
+| --- | --- |
+| `trusted_origins` | Additional HTTP or HTTPS origins to allow. |
+| `check` | Optional procedure that allows a valid origin. |
+| `message` | Response text for a refused request; defaults to `Forbidden`. |
+| `skip` | Optional procedure that skips the check. |
+
+```odin
+ono.use(&app, ono.Csrf_Config{trusted_origins = []string{"https://app.example"}})
+```
+
+### IP filter
+
+`Ip_Filter_Config` checks the address returned by `client_address`. A missing address is refused.
+Deny entries take precedence over allow entries.
+
+| Setting | Meaning |
+| --- | --- |
+| `allow` | Addresses, CIDR networks, or inclusive ranges to allow; empty allows all. |
+| `deny` | Addresses, networks, or ranges to refuse. |
+| `message` | Response text for a refused request; defaults to `Forbidden`. |
+| `skip` | Optional procedure that skips the check. |
+
+```odin
+ono.use(&app, ono.Ip_Filter_Config{allow = []string{"192.0.2.0/24", "2001:db8::/32"}})
+```
+
+### Request ID
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `header` | `"X-Request-Id"` | Request and response header name. |
+| `trust_incoming` | `false` | Accept an incoming ID of 1 to 128 bytes of `[A-Za-z0-9._-]`. |
+| `generate` | nil | `proc(r: ^Request, buf: []u8) -> string`; nil uses 32 lower-case hex digits. |
+| `skip` | nil | Leave the request untouched when it returns true. |
+
+```odin
+ono.use(&app, ono.Request_Id_Config{trust_incoming = true})
+// in a handler: id := ono.request_id(c)
+```
+
+### Access log
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `format` | `.Text` | `.Text` key=value lines, or `.Json` objects. |
+| `fields` | seven common fields | Bit set of `.Time`, `.Method`, `.Path`, `.Query`, `.Status`, `.Bytes`, `.Duration`, `.Address`, `.User_Agent`, `.Referer`, `.Request_Id`, `.Route`. |
+| `only_slow_ms` | 0 | Keep requests at least this many milliseconds; 0 keeps all. |
+| `only_failed` | `false` | Keep requests with status 400 or more. |
+| `output` | standard output | `proc(lines: []u8)` called with complete lines. |
+| `skip` | nil | Leave the request unlogged when it returns true. |
+
+```odin
+ono.use(&app, ono.Access_Log_Config{
+	format = .Json,
+	fields = ono.ACCESS_LOG_DEFAULT_FIELDS,
+	only_failed = true,
+	output = my_log_writer,
+})
+```
+
+Each loop has its own fixed buffer. Full buffers are written in one call; what waits
+is written at the loop's 4 s sweep and when the server stops. The path is the one the
+client asked for, also after a rewrite.
+
+### Metrics
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `path` | `"/metrics"` | GET path that serves the Prometheus text 0.0.4 output. |
+| `name_prefix` | `""` | Prefix for every metric name. |
+| `buckets` | standard ladder | Increasing histogram upper bounds in seconds. |
+| `allow` | loopback and Unix | Addresses or networks that may read the endpoint; `"unix"` allows Unix sockets. |
+| `skip` | nil | Leave the request uncounted when it returns true. |
+
+```odin
+ono.use(&app, ono.Metrics_Config{name_prefix = "app_"})
+// scrape GET /metrics from a local client
+```
+
+Each loop counts in its own shard; scraping sums all loops of all running servers of
+the app, and a stopped server keeps its totals in a kept total. Labels use the route
+pattern, so a path parameter never grows the number of series.
+
+### ETag
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `weak` | `false` | Write `W/"..."` tags instead of strong tags. |
+| `hash` | XXH3-64 | `proc(data: []u8) -> u64` for the body tag. |
+| `max_bytes` | 1 MiB | Bodies larger than this get no tag. |
+| `skip` | nil | Leave the answer without an ETag when it returns true. |
+
+```odin
+ono.use(&app, ono.Etag_Config{})
+// GET and HEAD 200 answers get ETag and answer If-None-Match with 304.
+// A HEAD answer with an empty body gets no tag.
+```
+
+### Security headers
+
+`Secure_Headers_Config` sends the security headers of a modern site. The zero value
+sends the modern defaults: COOP, CORP, Origin-Agent-Cluster, Referrer-Policy, HSTS,
+X-Content-Type-Options, X-DNS-Prefetch-Control, X-Download-Options, X-Frame-Options,
+X-Permitted-Cross-Domain-Policies and X-XSS-Protection. A header that the handler sets
+itself wins over the default.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `content_security_policy` | not sent | `Csp`; all CSP level 3 directives |
+| `content_security_policy_report_only` | not sent | same `Csp` type |
+| `permissions_policy` | not sent | `[]Permission`; `allow` takes `self`, `*` or an origin |
+| `cross_origin_embedder_policy` | not sent | `true` is a setup error; set a string |
+| `cross_origin_opener_policy` | `same-origin` | |
+| `cross_origin_resource_policy` | `same-origin` | |
+| `origin_agent_cluster` | `?1` | |
+| `referrer_policy` | `no-referrer` | |
+| `reporting_endpoints` | not sent | `[]Reporting_Endpoint` |
+| `strict_transport_security` | `max-age=15552000; includeSubDomains` | |
+| `x_content_type_options` | `nosniff` | |
+| `x_dns_prefetch_control` | `off` | |
+| `x_download_options` | `noopen` | |
+| `x_frame_options` | `SAMEORIGIN` | |
+| `x_permitted_cross_domain_policies` | `none` | |
+| `x_xss_protection` | `0` | |
+| `skip` | nil | |
+
+Each `Header_Setting` is `nil` for the default, `false` to leave the header out, `true` for
+the default value, or a string for another value. Wrong settings (a CSP source with a line
+break, `;` or `,`, a bare keyword such as `self`, an unknown permission form) are an
+`app_error`.
+
+A source list may hold `CSP_NONCE`. The middleware then makes a fresh nonce of 16 random
+bytes per request, from a small buffer per loop, and replaces each `CSP_NONCE` with
+`'nonce-<base64>'`. `csp_nonce(c)` returns the base64 text for templates. A policy without
+`CSP_NONCE` is prepared whole and costs no allocation.
+
+```odin
+policy := ono.Csp{
+	default_src = []string{"'self'"},
+	script_src = []string{"'self'", ono.CSP_NONCE},
+}
+
+page :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	nonce := ono.csp_nonce(c)
+	body := strings.concatenate({"<script nonce=\"", nonce, "\">...</script>"}, c.arena)
+	return ono.html(200, body)
+}
+
+ono.use(&app, ono.Secure_Headers_Config{
+	content_security_policy = policy,
+	permissions_policy = []ono.Permission{
+		{name = "camera"},
+		{name = "geolocation", allow = []string{"self", "https://app.example"}},
+	},
+	reporting_endpoints = []ono.Reporting_Endpoint{
+		{name = "default", url = "https://app.example/reports"},
+	},
+	x_frame_options = "DENY",
+})
+```
+
+### Compression
+
+`Compress_Config` picks `zstd` or `gzip` from `Accept-Encoding`, honoring quality values and `*`.
+It compresses text, JSON, JavaScript, XML, SVG and similar types by default, never types that are
+already compressed. `Vary: Accept-Encoding` is sent when the type could be compressed, a strong
+`ETag` becomes weak, and `204`, `304`, `206`, `HEAD` (same headers as `GET`) and
+`Cache-Control: no-transform` are respected. Compressor state is reused per loop.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `encodings` | `.Zstd`, `.Gzip` | Server preference order; the client's quality values pick the encoding. |
+| `level` | 0 | 0 uses zstd 3 and the gzip default; 1 to 10 sets the level. |
+| `min_bytes` | 256 | Bodies smaller than this are not compressed. |
+| `types` | text, JSON, JS, XML, SVG, ... | Media types, with an optional `*`: `text/*` or `application/*+json`. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Compress_Config{min_bytes = 128, level = 1})
+```
+
+Put `compress` before (outside) `cache` and `idempotency` in the chain. The stored answer then stays
+plain and canonical, so a cache key with the same encoding serves the canonical answer and a
+repeated idempotency key can be compressed for whichever encoding the retry asks for. Both orders
+of `cache` and `compress` are correct: the cache key always holds `Accept-Encoding`, and with
+`cache` outside `compress` the compressed form is stored and sent again without recompression.
+
+### Response cache
+
+`Cache_Config` keeps full `GET` answers in each loop's own memory up to `max_bytes`, serves `HEAD`
+from them, and evicts the least recently used entries first. The stored answer is ready to send: a
+hit rebuilds nothing and copies nothing. It sends `Age` and `X-Cache: HIT` or `MISS`. Requests with
+`Authorization` or `Cookie` bypass the cache unless `share_private`; answers with `Set-Cookie`,
+`Cache-Control: no-store`, `private` or `no-cache`, `Vary: *`, a per-request secret, or streams are
+never stored. The key holds method, host, full path, query, the encoding, the private headers, the
+`vary` headers and the custom `key`. Only response headers added or changed after the cache ran are
+kept in the stored answer.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_age_seconds` | 60 | Lifetime of an answer; a response `Cache-Control: max-age` can shorten it. |
+| `max_bytes` | 4 MiB | Per-loop limit of stored answers. |
+| `max_entry_bytes` | 1 MiB | Largest answer to keep (clamped to `max_bytes`). |
+| `key` | nil | Extra key text from a `proc(r: ^Request) -> string`. |
+| `vary` | nil | Request header names that are part of the key. |
+| `statuses` | `{200}` | Answer codes that may be stored. |
+| `share_private` | false | Cache requests with `Authorization` or `Cookie`; their values stay in the key. |
+| `no_x_cache` | false | Do not send `X-Cache`. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Cache_Config{max_age_seconds = 30, vary = []string{"Accept-Language"}})
+ono.cache_purge(&app, "/users") // From any thread, for example after an update.
+```
+
+Register the cache after a login that reads anything other than `Authorization` or `Cookie`, such as an
+API key header or an IP filter: a hit answers at once, and what stands behind the cache does not run.
+
+### Idempotency
+
+`Idempotency_Config` watches requests with an idempotency key (default `Idempotency-Key`) and keeps
+the first answer for `lifetime_seconds`. A repeated key with the same method, path, query and body
+gets the stored answer with `Idempotency-Replayed: true`. The same key while the first request still
+runs gets `409`; the same key with another method, path or body gets `422` (without a `scope`,
+`Authorization` and `Cookie` are part of the fingerprint); `401`, `403`, `408`, `409`, `425`, `429`
+and `5xx` answers are not kept. Put `compress` before (outside) `idempotency`, so one stored answer
+serves different encodings. A repeated key gets the stored page as it was, so inline scripts with an old
+CSP nonce do not run in it. All loops agree through sharded locks, `max_bytes` is the shared memory
+limit, and an entry in progress is never dropped. The memory store sits behind the acquire, complete,
+drop, sweep and destroy operations in `mw_idempotency_store.odin` for a future Redis store.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `header` | `"Idempotency-Key"` | Request header that carries the key. |
+| `required` | false | Refuse a watched request without the key with `400`. |
+| `lifetime_seconds` | 86400 | How long a completed entry is kept. |
+| `max_bytes` | 4 MiB | Shared memory limit of the store. |
+| `methods` | `POST` | HTTP methods that are watched. |
+| `scope` | nil | Extra key part from a `proc(r: ^Request) -> string`, such as the user. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Idempotency_Config{required = true, methods = []string{"POST"}})
+```
+
+### Rate limit
+
+`Rate_Config` limits requests per key across all loops of the server. The table is split into
+16 shards (one shard when `max_keys` is below 16), each with its own lock and its part of
+`max_keys`, so loops rarely wait on one another. The least recently used key is removed when its
+shard is full. The default key is the client address, with IPv6 grouped by /64.
+
+| Setting | Meaning |
+| --- | --- |
+| `limit` | Requests allowed in the window; defaults to 100. |
+| `window_seconds` | Window in seconds; defaults to 60. |
+| `key` | Optional procedure that returns the request key. |
+| `max_keys` | Maximum remembered keys; defaults to 4096. |
+| `on_limit` | Optional answer when the limit is reached; defaults to 429. |
+| `no_headers` | Suppress rate-limit headers. |
+| `skip` | Optional procedure that skips the limiter. |
+
+```odin
+ono.use(&app, ono.Rate_Config{limit = 100, window_seconds = 60, max_keys = 4096})
+```
+
+### Body limit
+
+`Body_Limit_Config` refuses an oversized request before its body is read. The innermost limit wins,
+also across a mounted app, and may be above or below `App_Options.max_body_bytes`.
+
+| Setting | Meaning |
+| --- | --- |
+| `max_bytes` | Maximum body size in bytes. Zero permits an empty body. |
+| `message` | Response text for an oversized body; defaults to `Payload Too Large`. |
+| `skip` | Optional procedure that skips this limit when the head is received. |
+
+```odin
+ono.post(&app, "/upload", upload, ono.Body_Limit_Config{max_bytes = 1024 * 1024})
+```
+
+Body limits are not supported inside `some`: the framework cannot know which alternative will pass
+before the body arrives. Put the limit outside `some`.
 
 ### Modular routes
 
@@ -139,6 +599,331 @@ same route registration procs. Route functions take the typed proc signature
 directly, and `Body` carries an extra `location` field so `redirect` needs no
 context pointer.
 
+## Middleware pattern
+
+`use`, `group`, `group_use`, `route` and every route call (`get`, `post`, `on`,
+`all`, …) take `..Middleware(State)`. One value is either a procedure
+`proc(c: ^Ctx(State)) -> Res` or the settings struct of a built-in middleware.
+Both can stand in the same call:
+
+```odin
+ono.use(&app, mw_log, ono.Timing_Config{no_server_timing = true}, ono.Cors_Config{
+	allow_origins = []string{"https://app.example", "https://*.example.com"},
+	allow_credentials = true,
+})
+```
+
+**Settings.** A settings struct has `skip: Skip` and its own fields. The zero
+value is safe and does the usual thing. A wrong setting (such as an origin with
+a path) is not an error at the call. It becomes an `app_error` text, and
+`start` returns `.Invalid`. The settings are checked, copied and turned into
+prepared data once, inside the call that registers them, so they may live on
+the stack of a setup procedure. At request time the middleware only reads that
+data, so a request pays no check for them.
+
+**Skip.** `Skip :: proc(r: ^Request) -> bool`. When it returns true, the
+middleware is passed over. `Ctx(State)` converts to `^Request`, so
+`req_header`, `cookie`, `header`, `header_static`, `add_vary`, `arena`,
+`set_value`, `value`, `route_pattern` and `client_address` take either one.
+
+**Combinations.** They return a `Middleware(State)`, so they nest:
+
+| Call | Meaning |
+| --- | --- |
+| `except(&app, skip, a, b)` | Run `a` and `b` unless `skip(r)` is true. |
+| `every(&app, a, b)` | Run `a` and `b` in order, as one value. |
+| `some(&app, a, b)` | Try `a`, then `b`. The first one that calls `next` lets the request pass. When none does, the answer of the last one is the answer. Headers of a failed part are dropped. |
+
+```odin
+is_health :: proc(r: ^ono.Request) -> bool { return r.path == "/health" }
+
+ono.use(&app, ono.except(&app, is_health, auth, ono.Cors_Config{}))
+ono.use(&app, ono.some(&app, basic_auth, bearer_auth))
+```
+
+The parts are prepared at once in memory of the app, so a combination can be
+stored and used in more than one place until `app_destroy`. `&app` may also be a
+group of the app.
+
+**Your own middleware** is a plain procedure. Code after `next(c)` keeps working
+as it always did:
+
+```odin
+mw_log :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	res := ono.next(c)   // The rest of the chain and the handler run here.
+	log.infof("%s %s", c.method, c.path) // Runs after them.
+	return res
+}
+```
+
+That code sees the answer of the chain only. It does not see an answer that the
+error handler makes from an `Http_Error`, and it runs before the bytes are sent.
+When you need the final answer, or the size sent, register a hook:
+
+```odin
+_ = ono.on_answer(c, proc(r: ^ono.Request, res: ^ono.Res, data: rawptr) {
+	// The final answer, also one made by the error handler. Change it here.
+	// It does not run when the handler started a stream.
+})
+_ = ono.on_finish(c, proc(r: ^ono.Request, status: u16, body_bytes: int, data: rawptr) {
+	// Runs after the answer went to the engine.
+})
+```
+
+Hooks run in reverse order of registration. A request with no hooks pays one
+check. The built-in middleware that reads or changes an answer (`timing`,
+`zstd`) uses `on_answer` for this reason. The hook data and anything else a
+middleware keeps per request must live in `arena(c)`, which is reset after the
+answer. `Ctx` holds no pointer into itself.
+
+**Headers.** `header(c, name, value)` sets or replaces one and checks the bytes.
+A built-in whose value never changes builds a `Static_Header` once with
+`static_header(name, value, allocator)` in its prepare procedure, and sends it
+with `header_static(c, h)`. The bytes were checked at startup, and the header is
+copied as one piece. `header_static_list(c, list)` sends a batch whose names
+differ from each other: each is compared only with headers set before the call,
+and the rest are appended in one copy. More than 16 headers work: the list grows
+in the request arena and never drops one. `add_vary(c, "Origin")` merges a `Vary` token.
+
+**Adding a built-in** takes one file, `mw_<name>.odin`, with three parts:
+
+1. `<Name>_Config`, with `skip` and a safe zero value.
+2. `<name>_prepare(cfg, env: ^Prepare_Env) -> Prepared`. It checks the settings,
+   copies each slice and text that it keeps (`clone_texts` for a list),
+   allocates its data with `prepared_new(env, Data)` and returns a problem text
+   for a wrong setting.
+3. `<name>_run(c: ^Ctx($S), data: rawptr) -> Res`. It reads its data, does its
+   work and calls `next(c)`.
+
+Then add the config type to the `Middleware` union and one line to the `switch`
+in `mw_registry.odin`. Look at `mw_timing.odin` for the smallest example, and
+at `mw_cors.odin` for one with static headers.
+
+**Client address.** `client_address(r) -> (net.Address, bool)` returns the peer
+address. When the peer is a trusted proxy, it reads `App_Options.proxy_header`
+(`X-Forwarded-For` by default) from the right and stops at the first address
+that is not trusted. `App_Options.trusted_proxies` takes addresses, networks
+(`10.0.0.0/8`) and `unix` for a Unix socket peer. An IPv4-mapped IPv6 address
+counts as IPv4. The default is no trusted proxy, so a forged header is ignored.
+`start` returns `.Invalid` for an entry that is not an address.
+In an `on_finish` procedure the client may be gone already, and its address with it:
+ask for it in the middleware before `next(c)`.
+
+### Mounted apps
+
+`ono.mount(&app, "/blog", &blog)` joins an app with its own state type under a
+prefix. The inner route `/posts/:id` is reached at `/blog/posts/:id`. The inner
+app keeps its own state, middleware, error handler, `on_not_found` and 405
+answer. It also works when it is started alone.
+
+```odin
+Outer_State :: struct {
+	title: string,
+}
+
+Blog_State :: struct {
+	name: string,
+}
+
+blog_post :: proc(c: ^ono.Ctx(Blog_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	return ono.text(200, fmt.aprintf("%s %s %s", c.app.name, id, c.path, allocator = c.arena))
+}
+
+main :: proc() {
+	blog := ono.app_init(Blog_State, Blog_State{name = "blog"})
+	defer ono.app_destroy(&blog)
+	ono.get(&blog, "/posts/:id", blog_post)
+
+	app := ono.app_init(Outer_State, Outer_State{title = "site"})
+	defer ono.app_destroy(&app)
+	if !ono.mount(&app, "/blog", &blog) {
+		// ono.app_error(&app) says why.
+		return
+	}
+	// Start app here. A request to /blog/posts/7 sees c.path = /posts/7.
+}
+```
+
+- Middleware runs in this order: outer app, `mount` middleware, inner app,
+  route. `full_path(c)` is the path as the client sent it, while `c.path` is the
+  path without the prefix. `route_pattern(c)` has the full pattern, such as
+  `/blog/posts/:id`. `url_for` of an inner route includes the prefix.
+- Prefix parameters such as `/shops/:shop` are readable with `param(c, "shop")`
+  inside the inner app. `/blog` and `/blog/` both reach the inner route `/`.
+- Request values, response headers, streaming state and hooks are the same
+  request on both sides.
+- The inner routes join the outer router at compile time, so a request does one
+  lookup. An app without a mount pays nothing per request.
+- Mounting an app into itself, a cycle, a second mount at the same place, or a
+  change after `start` is noted for `app_error` and never crashes.
+- The caller owns the inner app. Keep it alive while the outer app exists, and
+  destroy the outer app before the inner one (`app_destroy` frees only the
+  outer app's data). Do not start or change the inner app while the outer app
+  runs.
+
+## Late answers
+
+Handlers run on event loops, so a handler that waits stops every other request of its
+loop. `defer_reply(c, timeout_seconds)` lets a request be answered later: after a timer,
+after a database answer, or from another thread. Return `later()` from the handler after
+the reply is prepared. `timeout_seconds` 0 takes `App_Options.late_timeout_seconds`
+(default 30); `App_Options.max_late` (default 10,000) caps the waiting answers of each
+loop. Over the cap, or with a negative timeout, `defer_reply` returns `false`:
+
+```odin
+late, ok := ono.defer_reply(c, 5)
+if !ok {
+	_ = ono.header(c, "Retry-After", "1")
+	return ono.err(503, "busy")
+}
+```
+
+A waiting request moves its context, request head, body and arena into its own memory
+from a pool of the loop. Path values, headers, body, claims, request values and the
+current middleware state stay valid. Requests that answer at once do no extra work: the
+context has no extra fields, and the dispatch path checks one flag only when a reply was
+deferred.
+
+**Call `defer_reply` first, then read from the request. What was read before it must be
+read again. What a thread uses must be a copy of its own, because the request can end at
+any time. `set_value` values are corrected only for texts directly inside the value, not
+behind pointers.**
+
+`late_run(late, run, data)` runs `run` once on the loop of the request with the moved
+`Ctx`, and its result is the answer. It may be called from any thread, also on the loop
+itself (it always posts, never runs inside the caller). `run` may call `next(c)` to
+continue the chain from where `defer_reply` was called. `late_gone(late)` tells from any
+thread whether nobody waits for the answer any more. `late_ctx(late)` returns the moved
+`Ctx` on the loop, or `nil` after the request ended. A `Late` value is small and stays
+safe while the app lives; after the server stopped, `late_run` returns `false`.
+
+`late_run_after(late, milliseconds, run, data)` (loop thread only) schedules `late_run`
+after a delay with a timer inside the slot. The timer is stopped when the request ends.
+`late_gone(late)` is true if the client left or the answer ended before it fires.
+
+### Timer
+
+```odin
+Slow_State :: struct {
+	value: int,
+}
+
+slow_after_timer :: proc(c: ^ono.Ctx(Slow_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	if !ono.late_run_after(late, 200, proc(c: ^ono.Ctx(Slow_State), data: rawptr) -> ono.Res {
+		_ = c
+		_ = data
+		return ono.text(200, "done later")
+	}) {
+		return ono.err(500, "timer failed")
+	}
+	return ono.later()
+}
+```
+
+### Answer from a thread
+
+```odin
+Slow_Job :: struct {
+	late: ono.Late(Slow_State),
+}
+
+slow_thread_run :: proc(data: rawptr) {
+	job := cast(^Slow_Job)data
+	// Ask the database or another service here.
+	_ = ono.late_run(job.late, proc(c: ^ono.Ctx(Slow_State), d: rawptr) -> ono.Res {
+		_ = d
+		return ono.text(200, "answered from a thread")
+	})
+	free(job) // A real app joins or pools its worker threads.
+}
+
+slow_from_thread :: proc(c: ^ono.Ctx(Slow_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 5)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	job := new(Slow_Job)
+	if job == nil {
+		return ono.err(500, "out of memory")
+	}
+	job.late = late
+	if thread.create_and_start_with_data(job, slow_thread_run) == nil {
+		free(job)
+		return ono.err(500, "thread failed")
+	}
+	return ono.later()
+}
+```
+
+### Middleware that waits and goes on
+
+A middleware calls `defer_reply` before `next(c)` and returns `later()`. When the wait
+ends, its `run` calls `next(c)`, which continues the chain right after that middleware.
+Code after `next(c)` in your own middleware runs when `later()` comes back, not at the
+real answer, so `on_answer` and `on_finish` are the right place for the final answer. A
+part of `some` that answers late is the last part that is tried. Built-in middleware,
+combinations such as `some` and `except`, and mounted apps work around late answers;
+`on_answer` and `on_finish` run once at the real answer, with hooks of both app sides
+for mounted apps.
+
+```odin
+User :: struct {
+	name: string,
+}
+
+Session_Job :: struct {
+	late: ono.Late(App_State),
+}
+
+session_loaded :: proc(data: rawptr) {
+	job := cast(^Session_Job)data
+	// Read the session from Redis or another service here.
+	_ = ono.late_run(job.late, proc(c: ^ono.Ctx(App_State), d: rawptr) -> ono.Res {
+		_ = d
+		_ = ono.set_value(c, User{name = "alice"})
+		return ono.next(c)
+	})
+	free(job)
+}
+
+session_middleware :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	late, ok := ono.defer_reply(c, 2)
+	if !ok {
+		_ = ono.header(c, "Retry-After", "1")
+		return ono.err(503, "busy")
+	}
+	job := new(Session_Job)
+	if job == nil {
+		return ono.err(500, "out of memory")
+	}
+	job.late = late
+	if thread.create_and_start_with_data(job, session_loaded) == nil {
+		free(job)
+		return ono.err(500, "thread failed")
+	}
+	return ono.later()
+}
+```
+
+An answer that comes late still goes through the same end: the error handler, `on_answer`
+and `on_finish` run once, whether the answer was immediate, late, from `late_run`, or the
+time limit (504 as an `Http_Error`). When the client leaves while the answer waits, only
+`on_finish` runs, with status 499. `stream_begin`, `write` and `end` work inside `late_run`
+as in a normal handler. `shutdown` waits for late answers within its limit; `stop` ends
+them with `on_finish` and status 503, without sending a response.
+
+Memory of 10,000 waiting requests with ordinary headers (method, host, user agent, accept,
+language and connection headers): about 3.7 KB each (measured as process RSS delta, about
+3.6 KB of tracked heap). Idle slots and the arena blocks they hold return on the loop
+sweep, as with `Pending_Req`.
+
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
@@ -169,21 +954,10 @@ context pointer.
 
 ### Batteries
 
-Opt-in helpers in `batteries.odin` compose with the other packages:
+Opt-in helpers in `batteries.odin` compose with the other packages. JWT
+authentication is a built-in middleware; see [JWT authentication](#jwt-authentication).
 
 ```odin
-// JWT middleware: validates Authorization: Bearer <token> with zero-alloc
-// jwt.verify_into and stores claims on c.jwt_claims, c.jwt_header,
-// c.jwt_payload and c.jwt_verified.
-jwt_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
-	cfg := ono.Jwt_Config{
-		algorithm = .HS256,
-		key = ono_key,
-		verify_options = jwt.DEFAULT_VERIFY_OPTIONS,
-	}
-	return ono.jwt_auth_middleware(c, cfg)
-}
-
 // Rate limiting: builds a generic Rate_Limit_Config(State) around a
 // ratelimit.Keyed_Limiter and returns 429 with Retry-After and
 // X-RateLimit-Remaining headers when denied.
@@ -197,8 +971,6 @@ rate_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 }
 ```
 
-- `jwt_auth_middleware(c, cfg)` returns 401 Unauthorized on missing, malformed,
-  expired or tampered tokens and sets `WWW-Authenticate`.
 - `ratelimit_middleware(c, cfg)` sets `X-RateLimit-Remaining` on every
   response and `Retry-After` on 429 (seconds, rounded up). `Keyed_Limiter` is
   not internally locked; shard it per worker or guard it when sharing across
@@ -238,6 +1010,252 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 }
 ```
 
+## Query, forms and validation
+
+Reading input is one line in a handler. The `valid_*` helpers parse the input
+straight into bound `valo` fields, with memory from the request arena only.
+They return `nil` when the input is good, so `or_return` stops the handler on a
+bad one. Otherwise the result is a ready answer with `Content-Type:
+application/problem+json`:
+
+- `400` when the JSON text is not valid JSON.
+- `415` when the content type is not the expected type.
+- `422` when the input breaks a rule.
+- `413` when a form body goes over a limit.
+
+```odin
+package main
+
+import "core:fmt"
+import "onaz:ono"
+import v "onaz:valo"
+
+App_State :: struct {
+	dir: string,
+}
+
+User_In :: struct {
+	name:    string,
+	email:   string,
+	address: struct {
+		city: string,
+		zip:  string,
+	},
+}
+
+// One line checks and fills User_In. On a bad body it answers 400, 415 or 422.
+create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	u: User_In
+	addr := [2]v.Field{
+		v.field("city", &u.address.city, .Required, v.min(2)),
+		v.field("zip", &u.address.zip, .Required, v.min(5)),
+	}
+	fields := [3]v.Field{
+		v.field("name", &u.name, .Required, v.min(2), v.max(64)),
+		v.field("email", &u.email, .Required, .Email),
+		v.object("address", addr[:]),
+	}
+	ono.valid_json(c, fields[:]) or_return
+	return ono.json(c, 201, u.name)
+}
+
+// Optional query getters: query(c, name), query_req(c, name), query_i64(c, name),
+// query_all(c, name) -> []string, and query_pairs(c) to walk over all of them.
+list_users :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	tags := ono.query_all(c, "tag")
+	page := ono.query_i64(c, "page") or_return
+	// pairs := ono.query_pairs(c)
+	// for name, value in ono.query_next(&pairs) { ... }
+	return ono.json(c, 200, struct{ tags: []string, page: i64 }{tags, page})
+}
+
+Upload_In :: struct {
+	title: string,
+}
+
+// Forms parse at most once per request, also when read field by field.
+upload :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	form_in: Upload_In
+	fields := [1]v.Field{v.field("title", &form_in.title, .Required, v.min(3))}
+	ono.valid_form(c, fields[:]) or_return
+
+	file, ok := ono.form_file(c, "picture")
+	ono.guard(ok, 422, "picture is required") or_return
+	// file.name is the client file name, file.content_type and file.data are the part's.
+	return ono.json(c, 200, struct{ title: string, name: string }{
+		form_in.title, file.name,
+	})
+}
+
+// Show query, form and path values converted to every valo type.
+search :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	limit: i32
+	fields := [1]v.Field{v.field("limit", &limit, .Required, v.range(1, 100))}
+	ono.valid_query(c, fields[:]) or_return
+	return ono.json(c, 200, limit)
+}
+
+// Path parameters are validated the same way, for example on /users/:id.
+show_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	id: u64
+	fields := [1]v.Field{v.field("id", &id, .Required, v.min_u64(1))}
+	ono.valid_params(c, fields[:]) or_return
+	return ono.json(c, 200, id)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	ono.post(&app, "/users", create_user)
+	ono.get(&app, "/users", list_users)
+	ono.post(&app, "/upload", upload)
+	ono.get(&app, "/search", search)
+	ono.get(&app, "/users/:id{[0-9]+}", show_user)
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
+}
+```
+
+### Errors
+
+An error answer has this exact shape:
+
+```json
+{"title":"Unprocessable Entity","status":422,"errors":[{"path":"address.zip","code":"too_short","message":"is too short","min":5}]}
+```
+
+`min` and `max` hold the numbers of a limit (`Too_Short`, `Too_Long`, `Min`,
+`Max`, `Range`, `Exact_Len` and the array length codes). Client text in an error
+(such as an unknown field name) is JSON-escaped. `Valid_Options` holds
+`options: valo.Options`, `on_invalid` and `max_errors` (32 by default). The
+callback is `proc(c: ^ono.Request, issues: []valo.Issue) -> ono.Res`; a `^Ctx`
+converts to `^Request`, so it works with every app state. A non-nil answer from
+it replaces the default one. The options may live on the stack of the handler;
+the answer never points into them.
+
+### Codes
+
+`code` is one of these fixed words, made from `valo.Code`:
+`none`, `required`, `null_not_allowed`, `wrong_type`, `out_of_range`,
+`too_short`, `too_long`, `exact_len`, `min`, `max`, `range`, `gt`, `lt`,
+`multiple_of`, `not_finite`, `not_in_choices`, `prefix`, `suffix`, `contains`,
+`invalid_email`, `invalid_url`, `invalid_uuid`, `invalid_ipv4`, `invalid_ipv6`,
+`invalid_date`, `invalid_datetime`, `invalid_slug`, `invalid_semver`,
+`invalid_hex`, `invalid_digits`, `invalid_alpha`, `invalid_alnum`,
+`must_be_true`, `must_be_false`, `too_few_items`, `too_many_items`,
+`duplicate_item`, `fixed_len_mismatch`, `unknown_field`, `syntax`,
+`scratch_too_small`, `out_of_memory`, `custom`.
+
+Transport errors also use this list: `wrong_type` for 415, `syntax` for
+malformed bodies and path escapes, `too_many_items` and `too_long` for over-limit
+pairs, parts and names, and `out_of_memory` for 500.
+
+### Forms and query readers
+
+- `query(c, name)` and `query_req(c, name)` return the first value, as before.
+  `query_all(c, name)` returns every decoded value in order, and
+  `pairs := ono.query_pairs(c)` starts a walk over decoded names and values:
+  `for name, value in ono.query_next(&pairs) { ... }`. A bad percent escape
+  keeps the raw text, the same as `query`.
+- `form_value(c, name)`, `form_all(c, name)` and `form_file(c, name)` read
+  urlencoded and multipart forms. A form is parsed at most once per request,
+  also when read field by field. A wrong content type gives `415` to
+  `valid_form`; a malformed body gives `400`; a limit gives `413`.
+- `Form_File` holds `name` (the client file name), `content_type` and `data`.
+- Values from `query_all`, `query_pairs` and the form readers point into the
+  query or request body, or into the request arena after decoding or
+  transforming. Strings in `valid_*` targets point into the body or the request
+  arena as well. All of them live until the request ends.
+
+### Limits
+
+| Constant | Value | Applies to |
+| --- | ---: | --- |
+| `MAX_QUERY_PAIRS` | 256 | Query pairs read by `query_all`, `query_pairs`, `valid_query`. |
+| `MAX_FORM_PAIRS` | 1024 | Text fields in an urlencoded or multipart form. |
+| `MAX_FORM_PARTS` | 1024 | Parts in a multipart form. |
+| `MAX_FIELD_NAME` | 256 | Length of a query, form or path parameter name. |
+
+A body over a limit is refused with `413` or `400`; a hostile body cannot make
+the readers run longer than the limit allows.
+
+## Pages from templates
+
+`ono.render(c, view, data, status := 200)` renders a compiled
+`onaz:text/html_template` view into the request arena and returns a
+`text/html; charset=utf-8` response. Prepare the template set and view once at
+startup, then share the read-only view between handlers and threads. A failed
+render returns a `500` error.
+
+```odin
+package main
+
+import "onaz:ono"
+import tmpl "onaz:text/html_template"
+
+Row :: struct {
+	name: string,
+	qty:  int,
+}
+
+Page :: struct {
+	title: string,
+	rows:  []Row,
+}
+
+App_State :: struct {
+	view: ^tmpl.View(Page),
+}
+
+products :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	page := Page{
+		title = "Products",
+		rows = []Row{{name = "apple", qty = 3}},
+	}
+	return ono.render(c, c.app.view, &page)
+}
+
+main :: proc() {
+	set: tmpl.Set
+	tmpl.set_init(&set)
+	defer tmpl.set_destroy(&set)
+
+	_, _ = tmpl.set_add(&set, "layout", `<!doctype html>
+<html>
+<head><title>{{#block title}}Site{{/block}}</title></head>
+<body>{{#block body}}{{/block}}</body>
+</html>`)
+	_, _ = tmpl.set_add(&set, "products", `{{#extends layout}}
+{{#block title}}{{ title }}{{/block}}
+{{#block body}}
+<ul>
+{{#each rows as row}}
+  <li>{{ row.name }} x {{ row.qty }}</li>
+{{else}}
+  <li>No products.</li>
+{{/each}}
+</ul>
+{{/block}}`)
+
+	view, _, ok := tmpl.view_make(&set, "products", Page)
+	if !ok {
+		return
+	}
+	defer tmpl.view_destroy(&view)
+
+	app := ono.app_init(App_State, App_State{view = &view})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/products", products)
+
+	rs, serr := ono.start(&app, "127.0.0.1", 8080)
+	if serr != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
 ## Lifecycle and limits
 
 - `start(&app, host, port, loops)` returns `Running_Server(State)` after all
@@ -245,30 +1263,584 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
   On Linux multiple loops share the endpoint with `SO_REUSEPORT`; on other
   targets loops clamp to 1 and reuse_port is disabled.
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
-  arenas, pooled pending requests, servers and slices.
-- `listen` is the blocking convenience wrapper.
-- Router supports up to `MAX_PARAMS` (8) params per route, strict trailing
-  slashes, HEAD-to-GET fallback, and 405 with `Allow`.
+  arenas, pooled pending requests, servers and slices. It cuts every
+  connection at once; `shutdown` (below) lets running requests finish first.
+  One app may run several servers at once, such as TCP and Unix. Each loop owns
+  its middleware state, and the metrics page adds up all of them.
+- `listen` is the blocking convenience wrapper. It returns when any loop ends,
+  stops the others, and gives `.None` after a normal stop or the error of the
+  loop that failed. `server_error(&rs)` reports the first loop error of a
+  running server (lowest loop number), `.None` while all is well.
+- A full server keeps running. At `App_Options.capacity`, or when the process
+  runs out of file handles, the listener pauses and clients wait in the kernel
+  queue until a slot or a handle is free again.
+- `host` is an IPv4 or IPv6 address, or `"localhost"` (IPv4). `"::1"` and
+  `"[::1]"` mean the same. `""` and `"0.0.0.0"` serve IPv4 only. `"::"` serves
+  IPv6 and IPv4.
+- `start_unix(&app, path, loops, mode)` and `listen_unix` serve on a Unix
+  socket, for example behind a reverse proxy. `Running_Server.path` is set and
+  `port` is 0. `mode` is an `os.Permissions`; the default is `0o660`
+  (`os.perm(0o600)` builds another one). Put the proxy's user in the group of
+  the socket, or widen `mode`.
+- A leftover socket file is replaced. A socket that somebody serves gives
+  `.System`, and any other file gives `.Invalid`; both are left alone. `stop`
+  removes only the file this server made.
+- On Linux `loops` share one socket. Elsewhere one loop runs. Windows returns
+  `.Unsupported`.
+- Router supports up to `MAX_PARAMS` (8) values per route, trailing slashes
+  that are strict unless `App_Options.trailing_slash = .Ignore`, HEAD-to-GET
+  fallback, and 405 with `Allow`. More in [Routing](#routing).
+
+## Testing without a network
+
+`test_client` joins a test to the app without a port and without a thread. It runs the
+same worker as `start`: request parsing, routing, middleware, the handler and the answer
+writer are the real ones, only the socket is a local pair. `test_send` sends one request
+and runs the loop until the answer is complete or `Test_Options.timeout_ms` (default
+5000) ends. The loop belongs to the calling thread, so create and use a client on one
+thread and call `test_end` on that thread. Many threads may each own a client.
+
+`Test_Answer` has `status`, `headers`, `body` and `error`. `test_header` finds a header
+without regard to case, and `test_json` unmarshals the body. The slices stay valid until
+the next `test_send` or `test_more`. `test_more` reads the next piece of an answer that
+stays open: it returns when new bytes arrive or the answer completes, or sets
+`error = .Timeout` when nothing came before the limit. A request that never ends gives
+`.Timeout`, not a hang. Set `Test_Options.keep_cookies = true` to send saved
+`Set-Cookie` values in later requests.
+
+The client has no network address, so `client_address` finds none and a rate limit or an IP
+filter answers 403. To test them, start the app with
+`App_Options.trusted_proxies = {"unix", "127.0.0.1"}` and send the address in the
+`X-Forwarded-For` header.
+
+`routes` lists method, pattern, name, number of middleware and host of every route,
+including mounted apps with their prefix. `routes_print` writes a tidy table sorted by
+pattern to an `io.Writer`.
+
+```odin
+package main
+
+import "core:strings"
+import "core:testing"
+import "onaz:net/loop"
+import "onaz:ono"
+
+App_State :: struct {
+	name: string,
+}
+
+show_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	return ono.text(200, strings.concatenate({c.app.name, " ", id}, c.arena))
+}
+
+save_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	body := ono.bind_json(c, struct {
+		name: string,
+	}) or_return
+	return ono.json(c, 201, struct {
+		saved: string,
+	}{body.name})
+}
+
+login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	_ = ono.set_cookie(c, ono.Cookie{name = "sid", value = "abc", path = "/"})
+	return ono.text(200, "in")
+}
+
+@(test)
+test_items :: proc(t: ^testing.T) {
+	app := ono.app_init(App_State, App_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/items/:id", show_item, name = "item")
+	ono.post(&app, "/items", save_item, name = "save")
+	ono.get(&app, "/login", login)
+
+	client, err := ono.test_client(&app, ono.Test_Options{
+		timeout_ms = 1000,
+		keep_cookies = true,
+	})
+	if !testing.expect_value(t, err, loop.Error.None) {
+		return
+	}
+	defer ono.test_end(client)
+
+	a := ono.test_send(client, "GET", "/items/42")
+	testing.expect_value(t, a.error, ono.Test_Error.None)
+	testing.expect_value(t, a.status, 200)
+	testing.expect_value(t, string(a.body), "onaz 42")
+
+	body := transmute([]u8)string(`{"name":"book"}`)
+	a = ono.test_send(client, "POST", "/items", body, []ono.Header_Pair{
+		{name = "Content-Type", value = "application/json"},
+	})
+	saved: struct {
+		saved: string,
+	}
+	defer delete(saved.saved)
+	testing.expect(t, ono.test_json(&a, &saved))
+	testing.expect_value(t, saved.saved, "book")
+
+	list := ono.routes(&app)
+	defer delete(list)
+	testing.expect_value(t, len(list), 3)
+	testing.expect_value(t, list[0].name, "item")
+	table: strings.Builder
+	defer strings.builder_destroy(&table)
+	testing.expect(t, ono.routes_print(&app, strings.to_writer(&table)) == nil)
+	testing.expect(t, strings.contains(strings.to_string(table), "/items/:id"))
+}
+```
+
+## Routing
+
+```odin
+ono.get(&app, "/posts/:type?", list_posts)               // `:type` may be missing.
+ono.get(&app, "/users/:id{[0-9]+}", show_user)            // A rule: the whole segment must match.
+ono.get(&app, "/users/:name", show_name)                  // Plain `:param` comes after the rules.
+ono.get(&app, "/wild/*/card", card)                       // `*` in the middle: one segment, no value.
+ono.get(&app, "/files/*path", file)                       // `*` last: the rest, also nothing.
+ono.all(&app, "/ping", any_method)                        // Every method. An exact method wins.
+ono.on(&app, {"PUT", "PURGE"}, {"/a", "/b"}, cache_op)    // Any HTTP method names, many patterns.
+ono.get(&app, "/users/:id", show_user, name = "user")     // A name for url_for.
+```
+
+- Order at one place: static, rules (first added first), `:param`, middle `*`, trailing `*`.
+  A rule that does not match is no error: the search goes on to the next choice.
+- A rule is a regular expression for one segment: literals, `.`, classes, `\d`, `\w`,
+  groups with `|`, `+ * ? {m} {m,n}`. Matching is linear and allocates nothing.
+- `HEAD` takes a `HEAD` route, else the `GET` route, else an `all` route. A 405
+  lists the custom methods too.
+- `host(&app, "api.example.com")` gives a view; `*.example.com` takes one or more labels
+  and `:tenant.example.com` stores one label, read with `param(c, "tenant")`. The Host
+  header is compared without port and case. An exact host wins over a pattern. A request
+  with no view, or a path that the view has no route for, is served by the app's own routes.
+  An app that never calls `host` does no host work.
+- `url_for(c, "user", "42")` builds the path of a named route. Values are percent-encoded and
+  fill the parameters in order. It returns `false` for an unknown name or a wrong number of values.
+- `set_value(c, value)` and `value(c, T)` pass one value for each type from a middleware to
+  the handler. The value lives in the request arena. The first value of a type stays.
+- Middleware of a group also runs for a 404 or 405 under its prefix (the longest prefix wins,
+  whole segments only), so CORS preflight and logging cover paths with no route. A request that
+  finds its route pays nothing for this.
+- A registration that cannot work (bad pattern or rule, nil handler, a name used twice,
+  more than 24 custom methods, more than `MAX_PARAMS` values with a host) is kept for
+  `app_error(&app)`, and `start` returns `.Invalid`.
+
+### URL rules
+
+URL rules run before the route lookup, so they are not middleware. They use the same
+router patterns and captures as routes; a redirect keeps the query and its target is
+always a local path without backslashes or line breaks. Redirect status is 301, 302,
+303, 307 or 308. A target placeholder must name a parameter of the pattern, and a
+rewrite target has no query. Redirects still run global middleware.
+
+```odin
+ono.redirect_rule(&app, "/old/:id", "/new/:id", 301)
+ono.rewrite_rule(&app, "/v1/*", "/api/v1/*")
+
+app := ono.app_init(App_State, App_State{}, ono.App_Options{
+	redirect_slash = .Remove, // 301 for GET/HEAD, 308 for other methods
+	method_override = "X-HTTP-Method-Override", // POST to PUT, PATCH or DELETE only
+})
+```
+
+### Graceful stop
+
+`shutdown(&rs, seconds := 10) -> bool` ends the server without breaking
+requests that are still running:
+
+- Every loop takes no new client. Clients that already wait in the kernel queue
+  of a TCP listener are accepted first and answered.
+- A connection with no request in progress is closed at once. A running request
+  finishes, its answer says `Connection: close` if the head was not sent yet,
+  and the connection ends after it. Pipelined requests behind it do not start.
+- After `seconds`, the connections that are left are closed and `on_aborted`
+  fires once for each unfinished request. A client that never reads, or never
+  finishes its upload, cannot hold the server longer.
+- Then it joins the threads and releases everything, as `stop` does. It returns
+  `true` when every loop ended before the limit. A second call, or a call after
+  the loops ended by themselves, does nothing more and returns `true`.
+- With a Unix socket the file is removed first.
+- Upgraded connections stay open until the limit.
+- A connection ends with a FIN, as after any `Connection: close`, and stays until
+  the client closes too. A client that connected but sent nothing is closed at the
+  next 4 s tick.
+
+A program that ends on Ctrl+C or SIGTERM needs only what `core:c/libc` offers.
+The handler wakes `main` through a semaphore, so nothing polls. The same file
+builds on Linux, macOS and Windows; Windows has no SIGTERM, so only Ctrl+C
+reaches it there.
+
+```odin
+package main
+
+import "core:c/libc"
+import "core:sync"
+import "onaz:ono"
+
+App_State :: struct {}
+
+hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	return ono.text(200, "hello")
+}
+
+// The signal handler has no context, so it only wakes main.
+stop_signal: sync.Sema
+
+on_signal :: proc "c" (sig: libc.int) {
+	sync.sema_post(&stop_signal)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/hello", hello)
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+	if err != .None {
+		return
+	}
+	libc.signal(libc.SIGINT, on_signal)  // Ctrl+C: Linux, macOS, Windows.
+	libc.signal(libc.SIGTERM, on_signal) // `kill`, systemd, Docker: Linux and macOS.
+	sync.sema_wait(&stop_signal)
+
+	// Finish running requests, but give up after 10 seconds.
+	_ = ono.shutdown(&rs, 10)
+}
+```
+
+## OpenAPI document
+
+`describe` adds text to a route, and `openapi` serves an OpenAPI 3.1 document at a path. The
+schemas come from the same `valo` rules the server checks with. The document is built once when the
+app starts, kept in memory and sent with an `ETag` (`304` when the client has it), so it costs other
+requests nothing. Details: [`docs/feature/ono-openapi.md`](../../docs/feature/ono-openapi.md).
+
+```odin
+import "onaz:ono"
+import v "onaz:valo"
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+
+	ono.get(&app, "/users", list_users)
+	ono.post(&app, "/users", create_user)
+	ono.get(&app, "/users/:id{[0-9]+}", get_user)
+
+	// One rule list serves two jobs: the handler checks with it (it may bind targets and live on
+	// the stack), and `describe` copies what it needs. Rules for the document have no targets:
+	// use `v.str("name", ...)`, not `v.field_str("name", &name, ...)`.
+	user_in := []v.Field{
+		v.str("name", .Required, v.min(3), v.max(64)),
+		v.str("email", .Required, .Email),
+	}
+	user_out := []v.Field{v.u64_rule("id", .Required), v.str("name", .Required)}
+
+	ono.describe(&app, "GET", "/users", ono.Route_Doc{
+		summary = "List users", id = "listUsers", tags = {"users"},
+		query = {v.int_rule("page", v.min(1))},
+		answers = {{status = 200, body = user_out, list = true}},
+		security = {"bearer"},
+	})
+	ono.describe(&app, "POST", "/users", ono.Route_Doc{
+		summary = "Create a user", id = "createUser", tags = {"users"},
+		body = user_in,
+		answers = {{status = 201, body = user_out}},
+		security = {"bearer"},
+	})
+	ono.describe(&app, "GET", "/users/:id{[0-9]+}", ono.Route_Doc{
+		summary = "Read a user", id = "getUser", tags = {"users"},
+		params = {v.u64_rule("id", v.min_u64(1))},
+		answers = {{status = 200, body = user_out}, {status = 404}},
+	})
+
+	security := []ono.Security_Doc{{name = "bearer", kind = .Bearer, bearer_format = "JWT"}}
+	ono.openapi(&app, "/openapi.json", {title = "Users", version = "1.0.0", security = security})
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	// A route that does not exist, a route described twice, a repeated id or an unknown
+	// security name makes start return .Invalid; ono.app_error(&app) says why.
+	_ = rs
+	_ = err
+}
+```
+
+`openapi_json(&app, info)` returns the same text for a file or a test. A complete document of an
+example app is made by `test_openapi_example` in `openapi_test.odin`.
+
+## How route lookup works
+
+`router_compile` turns the routes into flat tables in one memory block.
+`router_match` only reads them, so many threads share one router, and it
+never allocates. A router that is not compiled finds nothing.
+
+- A route without `:param` or `*` goes in a hash table keyed by the whole path.
+  One hash of the path, one byte-by-byte check of the hit, then the method.
+- Every other route goes in a compressed prefix tree over bytes. The walk takes
+  the static child first, then the rule edges, the `:param` edge, a middle `*`
+  and the trailing `*`. A `:param` edge takes the segment and its slash. A rule
+  is a table of states (a DFA) made when the route is added.
+- Optional parameters and an ignored trailing slash are extra patterns made at
+  compile time, so a request pays nothing for them.
+- The walk has no recursion. When it fails, a table made at compile time names
+  the nearest node with a choice left, so a missing method on the best path
+  falls to the next path.
+- Worst case: a node is entered at most once and costs one scan of the segment
+  it takes, so the work depends on the table, not on how an attacker shapes the
+  path. The stack use is constant.
+- 130 routes of the GitHub REST API shape compile to 10,912 bytes.
+
+Details and limits are in [`docs/feature/ono-router.md`](../../docs/feature/ono-router.md).
+
+The prefix-tree design owes ideas to the Rust router
+[`matchit`](https://github.com/ibraheemdev/matchit) (Ibraheem Ahmed, MIT) and,
+through it, to the Go router `httprouter` (Julien Schmidt, BSD-3-Clause). No code
+was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
-| `router.odin` | Flat segment trie, static/param/wildcard precedence, 404/405 Allow, zero-alloc match. |
+| `router.odin` | Router API: add, compile, match, 404/405 Allow, HEAD fallback. |
+| `router_method.odin` | Method bits: standard, custom names and `all`; the `Allow` text. |
+| `router_pattern.odin`, `router_build.odin` | Pattern check and tokens; the prefix tree built at compile time. |
+| `router_rule.odin`, `router_rule_dfa.odin` | Rules: the regular expression parser and the state table that matches a segment. |
+| `app_routes.odin`, `app_compile.odin` | `get`, `all`, `on` and the others, `app_error`; the compile of the chains and routers. |
+| `host.odin`, `fallback.odin`, `url_for.odin`, `values.odin` | Host views, group middleware for 404 and 405, named routes, request values. |
+| `router_flatten.odin`, `router_static.odin`, `router_compile.odin` | Flat tables of the tree, the whole-path hash table, one block with carved tables. |
+| `router_check.odin` | Compile-time proof that every table index is in range. |
+| `router_search.odin`, `router_search_full.odin`, `router_scan.odin`, `router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
+| `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
-| `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
+| `mount.odin`, `mount_compile.odin`, `mount_run.odin` | Mounted apps: setup checks, flattened routes and fallbacks, and the typed request bridge. |
+| `extract.odin` | Fallible extractors, optional getters, `query_all` and `query_pairs`, URL decoding, JSON and protobuf binding. |
+| `forms.odin` | Lazy urlencoded and multipart form readers: `form_value`, `form_all`, `form_file`. |
+| `valid.odin`, `valid_error.odin` | `valid_json`, `valid_form`, `valid_query`, `valid_params`; error codes and `problem+json` answers. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
-| `server.odin` | Per-loop worker, arena and pending pool, server callback bridge, start/stop/listen. |
-| `middleware.odin` | CORS, timing and Zstd compression middlewares. |
+| `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
+| `match.odin` | From a request head to its redirect, route and chain; used for the answer and for the body limit. |
+| `testing.odin`, `testing_wire.odin` | `test_client`, `test_send`, `test_more`, `test_end`; request building, answer parsing and cookies. |
+| `routes.odin` | `Route_Info`, `routes` and `routes_print`. |
+| `shutdown.odin` | `shutdown`: drain every loop, wait for the limit, then stop. |
+| `listen.odin` | Host parsing, `start_unix` and `listen_unix`. |
+| `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
+| `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |
+| `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
+| `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
+| `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
+| `mw_access_log.odin`, `mw_body_limit.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_rate.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_compress.odin`, `mw_compress_negotiate.odin`, `mw_compress_loop.odin` | Compression settings, negotiation, media types and the compressors of each loop. |
+| `mw_cache.odin`, `mw_cache_store.odin`, `mw_cache_response.odin` | Response cache, per-loop flat store, purge log and saved answers. |
+| `mw_idempotency.odin`, `mw_idempotency_store.odin`, `mw_idempotency_acquire.odin` | Idempotency middleware and its shared sharded flat store. |
+| `mw_basic.odin`, `mw_bearer.odin`, `auth_token.odin`, `mw_jwt.odin`, `mw_jwt_keys.odin` | Basic, bearer and JWT login middleware; shared token reading; replaceable key sets. |
+| `mw_session*.odin` | Encrypted cookie and bounded sharded memory sessions; session data and cookie helpers. |
+| `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
+| `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin`, `mw_secure_headers_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing, Zstd and security headers. |
+| `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
+| `url_rules.odin` | Redirect, rewrite, trailing-slash and method-override rules before route lookup. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
-| `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
+| `batteries.odin` | Rate limiting, multipart form and SSE helpers, bearer token parsing. |
+| `mw_basic_test.odin`, `mw_bearer_test.odin`, `mw_jwt_test.odin` | Login middleware, wrong settings, skip, rotation and stack lifetime tests. |
+| `mw_session_test.odin`, `mw_session_cookie_test.odin`, `mw_session_memory_test.odin`, `mw_session_reset_test.odin` | Session stores, cookie cipher, limits, sweep, mounted apps, multi-loop and reset-after-destroy tests. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
+| `router_edge_test.odin`, `router_limits_test.odin`, `router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
+| `router_ref_test.odin`, `router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
+| `router_ref_ext_test.odin`, `router_random_ext_test.odin` | The same for rules, middle `*`, optional parameters, ignored slashes, custom methods and `all`. |
+| `router_methods_test.odin`, `router_rule_test.odin`, `router_routing_test.odin`, `router_check_test.odin` | Methods and `all`, the rule engine, the order of the new pattern kinds, damaged tables. |
+| `app_routing_test.odin`, `app_host_test.odin` | End-to-end: `all`, `on`, optional parameters, rules, names, values, registration problems, host views, group middleware on 404 and 405. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
+| `mw_compress_test.odin`, `mw_cache_test.odin`, `mw_idempotency_test.odin`, `mw_*_review_test.odin` | Settings, answer kinds, chain order, purge, limits, wrong settings, headers, mounts, sweeps and leaks for the three middlewares. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
-| `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
+| `mount_test.odin` | Mounted apps: two state types, order, paths, prefix values, error and fallback handlers, request values and hooks, setup errors, nested mounts. |
+| `forms_test.odin`, `valid_test.odin` | Query, form and validation readers, limits, error JSON, all valo target types, seeded fuzz and per-request reset. |
+| `batteries_test.odin` | Loopback tests for send_file/static_dir, rate limit, multipart, SSE, njson and zero-leak tracking. |
+| `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
+| `testing_test.odin`, `routes_test.odin` | Test client answers, cookies, streaming steps, limits, parallel threads, real-port comparison, route listing and printing. |
+
+## Authentication
+
+### Basic authentication
+
+`Basic_Config` checks HTTP Basic credentials before the handler. `basic_user(c)` returns the
+accepted name. Use HTTPS to protect credentials in transit.
+
+| Setting | Meaning |
+| --- | --- |
+| `users` | Accepted `Basic_User` values with `name` and `password`; one of `users` or `check` is required. |
+| `check` | Optional `proc(r, name, password) -> bool` that accepts credentials. |
+| `realm` | Challenge realm; quotes, backslashes, control bytes and values over 256 bytes are rejected. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	users := []ono.Basic_User{{name = "alice", password = os.get_env("ALICE_PASSWORD", context.allocator)}}
+	ono.use(&app, ono.Basic_Config{users = users, realm = "Members"})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### Bearer authentication
+
+`Bearer_Config` accepts a configured token or one approved by `check`. Missing tokens receive 401,
+malformed tokens receive 400, and incorrect tokens receive 401 with `invalid_token`.
+`Token_From` has `header`, `scheme`, `cookie` and `query`; its zero value reads
+`Authorization: Bearer`. Setting `header` without a scheme makes it an API key header.
+
+| Setting | Meaning |
+| --- | --- |
+| `tokens` | Accepted token values; an empty value is rejected at startup; one of `tokens` or `check` is required. |
+| `check` | Optional `proc(r, token) -> bool` that accepts a token. |
+| `from` | `Token_From` source; zero selects Authorization Bearer. |
+| `realm` | Optional challenge realm. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	token := os.get_env("API_TOKEN", context.allocator)
+	ono.use(&app, ono.Bearer_Config{tokens = []string{token}, from = {header = "X-Api-Key"}})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### JWT authentication
+
+`Jwt_Config` verifies tokens and puts the verified header, claims and payload on the context.
+The algorithm always comes from the configured key, never from the token; an unknown `kid` is
+refused. A key set can be replaced while requests are running. Create one `Jwt_Keys`, call
+`jwt_keys_set(&keys, json)` (the optional third argument selects the allocator), and keep it
+alive until the app stops. Keep the key objects that `Jwt_Config.key` and `Jwt_Keys` point to
+alive for as long as the app runs; the middleware copies only its text slices and HMAC secret.
+Call `jwt_keys_destroy` afterwards. Each key needs a unique, non-empty `kid`. A custom allocator
+passed to `jwt_keys_set` must stay valid and be safe across threads until that set is replaced
+or destroyed. The old direct call `jwt_auth_middleware(c, cfg)` still works.
+
+| Setting | Meaning |
+| --- | --- |
+| `keys` | Replaceable `Jwt_Keys`; each key determines the allowed algorithm. |
+| `key`, `algorithm` | Single verification key and its allowed algorithm when `keys` is nil. |
+| `verify_options` | Claim checks; zero uses the JWT defaults. |
+| `from` | `Token_From` source; zero selects Authorization Bearer. |
+| `header_name`, `scheme` | Legacy header settings; do not combine them with `from`. |
+| `optional` | Allow a missing token; an invalid token is still rejected. |
+| `check` | Optional `proc(r, claims) -> bool` that accepts verified claims. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "onaz:ono"
+import "onaz:crypto/jwt"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	keys: ono.Jwt_Keys
+	defer ono.jwt_keys_destroy(&keys)
+	jwks_document := transmute([]u8)string(`{"keys":[]}`)
+	if ono.jwt_keys_set(&keys, jwks_document) != jwt.Error.None {
+		return
+	}
+	ono.use(&app, ono.Jwt_Config{keys = &keys})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### Sessions
+
+`Session_Config` stores encrypted session data in a cookie by default (`.Cookie`, at most 4 KB,
+no server memory). `.Memory` keeps a 256-bit random id in the cookie and the data in a bounded
+store shared by all loops; expired entries are swept in bounded steps and least recently used
+entries are evicted first. Supply 32-byte secrets from secure configuration. `secrets` accepts
+several keys for rotation: the first signs new cookies and all can open old ones. The cookie is
+`HttpOnly`, `Secure` and `SameSite=Lax` unless told otherwise.
+
+| Setting | Meaning |
+| --- | --- |
+| `store` | `.Cookie` or `.Memory`; zero selects `.Cookie`. |
+| `secret`, `secrets` | One key or a rotation list of up to 16 keys, each 32 bytes. |
+| `cookie_name`, `path`, `domain` | Cookie scope; defaults are `session` and `/`. |
+| `same_site`, `insecure` | SameSite defaults to `Lax`; Secure is on unless `insecure` is true. HttpOnly is always on. |
+| `lifetime_seconds`, `idle_seconds` | Absolute and idle expiry; zero lifetime defaults to one day, zero idle disables idle expiry. |
+| `max_sessions`, `max_bytes` | Memory-store limits split across shards; defaults are 1,024 entries and 1 MiB. |
+| `skip` | Optional procedure that bypasses the middleware. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if !ono.session_set(c, "user", "alice") {
+		return ono.err(500, "session unavailable")
+	}
+	return ono.text(200, "ok")
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	secret := transmute([]u8)os.get_env("SESSION_SECRET", context.allocator)
+	if len(secret) != 32 {
+		return
+	}
+	ono.use(&app, ono.Session_Config{secret = secret, store = .Memory})
+	ono.get(&app, "/login", login)
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+`session_get(c, key)` returns a value and whether it exists. `session_set(c, key, value)`
+returns whether it fit, `session_remove(c, key)` deletes a key, `session_destroy(c)` expires
+the session, and `session_renew(c)` changes its identifier while keeping the data. The session
+is loaded on first use and saved only when it changed or needs a longer life; only then is a
+`Set-Cookie` sent. Change the session before starting a stream so the cookie is saved before
+the first byte. Cookie sessions are stateless: an old copied cookie remains valid until it
+expires. Concurrent read-modify-write requests for the same session can overwrite one another,
+so serialize such updates when needed.
 
 ## Verification
 

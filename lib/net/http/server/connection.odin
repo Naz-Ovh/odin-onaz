@@ -14,6 +14,7 @@ Timer_Kind :: enum u8 {
 	None,
 	Idle,
 	Header,
+	Body,
 }
 
 // Conn_Extra holds per-request parse and response state. Connections acquire
@@ -21,6 +22,9 @@ Timer_Kind :: enum u8 {
 // idle keep-alive connection only occupies the loop slot and Conn_State.
 Conn_Extra :: struct {
 	next_free:      ^Conn_Extra,
+	// tail is set for a request with an Upgrade header: the bytes after its head in the buffer
+	// being parsed. Only response_take_over reads it, while on_request runs.
+	tail:           []u8,
 	resp:           Resp_State,
 	req:            Request,
 	handler:        Handler,
@@ -53,6 +57,9 @@ Conn_State :: struct {
 	peer_ended:        bool,
 	shutdown_started:  bool,
 	shutdown_pending:  bool,
+	draining:          bool, // The server drains: every request that starts here ends the connection.
+	peer_addr:         [16]u8,
+	peer_kind:         Peer_Cache_Kind,
 }
 
 @(private)
@@ -234,6 +241,36 @@ arm_header_timer :: proc (c: ^Conn_State) {
 	arm_timer(c, .Header, c.server.options.header_timeout_seconds)
 }
 
+// The sweep may tick right after arming, so one extra 4 s tick keeps the whole gap allowed.
+@(private)
+arm_body_timer :: proc (c: ^Conn_State) {
+	seconds := c.server.options.body_timeout_seconds
+	if seconds > 0 {
+		arm_timer(c, .Body, min(seconds + 4, 1020))
+	}
+}
+
+// arm_unread_body times a body that will be discarded because the server already shut down.
+// unread counts received bytes the parser did not consume.
+@(private)
+arm_unread_body :: proc (c: ^Conn_State, unread: int) {
+	if c.closed || !c.shutdown_started {
+		return
+	}
+	x := c.extra
+	if x == nil || x.body_last_sent {
+		return
+	}
+	#partial switch x.input_state {
+	case .Body_Length:
+		if x.body_remaining > u64(unread) {
+			arm_body_timer(c)
+		}
+	case .Body_Chunked:
+		arm_body_timer(c)
+	}
+}
+
 @(private)
 arm_idle_after_input :: proc (c: ^Conn_State) {
 	if c.closed || c.upgraded || c.shutdown_started {
@@ -242,6 +279,9 @@ arm_idle_after_input :: proc (c: ^Conn_State) {
 	if x := c.extra; x != nil {
 		if x.input_state != .Head || len(x.head_buf) > 0 || len(x.carry) > 0 ||
 		   x.resp.active || len(x.resp.pending) > 0 || x.resp.ended {
+			if x.input_state == .Body_Length || x.input_state == .Body_Chunked {
+				arm_body_timer(c)
+			}
 			return
 		}
 	}
@@ -252,9 +292,9 @@ arm_idle_after_input :: proc (c: ^Conn_State) {
 
 @(private)
 conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	// loop.adopt zeroed the extension; set only the persistent fields.
@@ -262,6 +302,7 @@ conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
 	c.server = srv
 	c.sock = s
 	c.list_index = -1
+	c.peer_kind = .Unknown
 	if !add_conn(srv, c) {
 		loop.close(l, s)
 		return
@@ -271,13 +312,14 @@ conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
 
 @(private)
 conn_close :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
-	if c.closed {
+	// The listener shares the context; its empty state (no server) is not a connection.
+	if c.closed || c.server == nil {
 		return
 	}
 	c.closed = true
@@ -330,27 +372,38 @@ reject_request :: proc (c: ^Conn_State, code: int) {
 		return
 	}
 	cancel_timer(c)
-	if x := c.extra; x != nil && x.resp.active && !x.resp.started && !x.resp.ended {
-		x.resp.close_after = true
-		if response_send(x.req.resp, code, nil) {
-			return
+	if x := c.extra; x != nil && x.resp.active && !x.resp.ended {
+		// A half-sent answer can only be cut off; conn_close tells the handler.
+		if x.resp.started {
+			loop.close(&c.server.lp, c.sock)
+		} else {
+			reject_unanswered(c, x, code)
 		}
-		if c.closed {
-			return
-		}
-	}
-	if x := c.extra; x != nil && x.resp.active && x.resp.started && !x.resp.ended {
-		loop.close(&c.server.lp, c.sock)
 		return
 	}
 	send_error_close(c, code)
 }
 
+// reject_unanswered answers for the handler, then tells it the request is over.
+@(private)
+reject_unanswered :: proc (c: ^Conn_State, x: ^Conn_Extra, code: int) {
+	// Detaching first stops every later callback, including a second abort from conn_close.
+	on_aborted := x.handler.on_aborted
+	x.handler = {}
+	x.resp.close_after = true
+	if !response_send(x.req.resp, code, nil) && !c.closed {
+		loop.close(&c.server.lp, c.sock)
+	}
+	// Pooled extras outlive a close, so the request is still readable here.
+	if on_aborted != nil {
+		on_aborted(c.server, &x.req)
+	}
+}
+
 @(private)
 conn_timeout :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -366,14 +419,21 @@ conn_timeout :: proc (l: ^loop.Loop, s: loop.Socket) {
 		loop.close(l, s)
 	case .Header:
 		send_error_close(c, 408)
+	case .Body:
+		// A finished answer, or a connection already shutting down, gets no second response.
+		if x := c.extra; x != nil && x.resp.active && !x.resp.ended && !c.shutdown_started {
+			reject_request(c, 408)
+		}
+		// A FIN alone would let a silent client keep the connection.
+		loop.close(l, s)
 	}
 }
 
 @(private)
 conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -392,6 +452,10 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 	cancel_timer(c)
 	if x := c.extra; x != nil {
 		if x.resp.active && !x.resp.ended {
+			// A body that can no longer complete: close now, and conn_close tells the handler.
+			if !x.body_complete {
+				loop.close(l, s)
+			}
 			return
 		}
 		if len(x.resp.pending) > 0 {
@@ -404,9 +468,9 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 
 @(private)
 conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext
@@ -420,6 +484,10 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 		return
 	}
 	if c.shutdown_started {
+		// Discarded bytes still show that the upload is moving.
+		if c.timer_kind == .Body {
+			arm_body_timer(c)
+		}
 		return
 	}
 	was_idle := c.timer_kind == .Idle
@@ -465,6 +533,7 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 		used := process_buffer(c, x.carry[:])
 		x.in_feed = false
 		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+			arm_unread_body(c, old_carry - used + len(data))
 			return
 		}
 		if used < old_carry {
@@ -487,6 +556,7 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 	used := process_buffer(c, data)
 	x.in_feed = false
 	if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+		arm_unread_body(c, len(data) - used)
 		return
 	}
 	if used < len(data) {
@@ -516,6 +586,7 @@ resume_input :: proc (c: ^Conn_State) {
 		used := process_buffer(c, x.carry[:])
 		x.in_feed = false
 		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+			arm_unread_body(c, old_carry - used)
 			return
 		}
 		if used >= old_carry {
@@ -556,9 +627,9 @@ flush_pending_output :: proc (c: ^Conn_State) -> (ok: bool, blocked: bool) {
 
 @(private)
 conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
-	srv := cast(^Server)l.user_data
+	srv := server_of(l)
 	ext := loop.socket_ext(l, s)
-	if srv == nil || ext == nil {
+	if ext == nil {
 		return
 	}
 	c := cast(^Conn_State)ext

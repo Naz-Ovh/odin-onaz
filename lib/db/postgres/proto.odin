@@ -34,6 +34,7 @@ Error :: enum {
 	Tx_Already_Active,
 	No_Rows,
 	Too_Many_Rows,
+	Timeout, // the server stayed silent past timeout_ms; the connection is closed
 }
 
 // Protocol_Version is the wire protocol version; 3.1 is reserved and never used.

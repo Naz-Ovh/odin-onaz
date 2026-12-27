@@ -151,14 +151,14 @@ Client_Options :: struct {
 // CLIENT_DEFAULT is the zero Client_Options value.
 CLIENT_DEFAULT :: Client_Options{}
 
-Conn_State :: enum {
+Conn_State :: enum u8 {
 	Handshake,
 	Open,
 	Closing,
 	Closed,
 }
 
-Timer_Purpose :: enum {
+Timer_Purpose :: enum u8 {
 	None,
 	Idle,
 	Close,
@@ -230,29 +230,36 @@ Conn_Ext :: struct {
 // by the loop callbacks: allocated on accept/connect, freed when the
 // loop closes the socket. Handlers receive it during calls only.
 // Do not copy or retain it past the handler call.
+// The words come first and the small fields last, so the struct has no padding between them.
 Conn :: struct {
 	loop_ptr:    ^loop.Loop,
 	sock:        loop.Socket,
 	server:      ^Server,
-	role:        wc.Role,
 	ext:         ^Conn_Ext,
-	codec_ready: bool,
-	deflate_on:  bool,
-	state:       Conn_State,
+	// handlers is the live table: the server's own, one made by adopt, or the client's copy.
+	handlers:    ^Handlers,
+	// user_data is the application's pointer for this connection. The library never reads it.
+	user_data:   rawptr,
+	// max_payload is the message limit of a server connection (the server's unless adopt set one).
+	max_payload: int,
 
 	// Tuning copied from the options at creation.
-	bp_limit:           int, // 0 = unlimited (no drop check)
-	close_on_bp:        bool,
-	idle_secs:          int,
-	ping_on_idle:       bool,
+	bp_limit:    int, // 0 = unlimited (no drop check)
+	idle_secs:   int,
 
+	role:          wc.Role,
+	state:         Conn_State,
+	timer_purpose: Timer_Purpose,
+	codec_ready:   bool,
+	deflate_on:    bool,
+	close_on_bp:   bool,
+	ping_on_idle:  bool,
 	cleaned:       bool,
 	dead:          bool,
 	close_sent:    bool,
 	close_received: bool,
 	notified:      bool,
 	ping_pending:  bool,
-	timer_purpose: Timer_Purpose,
 }
 
 // Topic is one flat pub/sub topic: an owned name plus its current
@@ -294,6 +301,8 @@ Server :: struct {
 	pending_frames:     []Pending_Frame,
 	pending_frames_len: int,
 	hub:                ^Loop_Hub,
+	// route_handlers holds the distinct handler tables adopt was given (see adopt.odin).
+	route_handlers:     []^Handlers,
 	destroyed:          bool,
 }
 

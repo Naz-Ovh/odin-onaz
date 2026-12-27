@@ -4,11 +4,17 @@ package dial
 // host-name resolution through core:net. This file is portable:
 // the connect itself stays in the per-OS primitives declared in
 // netdial.odin, driven here one event wait at a time. No threads
-// are spawned and nothing is allocated except the endpoint slice
-// resolve_endpoints returns (freed by dial_host before returning).
+// are spawned. Only the endpoint slice resolve_endpoints returns
+// comes from the caller's allocator (dial_host frees it); a name
+// lookup works in a private arena that dies with the call.
 
+import "base:runtime"
+import "core:mem"
 import "core:net"
 import "core:time"
+
+// LOOKUP_BLOCK_SIZE is the smallest block of a name lookup's arena.
+LOOKUP_BLOCK_SIZE :: 16 * mem.Kilobyte
 
 // resolved_options is Dial_Options with defaults applied.
 resolved_options :: struct {
@@ -67,7 +73,8 @@ interleave_endpoints :: proc(v6, v4, out: []net.Endpoint) -> int {
 // collect_family copies one DNS record family's addresses into
 // endpoints (port attached), skipping other record kinds and
 // duplicates already present.
-collect_family :: proc(records: []net.DNS_Record, port: int, endpoints: ^[dynamic]net.Endpoint) {
+@(require_results)
+collect_family :: proc(records: []net.DNS_Record, port: int, endpoints: ^[dynamic]net.Endpoint) -> mem.Allocator_Error {
 	for record in records {
 		address: net.Address
 		#partial switch r in record {
@@ -87,62 +94,85 @@ collect_family :: proc(records: []net.DNS_Record, port: int, endpoints: ^[dynami
 			}
 		}
 		if !duplicate {
-			append(endpoints, ep)
+			append(endpoints, ep) or_return
 		}
 	}
+	return nil
+}
+
+// lookup_families queries host for both address families through
+// core:net. Everything it allocates, the results included, comes
+// from context.allocator, which the caller releases as a whole.
+@(require_results)
+lookup_families :: proc(host: string, port: int) -> (v6, v4: []net.Endpoint, err: Dial_Error) {
+	v6s := make([dynamic]net.Endpoint)
+	v4s := make([dynamic]net.Endpoint)
+	recs6, _ := net.get_dns_records_from_os(host, .IP6)
+	if collect_family(recs6, port, &v6s) != nil {
+		return nil, nil, .Io
+	}
+	recs4, _ := net.get_dns_records_from_os(host, .IP4)
+	if collect_family(recs4, port, &v4s) != nil {
+		return nil, nil, .Io
+	}
+	if len(v6s) + len(v4s) == 0 {
+		ep4, ep6, rerr := net.resolve(host)
+		if rerr != nil {
+			return nil, nil, .Resolve_Failed
+		}
+		if ep6.address != nil {
+			ep6.port = port
+			if _, aerr := append(&v6s, ep6); aerr != nil {
+				return nil, nil, .Io
+			}
+		}
+		if ep4.address != nil {
+			ep4.port = port
+			if _, aerr := append(&v4s, ep4); aerr != nil {
+				return nil, nil, .Io
+			}
+		}
+	}
+	return v6s[:], v4s[:], .None
 }
 
 // resolve_endpoints maps host to a bounded, family-interleaved
-// endpoint list for port. An IP literal short-circuits DNS. A
-// hostname is queried for both A and AAAA through core:net's OS
-// resolver (get_dns_records_from_os), with net.resolve as a
-// fallback when the record queries come back empty. The returned
-// slice is allocated with allocator; the caller frees it.
+// endpoint list for port; an IP literal short-circuits DNS. The
+// caller frees the slice with allocator. context.temp_allocator is
+// left untouched, and running out of memory returns Io.
 @(require_results)
 resolve_endpoints :: proc(host: string, port: int, allocator := context.allocator) -> ([]net.Endpoint, Dial_Error) {
 	if len(host) == 0 || port <= 0 || port > 0xffff {
 		return nil, .Invalid
 	}
 	if address := net.parse_address(host); address != nil {
-		endpoints := make([]net.Endpoint, 1, allocator)
+		endpoints, aerr := make([]net.Endpoint, 1, allocator)
+		if aerr != nil || endpoints == nil {
+			return nil, .Io
+		}
 		endpoints[0] = net.Endpoint{address = address, port = port}
 		return endpoints, .None
 	}
-	v4s := make([dynamic]net.Endpoint, 0, context.temp_allocator)
-	defer delete(v4s)
-	v6s := make([dynamic]net.Endpoint, 0, context.temp_allocator)
-	defer delete(v6s)
-	recs6, _ := net.get_dns_records_from_os(host, .IP6, context.temp_allocator)
-	if recs6 != nil {
-		collect_family(recs6, port, &v6s)
-		net.destroy_dns_records(recs6, context.temp_allocator)
-	}
-	recs4, _ := net.get_dns_records_from_os(host, .IP4, context.temp_allocator)
-	if recs4 != nil {
-		collect_family(recs4, port, &v4s)
-		net.destroy_dns_records(recs4, context.temp_allocator)
+	// Heap-backed: a lookup then costs no memory mapping or page faults.
+	arena := runtime.Arena{backing_allocator = runtime.default_allocator(), minimum_block_size = LOOKUP_BLOCK_SIZE}
+	defer runtime.arena_destroy(&arena)
+	// core:net allocates from context.temp_allocator whatever allocator
+	// it is given, so both are redirected for the rest of this call.
+	context.allocator = runtime.arena_allocator(&arena)
+	context.temp_allocator = context.allocator
+	v6s, v4s, lerr := lookup_families(host, port)
+	if lerr != .None {
+		return nil, lerr
 	}
 	total := len(v6s) + len(v4s)
 	if total == 0 {
-		ep4, ep6, rerr := net.resolve(host)
-		if rerr != nil {
-			return nil, .Resolve_Failed
-		}
-		if ep6.address != nil {
-			ep6.port = port
-			append(&v6s, ep6)
-		}
-		if ep4.address != nil {
-			ep4.port = port
-			append(&v4s, ep4)
-		}
-		total = len(v6s) + len(v4s)
-	}
-	if total == 0 {
 		return nil, .Resolve_Failed
 	}
-	out := make([]net.Endpoint, min(total, MAX_RACE_ENDPOINTS), allocator)
-	written := interleave_endpoints(v6s[:], v4s[:], out)
+	out, aerr := make([]net.Endpoint, min(total, MAX_RACE_ENDPOINTS), allocator)
+	if aerr != nil || out == nil {
+		return nil, .Io
+	}
+	written := interleave_endpoints(v6s, v4s, out)
 	return out[:written], .None
 }
 

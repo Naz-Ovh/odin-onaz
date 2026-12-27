@@ -486,3 +486,29 @@ verify_unmarshal :: proc(
 	}
 	return h, .None
 }
+
+// unverified_header_into reads an untrusted header for key selection; it does not verify the token.
+@(require_results)
+unverified_header_into :: proc(token: string, buf: []u8) -> (header: Header, err: Error) {
+	hs, _, _, split_err := split_token(token)
+	if split_err != .None { return {}, split_err }
+	header_mem: [512]u8
+	n, decode_err := b64url_decode(header_mem[:], hs)
+	if decode_err != .None { return {}, decode_err }
+	stack_mem: [1024]u8
+	stack: mem.Stack
+	mem.stack_init(&stack, stack_mem[:])
+	scratch := [dynamic]u8{}
+	scratch.allocator = mem.stack_allocator(&stack)
+	defer delete(scratch)
+	esc_mem: [1024]u8
+	esc := String_Arena{buf = esc_mem[:]}
+	h, parse_err := parse_header_json(header_mem[:n], &scratch, &esc)
+	if parse_err != .None { return {}, parse_err }
+	tail := String_Arena{buf = buf}
+	h.kid, err = arena_copy(&tail, h.kid)
+	if err != .None { return {}, err }
+	h.typ, err = arena_copy(&tail, h.typ)
+	if err != .None { return {}, err }
+	return h, .None
+}

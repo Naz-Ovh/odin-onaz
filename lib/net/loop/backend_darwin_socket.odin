@@ -75,6 +75,10 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 	configure_socket(sock) or_return
 	setsockopt_int(sock, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1) or_return
 	if listening {
+		// An IPv6 listener also takes IPv4 clients, whatever the system default is.
+		if family == .INET6 {
+			setsockopt_int(sock, c.int(posix.IPPROTO_IPV6), c.int(posix.IPV6_V6ONLY), 0) or_return
+		}
 		setsockopt_int(sock, posix.SOL_SOCKET, posix.SO_REUSEADDR, 1) or_return
 		if reuse {
 			setsockopt_int(sock, posix.SOL_SOCKET, SO_REUSEPORT, 1) or_return
@@ -162,6 +166,31 @@ backend_port :: proc(fd: FD) -> (int, Error) {
 	return 0, .System
 }
 
+// backend_peer reads the remote address of a socket: 4 or 16 bytes in network order, or no bytes for Unix.
+@(private = "package", require_results)
+backend_peer :: proc(fd: FD, raw: ^[16]u8) -> (Peer_Family, Error) {
+	if fd.unix {
+		return .Unix, .None
+	}
+	addr: posix.sockaddr_storage
+	n := posix.socklen_t(size_of(addr))
+	if posix.getpeername(fd.fd, cast(^posix.sockaddr)&addr, &n) != .OK {
+		return .Other, .System
+	}
+	#partial switch addr.ss_family {
+	case .INET:
+		v4 := cast(^posix.sockaddr_in)&addr
+		s_addr := transmute([4]u8)v4.sin_addr.s_addr
+		copy(raw[:], s_addr[:])
+		return .Ip4, .None
+	case .INET6:
+		v6 := cast(^posix.sockaddr_in6)&addr
+		raw^ = v6.sin6_addr.s6_addr
+		return .Ip6, .None
+	}
+	return .Other, .None
+}
+
 @(private = "package", require_results)
 backend_connected :: proc(fd: FD) -> bool {
 	value: i32
@@ -173,29 +202,32 @@ backend_connected :: proc(fd: FD) -> bool {
 }
 
 @(private = "package", require_results)
-backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+backend_accept :: proc(fd: FD) -> (FD, Accept_Result, Error) {
 	for {
 		client := posix.accept(fd.fd, nil, nil)
 		if client >= 0 {
 			if e := configure_socket(client); e != .None {
 				posix.close(client)
-				return {}, false, e
+				return {}, .Empty, e
 			}
 			if !fd.unix {
 				if e := setsockopt_int(client, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1); e != .None {
 					posix.close(client)
-					return {}, false, e
+					return {}, .Empty, e
 				}
 			}
-			return FD{fd = client, unix = fd.unix}, true, .None
+			return FD{fd = client, unix = fd.unix}, .Taken, .None
 		}
 		#partial switch posix.errno() {
 		case .EINTR, .ECONNABORTED, .EPROTO:
 			continue
 		case .EAGAIN:
-			return {}, false, .None
+			return {}, .Empty, .None
+		// No handle or memory left. The connection still waits in the queue.
+		case .EMFILE, .ENFILE, .ENOBUFS, .ENOMEM:
+			return {}, .Short, .None
 		case:
-			return {}, false, .System
+			return {}, .Empty, .System
 		}
 	}
 }

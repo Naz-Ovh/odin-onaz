@@ -114,7 +114,16 @@ last block and optional checksum, and marks the stream finished.
 `encoder_reset` clears per-frame state while keeping tables; the next
 `compress_into` or `compress_stream_begin` also clears the hash tables.
 `compress(src, level, checksum, allocator)` is the allocating high-tier
-helper built only on the public low-tier API.
+helper. It sizes a temporary encoder to `src`, so a small input costs little:
+
+- It keeps no history window, because the whole input is at hand.
+- The literal, sequence and block buffers fit one block of `src`.
+- Up to 32 KiB the hash tables have about one slot per input byte (at least
+  256). The output can then differ by a few bytes from a reusable `Encoder`.
+  Above 32 KiB both write the same bytes.
+
+For 1 KiB it requests about 15 KiB of memory at levels 1-2 and 23 KiB at
+levels 3-4, output included. Nothing is kept between calls.
 
 ## Design
 
@@ -128,10 +137,12 @@ helper built only on the public low-tier API.
 | `dict.odin` | Raw and formatted dictionary parsing, validation and per-frame setup. |
 | `stream.odin` | Incremental input/output state machine and reusable stage/window buffers. |
 | `encode.odin` | Encoder types/config, frame header, checksum, low/high APIs, streaming and bound calculation. |
+| `encode_sizing.odin` | Table and buffer sizes for a reusable encoder and for a one-shot input. |
 | `encode_match.odin` | Fast single-hash and dfast dual-hash match finders, repeat-offset tracking and block emission (RLE/Raw/Compressed). |
 | `encode_entropy.odin` | Backward bit writer, predefined-FSE sequence encoding, FSE-compressed Huffman weight encoding and Raw/RLE literal header helpers. |
 | `encode_huf.odin` | Huffman length/code construction, direct and FSE weight trees, treeless repeat-tree reuse and 1/4-stream literal emission. |
 | `encode_test.odin` | Encoder unit tests, live `zstd` CLI round trips, full-alphabet/repeat-tree tests, streaming/error tests and zero-allocation reuse checks. |
+| `encode_sizing_test.odin` | One-shot round trips at every size up to 2,048 bytes and around each sizing step, `zstd` CLI samples, equality with a reusable `Encoder` above 32 KiB and the small-input memory limit. |
 
 Implementation notes:
 
@@ -176,7 +187,8 @@ Implementation notes:
 - Once `encoder_init` returns, `compress_into` and streaming calls allocate
   nothing; all hash tables, history, literal/sequence scratch and emit buffers
   are owned by `Encoder` and reused across calls. The high-tier `compress`
-  allocates only its output buffer and destroys its temporary encoder.
+  allocates a temporary encoder sized to its input and the output buffer, and
+  destroys the encoder before it returns.
 
 ### Differences and choices
 
@@ -240,3 +252,7 @@ the simple hash-chain-free match finder). Decode stays above ~800 MB/s. Level
 variance a few percent), near the ~300 MB/s target. Peak RSS is ~2-4 MiB above
 the zstd CLI process here; the Odin benchmark process holds the 4 MiB corpus
 and output buffers in memory, while the encoder state itself is about 2-2.6 MiB.
+
+`bench_zstd small` prints only the small-input rows: 256 B to 1 MiB of JSON
+records at levels 1-4, one-shot with the heap and with an arena, and with a
+reused `Encoder`.

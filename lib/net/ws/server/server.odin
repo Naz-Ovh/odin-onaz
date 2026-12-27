@@ -146,6 +146,10 @@ server_destroy :: proc(srv: ^Server) {
 	}
 	delete(srv.topics, srv.allocator)
 	delete(srv.pub_dirty, srv.allocator)
+	for table in srv.route_handlers {
+		free(table, srv.allocator)
+	}
+	delete(srv.route_handlers, srv.allocator)
 	if srv.pending_frames != nil {
 		for i in 0 ..< srv.pending_frames_len {
 			delete(srv.pending_frames[i].frame, srv.allocator)
@@ -191,7 +195,12 @@ handshake_reject :: proc(c: ^Conn) {
 // pick_subprotocol returns the first offered token present in the
 // server's configured list, or "".
 pick_subprotocol :: proc(srv: ^Server, offered: []u8) -> string {
-	if len(srv.opts.subprotocols) == 0 || len(offered) == 0 {
+	return pick_token(offered, srv.opts.subprotocols)
+}
+
+// pick_token returns the first offered token that is in list, or "".
+pick_token :: proc(offered: []u8, list: []string) -> string {
+	if len(list) == 0 || len(offered) == 0 {
 		return ""
 	}
 	start := 0
@@ -210,7 +219,7 @@ pick_subprotocol :: proc(srv: ^Server, offered: []u8) -> string {
 		for len(token) > 0 && (token[len(token) - 1] == ' ' || token[len(token) - 1] == '\t') {
 			token = token[:len(token) - 1]
 		}
-		for sp in srv.opts.subprotocols {
+		for sp in list {
 			if len(sp) == len(token) && string(token) == sp {
 				return sp
 			}
@@ -223,53 +232,64 @@ pick_subprotocol :: proc(srv: ^Server, offered: []u8) -> string {
 	return ""
 }
 
+// negotiate_deflate agrees on permessage-deflate with the client. ext_owned is the
+// response value (allocated with the connection allocator); negotiated is false when
+// the extension is off. The caller frees ext_owned. route may turn the extension on or
+// off for one connection.
+negotiate_deflate :: proc(c: ^Conn, req: wc.Server_Request, route: ^Adopt_Options = nil) -> (params: wc.Permessage_Deflate, ext_owned: string, negotiated: bool) {
+	srv := c.server
+	enabled := srv.opts.permessage_deflate
+	if route != nil {
+		if use, ok := route.permessage_deflate.?; ok {
+			enabled = use
+		}
+	}
+	if !enabled || !req.has_extensions {
+		return
+	}
+	offer, found, perr := wc.deflate_params_parse(req.extensions)
+	if perr != .None || !found {
+		return
+	}
+	caps := srv.opts.deflate_caps
+	if srv.opts.shared_compressor {
+		caps.server_no_context_takeover = true
+	}
+	resp, nerr := wc.deflate_negotiate_server(offer, caps)
+	if nerr != .None {
+		return
+	}
+	if srv.opts.shared_compressor {
+		resp.server_no_context_takeover = true
+	}
+	formatted, ferr := wc.deflate_params_format(resp, conn_allocator(c))
+	if ferr != .None {
+		return
+	}
+	return resp, formatted, true
+}
+
 // server_handshake_core completes an upgrade from a validated
 // request: negotiation, codec init, corked-by-caller 101 write,
 // Open transition, on_open, then feeds leftover bytes (mutable;
-// may alias c.hs_buf). Returns None on success.
-server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) -> Error {
-	srv := c.server
+// may alias c.hs_buf). route holds the per-route choices of adopt.
+// Returns None on success.
+server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8, route: ^Adopt_Options = nil) -> Error {
 	a := conn_allocator(c)
 	if !ensure_ext(c) {
 		handshake_reject(c)
 		return .Out_Of_Memory
 	}
 	e := c.ext
-	selected := ""
-	if req.has_protocols {
-		selected = pick_subprotocol(srv, req.protocols)
-	}
-	negotiated := false
-	params: wc.Permessage_Deflate
-	ext_owned: string
-	if srv.opts.permessage_deflate && req.has_extensions {
-		offer, found, perr := wc.deflate_params_parse(req.extensions)
-		if perr == .None && found {
-			caps := srv.opts.deflate_caps
-			if srv.opts.shared_compressor {
-				caps.server_no_context_takeover = true
-			}
-			resp, nerr := wc.deflate_negotiate_server(offer, caps)
-			if nerr == .None {
-				if srv.opts.shared_compressor {
-					resp.server_no_context_takeover = true
-				}
-				formatted, ferr := wc.deflate_params_format(resp, a)
-				if ferr == .None {
-					ext_owned = formatted
-					negotiated = true
-					params = resp
-				}
-			}
-		}
-	}
+	selected := select_protocol(c.server, req, route)
+	params, ext_owned, negotiated := negotiate_deflate(c, req, route)
 	// A negotiated permessage-deflate connection keeps its codec
 	// initialized (and its extension alive). Plain connections skip
 	// codec_init here and create the codec lazily on their first
 	// received chunk, so an idle plain server connection can release
 	// Conn_Ext right after the handshake.
 	if negotiated {
-		copts := wc.Options{max_message = srv.opts.max_payload, permessage_deflate = true, deflate = params}
+		copts := wc.Options{max_message = c.max_payload, permessage_deflate = true, deflate = params}
 		if cerr := wc.codec_init(&e.codec, .Server, copts, a); cerr != .None {
 			free_string(ext_owned, a)
 			handshake_reject(c)
@@ -294,7 +314,11 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) 
 		free_string(ext_owned, a)
 	}
 	ext_bytes := transmute([]u8)ext_owned
-	if werr := wc.server_response_write(&b, transmute(string)accept_buf[:an], selected, ext_bytes); werr != .None {
+	werr := wc.server_response_write(&b, transmute(string)accept_buf[:an], selected, ext_bytes)
+	if werr == .None && route != nil {
+		werr = append_extra_headers(&b, route.extra_headers)
+	}
+	if werr != .None {
 		if e.codec_initialized {
 			wc.codec_destroy(&e.codec)
 			e.codec_initialized = false

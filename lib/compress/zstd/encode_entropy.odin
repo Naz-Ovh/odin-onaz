@@ -28,7 +28,10 @@ bw_put :: #force_inline proc(w: ^Bit_Writer, value: u64, nbits: int) {
 			w.ok = false
 			return
 		}
-		w.buf[w.out_len] = u8(w.acc)
+		// In bounds: out_len starts at 0, only grows, and was checked against len(buf) above.
+		#no_bounds_check {
+			w.buf[w.out_len] = u8(w.acc)
+		}
 		w.out_len += 1
 		w.acc >>= 8
 		w.acc_bits -= 8
@@ -69,8 +72,8 @@ bw_finish :: proc(w: ^Bit_Writer) -> (int, bool) {
 
 @(require_results)
 fill_fse_encode_table :: proc(table: ^FSE_Table, out: []u16, max_symbols, table_size: int) -> bool {
-	for i in 0..<len(out) {
-		out[i] = 0xffff
+	for &slot in out {
+		slot = 0xffff
 	}
 	for s in 0..<table_size {
 		entry := table.entries[s]
@@ -80,16 +83,12 @@ fill_fse_encode_table :: proc(table: ^FSE_Table, out: []u16, max_symbols, table_
 		}
 		span := 1 << uint(entry.nb_bits)
 		base := int(entry.baseline)
-		for k in 0..<span {
-			next := base + k
-			if next < 0 || next >= table_size {
-				return false
-			}
-			idx := sym * table_size + next
-			if idx < 0 || idx >= len(out) {
-				return false
-			}
-			out[idx] = u16(s)
+		first := sym * table_size + base
+		if base < 0 || base + span > table_size || first + span > len(out) {
+			return false
+		}
+		for &slot in out[first:first + span] {
+			slot = u16(s)
 		}
 	}
 	return true
@@ -105,31 +104,22 @@ build_encoder_tables :: proc(e: ^Encoder) -> bool {
 		!fill_fse_encode_table(&e.fse_ml, e.enc_ml[:], 53, ml_size) {
 		return false
 	}
-	for l in 0..<64 {
-		code := 0
-		for c in 0..<36 {
-			base := ll_base[c]
-			span := u32(1) << uint(ll_extra[c])
-			if u32(l) >= base && u32(l) < base + span {
-				code = c
-				break
-			}
+	// Each code covers [base, base + 2^extra); lengths below the first base keep code 0.
+	e.ll_code_tab = {}
+	for c in 0..<36 {
+		low := min(int(ll_base[c]), len(e.ll_code_tab))
+		high := min(low + 1 << uint(ll_extra[c]), len(e.ll_code_tab))
+		for &code in e.ll_code_tab[low:high] {
+			code = u8(c)
 		}
-		e.ll_code_tab[l] = u8(code)
 	}
-	for l in 0..<128 {
-		code := 0
-		if l >= 3 {
-			for c in 0..<53 {
-				base := ml_base[c]
-				span := u32(1) << uint(ml_extra[c])
-				if u32(l) >= base && u32(l) < base + span {
-					code = c
-					break
-				}
-			}
+	e.ml_code_tab = {}
+	for c in 0..<53 {
+		low := min(int(ml_base[c]), len(e.ml_code_tab))
+		high := min(low + 1 << uint(ml_extra[c]), len(e.ml_code_tab))
+		for &code in e.ml_code_tab[low:high] {
+			code = u8(c)
 		}
-		e.ml_code_tab[l] = u8(code)
 	}
 	return true
 }
@@ -195,7 +185,10 @@ encode_sequences :: proc(
 	next_ll: u16 = 0
 	next_ml: u16 = 0
 	next_of: u16 = 0
-	for i := n - 1; i >= 0; i -= 1 {
+	// No index in this loop can leave its array: 0 <= i < len(seqs), the three codes are range
+	// checked before use, each next_* is 0 or a state below its table size (all that
+	// fill_fse_encode_table stores, the rest being 0xffff and rejected), and bw_put checks its buffer.
+	#no_bounds_check for i := n - 1; i >= 0; i -= 1 {
 		seq := seqs[i]
 		ll_c := ll_code_for(e, seq.lit_len)
 		ml_c := ml_code_for(e, seq.match_len)

@@ -5,6 +5,10 @@ import "onaz:net/loop"
 
 HEADER_INLINE :: 256
 
+// HEADER_KEEP_BYTES is the largest header buffer that a connection keeps for its next answer.
+@(private)
+HEADER_KEEP_BYTES :: 1024
+
 Resp_State :: struct {
 	// Hot framing and state fields come first; the inline scratch buffers are
 	// last so a simple response touches only the leading cache lines.
@@ -48,12 +52,32 @@ resp_release_buffers :: proc (r: ^Resp_State) {
 	}
 }
 
-// resp_reset_state clears every response field and releases dynamic
+// resp_headers_clear forgets the headers of an answer. A small buffer stays for the next answer on
+// the connection, so an app with many headers does not allocate for each one.
+@(private)
+resp_headers_clear :: #force_inline proc (r: ^Resp_State) {
+	if r.headers_dyn != nil {
+		if cap(r.headers_dyn) <= HEADER_KEEP_BYTES {
+			clear(&r.headers_dyn)
+		} else {
+			delete(r.headers_dyn)
+			r.headers_dyn = {}
+		}
+	}
+	r.headers_total = 0
+}
+
+// resp_reset_state clears every response field and releases big dynamic
 // buffers without wiping the inline header/reason arrays: their lengths
 // are reset and only written ranges are ever read.
 @(private)
 resp_reset_state :: proc (r: ^Resp_State) {
-	resp_release_buffers(r)
+	resp_headers_clear(r)
+	release_file_stream(&r.send_file)
+	if r.pending != nil {
+		delete(r.pending)
+		r.pending = {}
+	}
 	r.active = false
 	r.ended = false
 	r.started = false
@@ -61,7 +85,6 @@ resp_reset_state :: proc (r: ^Resp_State) {
 	r.status_set = false
 	r.status = 0
 	r.reason_len = 0
-	r.headers_total = 0
 	r.has_content_length = false
 	r.has_transfer_encoding = false
 	r.user_chunked = false
@@ -660,11 +683,7 @@ end_with_body :: proc (c: ^Conn_State, body: []u8) -> bool {
 				return false
 			}
 			r.head_sent = true
-			if r.headers_dyn != nil {
-				delete(r.headers_dyn)
-				r.headers_dyn = {}
-			}
-			r.headers_total = 0
+			resp_headers_clear(r)
 			r.body_written = u64(len(body))
 			return complete_wire(c)
 		}
@@ -756,4 +775,17 @@ send_simple :: proc (c: ^Conn_State, code: int, allow := "") -> bool {
 		return false
 	}
 	return true
+}
+
+// response_reject_body sends a final response and closes without consuming the remaining body.
+@(require_results)
+response_reject_body :: proc(h: Response_Handle, status: int, body: []u8, content_type := "") -> bool {
+	_, c, x, ok := validate_handle(h)
+	if !ok || x.resp.started || x.resp.ended {
+		return false
+	}
+	cancel_timer(c)
+	x.handler = {}
+	x.resp.close_after = true
+	return response_send(h, status, body, content_type)
 }

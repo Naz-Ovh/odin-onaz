@@ -30,81 +30,6 @@ eq_ci_ascii :: proc(a, b: string) -> bool {
 }
 
 @(private)
-append_resp_header :: proc(c: ^Ctx($S), name, value: string) -> bool {
-	if len(name) == 0 || c.resp_hdr_len >= MAX_RESP_HEADERS {
-		return false
-	}
-	c.resp_headers[c.resp_hdr_len] = Header_Pair{name = name, value = value}
-	c.resp_hdr_len += 1
-	return true
-}
-
-// header sets or replaces a response header by case-insensitive name.
-header :: proc(c: ^Ctx($S), name, value: string) -> bool {
-	if c == nil || len(name) == 0 {
-		return false
-	}
-	for i in 0 ..< c.resp_hdr_len {
-		if eq_ci_ascii(c.resp_headers[i].name, name) {
-			c.resp_headers[i].value = value
-			return true
-		}
-	}
-	return append_resp_header(c, name, value)
-}
-
-@(private)
-header_list_contains :: proc(list, token: string) -> bool {
-	i := 0
-	for i < len(list) {
-		j := i
-		for j < len(list) && list[j] != ',' {
-			j += 1
-		}
-		part := list[i:j]
-		start := 0
-		for start < len(part) && (part[start] == ' ' || part[start] == '\t') {
-			start += 1
-		}
-		end := len(part)
-		for end > start && (part[end - 1] == ' ' || part[end - 1] == '\t') {
-			end -= 1
-		}
-		part = part[start:end]
-		if part == "*" || eq_ci_ascii(part, token) {
-			return true
-		}
-		if j >= len(list) {
-			break
-		}
-		i = j + 1
-	}
-	return false
-}
-
-@(private)
-append_vary :: proc(c: ^Ctx($S), token: string) {
-	if c == nil || len(token) == 0 {
-		return
-	}
-	for i in 0 ..< c.resp_hdr_len {
-		if eq_ci_ascii(c.resp_headers[i].name, "Vary") {
-			existing := c.resp_headers[i].value
-			if header_list_contains(existing, token) {
-				return
-			}
-			b := strings.builder_make(c.arena)
-			strings.write_string(&b, existing)
-			strings.write_string(&b, ", ")
-			strings.write_string(&b, token)
-			c.resp_headers[i].value = strings.to_string(b)
-			return
-		}
-	}
-	_ = append_resp_header(c, "Vary", token)
-}
-
-@(private)
 append_digits :: proc(b: ^strings.Builder, value: int) {
 	buf: [32]u8
 	text := strconv.write_int(buf[:], i64(value), 10)
@@ -112,11 +37,11 @@ append_digits :: proc(b: ^strings.Builder, value: int) {
 }
 
 // set_cookie appends a Set-Cookie response header for ck.
-set_cookie :: proc(c: ^Ctx($S), ck: Cookie) -> bool {
-	if c == nil || len(ck.name) == 0 {
+set_cookie :: proc(r: ^Request, ck: Cookie) -> bool {
+	if r == nil || len(ck.name) == 0 {
 		return false
 	}
-	b := strings.builder_make(c.arena)
+	b := strings.builder_make(r.arena)
 	strings.write_string(&b, ck.name)
 	strings.write_byte(&b, '=')
 	strings.write_string(&b, ck.value)
@@ -144,8 +69,7 @@ set_cookie :: proc(c: ^Ctx($S), ck: Cookie) -> bool {
 		strings.write_string(&b, "; SameSite=")
 		strings.write_string(&b, ck.same_site)
 	}
-	text := strings.to_string(b)
-	return append_resp_header(c, "Set-Cookie", text)
+	return resp_header_append(r, Resp_Header{name = "Set-Cookie", value = strings.to_string(b)})
 }
 
 json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
@@ -205,7 +129,8 @@ streamed :: proc() -> Res {
 	return Streamed{}
 }
 
-// next invokes the remaining middleware chain and returns its Res.
+// next invokes the remaining middleware chain and returns its Res. A middleware reads its data before
+// it calls next, because the chain moves on inside the call.
 next :: proc(c: ^Ctx($S)) -> Res {
 	if c == nil {
 		return nil
@@ -215,49 +140,72 @@ next :: proc(c: ^Ctx($S)) -> Res {
 		return nil
 	}
 	c._cursor = idx + 1
-	r := c._chain[idx](c)
+	e := &c._chain[idx]
+	r: Res
+	if e.plain != nil {
+		r = e.plain(c)
+	} else {
+		r = e.run(c, e.data)
+	}
 	c._cursor = idx
 	return r
 }
 
+// apply_resp_note records if a header name is Location or Content-Type.
 @(private)
-ctx_has_header :: proc(c: ^Ctx($S), name: string) -> bool {
-	if c == nil {
-		return false
+apply_resp_note :: proc(name: string, has_location, has_content_type: ^bool) {
+	switch len(name) {
+	case len("Location"):
+		has_location^ = has_location^ || eq_ci_ascii(name, "Location")
+	case len("Content-Type"):
+		has_content_type^ = has_content_type^ || eq_ci_ascii(name, "Content-Type")
 	}
-	for i in 0 ..< c.resp_hdr_len {
-		if eq_ci_ascii(c.resp_headers[i].name, name) {
-			return true
+}
+
+// apply_resp_headers gives the headers to the engine and clears them. It tells if a Location or a
+// Content-Type header was among them. A run of prepared headers goes in as one call.
+@(private)
+apply_resp_headers :: proc(r: ^Request, h: server.Response_Handle) -> (has_location, has_content_type: bool) {
+	headers := resp_headers(r)
+	batch: [16]server.Prepared_Header = ---
+	i := 0
+	for i < len(headers) {
+		e := headers[i]
+		if len(e.line) == 0 {
+			_ = server.response_header(h, e.name, e.value)
+			apply_resp_note(e.name, &has_location, &has_content_type)
+			i += 1
+			continue
+		}
+		n := 0
+		for i < len(headers) && len(headers[i].line) > 0 && n < len(batch) {
+			item := headers[i]
+			batch[n] = server.Prepared_Header{line = item.line, name_len = len(item.name)}
+			apply_resp_note(item.name, &has_location, &has_content_type)
+			n += 1
+			i += 1
+		}
+		if n == 1 {
+			_ = server.response_header_prepared(h, batch[0])
+		} else {
+			_ = server.response_headers_prepared(h, batch[:n])
 		}
 	}
-	return false
+	r.resp_hdr_len = 0
+	return
 }
 
 @(private)
-apply_resp_headers :: proc(c: ^Ctx($S), h: server.Response_Handle) {
-	for i in 0 ..< c.resp_hdr_len {
-		pair := c.resp_headers[i]
-		_ = server.response_header(h, pair.name, pair.value)
-	}
-	c.resp_hdr_len = 0
-}
-
-@(private)
-flush_body :: proc(c: ^Ctx($S), b: Body) {
-	if c == nil {
-		return
-	}
+flush_body :: proc(r: ^Request, b: Body) -> u16 {
 	status := int(b.status)
 	if status <= 0 {
 		status = 200
 	}
-	h := c.raw_resp
+	h := r.raw_resp
 	if !server.response_status(h, status) {
-		return
+		return u16(status)
 	}
-	has_location := ctx_has_header(c, "Location")
-	has_content_type := ctx_has_header(c, "Content-Type")
-	apply_resp_headers(c, h)
+	has_location, has_content_type := apply_resp_headers(r, h)
 	if len(b.location) > 0 && !has_location {
 		_ = server.response_header(h, "Location", b.location)
 	}
@@ -265,10 +213,12 @@ flush_body :: proc(c: ^Ctx($S), b: Body) {
 		_ = server.response_header(h, "Content-Type", b.content_type)
 	}
 	_ = server.response_end_with_body(h, b.data)
+	return u16(status)
 }
 
+// error_body makes the plain answer for an Http_Error that no error handler took.
 @(private)
-flush_default_error :: proc(c: ^Ctx($S), e: Http_Error) {
+error_body :: proc(e: Http_Error) -> Body {
 	status := e.status
 	if status == 0 {
 		status = 500
@@ -277,86 +227,92 @@ flush_default_error :: proc(c: ^Ctx($S), e: Http_Error) {
 	if len(msg) == 0 {
 		msg = "Error"
 	}
-	flush_body(c, Body{
-		status = status,
-		content_type = "text/plain; charset=utf-8",
-		data = transmute([]u8)msg,
-	})
+	return Body{status = status, content_type = "text/plain; charset=utf-8", data = transmute([]u8)msg}
 }
 
+// flush_stream_end ends a stream, or sends 204 when the handler answered nothing. It returns the status and
+// the body bytes that on_finish reports.
 @(private)
-flush_streamed :: proc(c: ^Ctx($S)) {
-	if c.stream_active {
-		_ = server.response_end(c.raw_resp)
-		c.stream_active = false
-	} else if !c._stream_open {
-		flush_body(c, Body{status = 204})
+flush_stream_end :: proc(r: ^Request) -> (status: u16, bytes: int) {
+	if r.stream_active {
+		_ = server.response_end(r.raw_resp)
+		r.stream_active = false
+		return r._stream_state.status, r._stream_state.bytes
 	}
+	if r._stream_open {
+		return r._stream_state.status, r._stream_state.bytes
+	}
+	return flush_body(r, Body{status = 204}), 0
 }
 
-// flush_outcome writes the final handler Res through the raw server writer.
-flush_outcome :: proc(c: ^Ctx($S), r: Res) {
-	if c == nil {
-		return
-	}
+// flush_outcome writes the final handler Res through the raw server writer. It returns the status and the
+// number of body bytes that went out, for on_finish.
+flush_outcome :: proc(r: ^Request, res: Res) -> (status: u16, bytes: int) {
 	if r == nil {
-		if c.stream_active {
-			_ = server.response_end(c.raw_resp)
-			c.stream_active = false
-		} else if !c._stream_open {
-			flush_body(c, Body{status = 204})
-		}
-		return
+		return 0, 0
 	}
-	switch v in r {
+	switch v in res {
+	case nil:
+		return flush_stream_end(r)
 	case Body:
-		flush_body(c, v)
+		return flush_body(r, v), len(v.data)
 	case Streamed:
-		flush_streamed(c)
+		return flush_stream_end(r)
+	case Later:
+		b := error_body(Http_Error{status = 500, message = "deferred reply not prepared"})
+		return flush_body(r, b), len(b.data)
 	case Http_Error:
-		flush_default_error(c, v)
+		b := error_body(v)
+		return flush_body(r, b), len(b.data)
 	}
+	return 0, 0
 }
 
 // stream_begin starts a streamed response with status and optional media type.
-stream_begin :: proc(c: ^Ctx($S), status: u16, content_type := "") -> bool {
-	if c == nil || c.stream_active {
+stream_begin :: proc(r: ^Request, status: u16, content_type := "") -> bool {
+	if r == nil || r.stream_active {
 		return false
 	}
-	h := c.raw_resp
+	if r._values != nil && !session_stream_begin(r) {
+		return false
+	}
+	h := r.raw_resp
 	if !server.response_status(h, int(status)) {
 		return false
 	}
-	apply_resp_headers(c, h)
+	_, _ = apply_resp_headers(r, h)
 	if len(content_type) > 0 {
 		if !server.response_header(h, "Content-Type", content_type) {
 			return false
 		}
 	}
-	c.stream_active = true
-	c._stream_open = true
+	r.stream_active = true
+	r._stream_open = true
+	r._stream_state = Stream_State{status = status}
 	return true
 }
 
 // write sends a chunk of a streamed response.
-write :: proc(c: ^Ctx($S), data: []u8) -> (int, server.Response_Error) {
-	if c == nil || !c.stream_active {
+write :: proc(r: ^Request, data: []u8) -> (int, server.Response_Error) {
+	if r == nil || !r.stream_active {
 		return 0, .Invalid
 	}
-	return server.response_write(c.raw_resp, data)
+	n, werr := server.response_write(r.raw_resp, data)
+	r._stream_state.bytes += n
+	return n, werr
 }
 
 // write_str sends a string chunk of a streamed response.
-write_str :: proc(c: ^Ctx($S), s: string) -> (int, server.Response_Error) {
-	return write(c, transmute([]u8)s)
+write_str :: proc(r: ^Request, s: string) -> (int, server.Response_Error) {
+	return write(r, transmute([]u8)s)
 }
 
 // end finishes a streamed response.
-end :: proc(c: ^Ctx($S)) -> bool {
-	if c == nil || !c.stream_active {
+end :: proc(r: ^Request) -> bool {
+	if r == nil || !r.stream_active {
 		return false
 	}
-	ok := server.response_end(c.raw_resp)
-	c.stream_active = false
+	ok := server.response_end(r.raw_resp)
+	r.stream_active = false
 	return ok
 }

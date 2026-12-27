@@ -61,6 +61,12 @@ finalizes the socket. The timed single connect and the Happy
 Eyeballs race are portable code over those primitives
 (netdial.odin, race.odin). netdial_fallback.odin covers
 other OSes with the blocking core:net dial (its window is the
-kernel's, and racing degrades to sequential attempts). No globals;
-the only allocation is the endpoint slice dial_host resolves
-and frees before returning.
+kernel's, and racing degrades to sequential attempts).
+
+## Memory
+
+No globals. The only allocation from the caller's allocator is the
+endpoint slice, which dial_host frees before returning. A name
+lookup works in a private heap-backed arena that is destroyed
+before the call returns, and context.temp_allocator is never
+touched. Running out of memory returns Dial_Error.Io.

@@ -24,10 +24,16 @@ header_append :: proc (r: ^Resp_State, data: []u8, allocator: mem.Allocator) -> 
 		r.headers_total = total
 		return true
 	}
-	if len(r.headers_dyn) == 0 {
+	// Grow by doubling, so a big header set costs one allocation and not one per line.
+	if total > cap(r.headers_dyn) {
 		if r.headers_dyn == nil {
 			r.headers_dyn = make([dynamic]u8, 0, 0, allocator)
 		}
+		if rerr := reserve(&r.headers_dyn, max(total, 2 * cap(r.headers_dyn), 2 * HEADER_INLINE)); rerr != nil {
+			return false
+		}
+	}
+	if len(r.headers_dyn) == 0 {
 		if r.headers_total > 0 {
 			if rerr := resize(&r.headers_dyn, r.headers_total); rerr != nil {
 				return false
@@ -113,8 +119,21 @@ build_head_buffer :: proc (c: ^Conn_State, r: ^Resp_State, out: []u8) -> (pos: i
 	code := r.status if r.status_set else 200
 	reason := string(r.reason_buf[:r.reason_len]) if r.reason_len > 0 else reason_for_status(code)
 	hbytes := header_current(r)
-	// Status line <= 15+reason (3-digit status), framing <= 124 bytes.
-	if 160 + len(reason) + len(hbytes) > len(out) {
+	need := 15 + len(reason)
+	if !r.has_date {
+		need += 6 + 29 + 2 // "Date: " + IMF-fixdate + CRLF
+	}
+	if r.chunked && !r.has_transfer_encoding {
+		need += len("Transfer-Encoding: chunked\r\n")
+	}
+	if !r.chunked && !r.has_content_length && r.use_auto_length {
+		need += len("Content-Length: ") + 20 + 2
+	}
+	if r.close_after && !r.has_connection {
+		need += len("Connection: close\r\n")
+	}
+	need += len(hbytes) + 2
+	if need > len(out) {
 		return 0, .None, false
 	}
 	if code == 200 && r.reason_len == 0 && len(hbytes) == 0 &&
@@ -224,11 +243,7 @@ flush_head :: proc (c: ^Conn_State) -> Response_Error {
 		return .Closed
 	}
 	r.head_sent = true
-	if r.headers_dyn != nil {
-		delete(r.headers_dyn)
-		r.headers_dyn = {}
-	}
-	r.headers_total = 0
+	resp_headers_clear(r)
 	err := out_flush(c)
 	if err != .None && err != .Backpressure {
 		return map_loop_error(err)

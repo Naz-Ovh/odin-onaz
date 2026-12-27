@@ -461,6 +461,7 @@ non-empty one sends `application/json`.
   TLS 1.2 fallback.
 - `parse/` — pure zero-copy HTTP/1.x parser package.
 - `server/` — HTTP/1.1 server on `onaz:net/loop`.
+- `upstream/` — HTTP/1.1 client on `onaz:net/loop` with kept connections and streamed answers, the base for proxies.
 - `example/main.odin` — loopback example for the high-level and low-level
   tiers.
 
