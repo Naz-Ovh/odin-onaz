@@ -80,6 +80,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | Middleware | Settings | Effect |
 | --- | --- | --- |
 | `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
+| Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -114,6 +115,146 @@ so preflight requests enter the group's middleware chain.
 The old calls `cors_with(c, cfg)`, `timing_with(c, cfg)` and `zstd_with(c, cfg)`
 still work inside your own middleware procedure. They check the settings on every
 request, so a settings struct passed to `use` is faster.
+
+### Language
+
+`Language_Config` chooses one of its `supported` tags for each request. The
+first tag is the fallback. `ono.language(c)` returns the selected tag, and
+`ono.language_index(c)` returns its place in `supported`, ready for an `onaz:i18n`
+catalog in the same order. Without the middleware they return `""` and `0`.
+
+The middleware sends `Content-Language` with the selected supported tag and
+adds `Vary: Accept-Language` when the header source decided or could have
+decided. A client value is never copied into a header or cookie: only the text
+from `supported` is used. Empty, duplicate or invalid `supported` entries are
+an `app_error` at start.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `supported` | required | Supported tags in order, such as `"en"`, `"pt-BR"`; the first is the fallback. |
+| `from` | `Query, Cookie, Header` | Order of places to look: `.Path`, `.Query`, `.Cookie`, `.Header`. |
+| `path_param` | `"lang"` | Route parameter name for `.Path`. |
+| `query_name` | `"lang"` | Query key for `.Query`. |
+| `cookie_name` | `"lang"` | Cookie name for `.Cookie` and `remember`. |
+| `remember` | `false` | Keep a language from path or query in the cookie. |
+| `skip` | `nil` | Do nothing for a request when it returns true. |
+
+This example serves a list page with a layout, two languages from an `i18n`
+catalog and a language switch. `remember = true` saves the switch in the
+cookie, so later requests keep the language.
+
+```odin
+package main
+
+import "onaz:ono"
+import i18n "onaz:i18n"
+import tmpl "onaz:text/html_template"
+
+Row :: struct {
+	name: string,
+	qty:  int,
+}
+
+Lang_Link :: struct {
+	tag:  string,
+	name: string,
+}
+
+Page :: struct {
+	lang:  string,
+	title: string,
+	empty: string,
+	links: []Lang_Link,
+	rows:  []Row,
+}
+
+App_State :: struct {
+	catalog: i18n.Catalog,
+	view:    ^tmpl.View(Page),
+}
+
+products :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	links: [2]Lang_Link
+	for i in 0 ..< 2 {
+		info := i18n.lang_info(c.app.catalog, i)
+		links[i] = Lang_Link{tag = info.code, name = info.native_name}
+	}
+	page := Page{
+		lang = ono.language(c),
+		title = i18n.get(c.app.catalog, ono.language_index(c), 0),
+		empty = i18n.get(c.app.catalog, ono.language_index(c), 1),
+		links = links[:],
+		rows = []Row{{name = "apple", qty = 3}},
+	}
+	return ono.render(c, c.app.view, &page)
+}
+
+main :: proc() {
+	// catalog blob: codes, native names, then texts (en: Products / No products.,
+	// pt-BR: Produtos / Nenhum produto.)
+	blob := "enpt-BREnglishPortugueseProductsNo products.ProdutosNenhum produto."
+	code_offsets := [2]u32{0, 2}
+	code_lens := [2]u16{2, 5}
+	native_offsets := [2]u32{7, 14}
+	native_lens := [2]u16{7, 10}
+	rtl := [2]bool{false, false}
+	text_offsets := [4]u32{24, 32, 44, 52}
+	text_lens := [4]u16{8, 12, 8, 15}
+	catalog := i18n.Catalog{
+		blob = blob,
+		language_count = 2,
+		key_count = 2,
+		default_language = 0,
+		lang_code_offsets = code_offsets[:],
+		lang_code_lens = code_lens[:],
+		lang_native_offsets = native_offsets[:],
+		lang_native_lens = native_lens[:],
+		lang_rtl = rtl[:],
+		text_offsets = text_offsets[:],
+		text_lens = text_lens[:],
+	}
+
+	set: tmpl.Set
+	tmpl.set_init(&set)
+	defer tmpl.set_destroy(&set)
+	_, _ = tmpl.set_add(&set, "layout", `<!doctype html>
+<html lang="{{ lang }}">
+<head><title>{{#block title}}Site{{/block}}</title></head>
+<body>
+<nav>{{#each links as link}}<a href="?lang={{ link.tag }}">{{ link.name }}</a> {{/each}}</nav>
+{{#block body}}{{/block}}
+</body>
+</html>`)
+	_, _ = tmpl.set_add(&set, "products", `{{#extends layout}}
+{{#block title}}{{ title }}{{/block}}
+{{#block body}}
+<h1>{{ title }}</h1>
+<ul>
+{{#each rows as row}}<li>{{ row.name }} x {{ row.qty }}</li>{{else}}<li>{{ empty }}</li>{{/each}}
+</ul>
+{{/block}}`)
+	view, _, ok := tmpl.view_make(&set, "products", Page)
+	if !ok {
+		return
+	}
+	defer tmpl.view_destroy(&view)
+
+	supported := [2]string{"en", "pt-BR"}
+	app := ono.app_init(App_State, App_State{catalog = catalog, view = &view})
+	defer ono.app_destroy(&app)
+	ono.use(&app, ono.Language_Config{
+		supported = supported[:],
+		remember = true,
+	})
+	ono.get(&app, "/products", products)
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
 
 ### Modular routes
 

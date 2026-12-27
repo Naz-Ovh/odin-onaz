@@ -26,9 +26,11 @@ Response :: struct {
 	headers:      string,
 	body:         string,
 	content_type: string,
+	content_language: string,
 	encoding:     string,
 	checks:       bit_set[Check],
 	vary_encoding: bool,
+	vary_language: bool,
 }
 
 // parse_response frames the first response in data; used == 0 with .Ok means more bytes are needed.
@@ -84,6 +86,11 @@ parse_response :: proc(data: string, out: ^Response) -> (used: int, status: Read
 			}
 		case "Content-Type":
 			out.content_type = value
+		case "Content-Language":
+			out.content_language = value
+			if value == "pt-BR" {
+				out.checks += {.Language}
+			}
 		case "Content-Encoding":
 			out.encoding = value
 			if value == "zstd" {
@@ -91,6 +98,7 @@ parse_response :: proc(data: string, out: ^Response) -> (used: int, status: Read
 			}
 		case "Vary":
 			out.vary_encoding = strings.contains(value, "Accept-Encoding")
+			out.vary_language = strings.contains(value, "Accept-Language")
 		case "Access-Control-Allow-Origin":
 			if value == "*" {
 				out.checks += {.Cors}
@@ -164,5 +172,6 @@ response_matches :: proc(res: ^Response, d: ^Case_Data, wire_body: string) -> bo
 		res.content_type == d.content_type &&
 		res.checks == d.checks &&
 		(.Zstd in d.checks ? res.vary_encoding : res.encoding == "") &&
+		(.Language in d.checks ? res.vary_language && res.content_language == "pt-BR" : true) &&
 		res.body == wire_body
 }

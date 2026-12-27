@@ -9,11 +9,32 @@ import "core:os"
 import "core:strconv"
 import "onaz:ono"
 import server "onaz:net/http/server"
+import tmpl "onaz:text/html_template"
+
+Render_Item :: struct {
+	name: string,
+	qty:  int,
+}
+
+Render_Page :: struct {
+	title: string,
+	items: []Render_Item,
+}
 
 Bench_State :: struct {
-	ready: [SLOTS]string,
-	large: [SLOTS]string,
+	ready:       [SLOTS]string,
+	large:       [SLOTS]string,
+	render_view: ^tmpl.View(Render_Page),
 }
+
+@(private)
+render_rows: [RENDER_ITEMS]Render_Item
+
+@(private)
+render_bench_set: tmpl.Set
+
+@(private)
+render_bench_view: tmpl.View(Render_Page)
 
 User_View :: struct {
 	id: string,
@@ -53,6 +74,32 @@ ono_user_large :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 ono_user_json :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 	id := ono.param(c, "id") or_return
 	return ono.json(c, 200, User_View{id = id})
+}
+
+// prepare_render_bench prepares the 3 KiB page template and its rows once before start.
+prepare_render_bench :: proc() -> bool {
+	tmpl.set_init(&render_bench_set)
+	for i in 0 ..< len(render_rows) {
+		render_rows[i] = Render_Item{name = "benchmark-item", qty = 12}
+	}
+	_, _ = tmpl.set_add(
+		&render_bench_set,
+		"page",
+		`<!doctype html><html><head><title>{{ title }}</title></head><body><h1>{{ title }}</h1><ul>{{#each items as item}}<li>{{ item.name }} x {{ item.qty }}</li>{{/each}}</ul></body></html>`,
+	)
+	view, err, ok := tmpl.view_make(&render_bench_set, "page", Render_Page)
+	if !ok {
+		fmt.eprintln("render view setup failed:", err.kind)
+		return false
+	}
+	render_bench_view = view
+	return true
+}
+
+// ono_render_page renders the 3 KiB page into the request arena.
+ono_render_page :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	page := Render_Page{title = "Items", items = render_rows[:]}
+	return ono.render(c, c.app.render_view, &page)
 }
 
 ono_bind_user :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
@@ -161,6 +208,13 @@ serve_raw :: proc(c: Case, state: ^Bench_State) -> bool {
 
 @(private)
 serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
+	if c.kind == .Render_3kb {
+		if !prepare_render_bench() {
+			return false
+		}
+		state.render_view = &render_bench_view
+	}
+	language_supported := [2]string{"en", "pt-BR"}
 	app := ono.app_init(Bench_State, state^)
 	switch c.kind {
 	case .Text:
@@ -194,6 +248,11 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Three_Mw:
 		ono.use(&app, pass_through, pass_through, pass_through)
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Render_3kb:
+		ono.get(&app, "/page", ono_render_page)
+	case .Mw_Language:
+		ono.use(&app, ono.Language_Config{supported = language_supported[:]})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false

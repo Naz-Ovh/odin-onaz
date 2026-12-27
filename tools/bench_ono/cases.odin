@@ -8,10 +8,12 @@ SLOTS :: 64
 PIPELINE_DEPTH :: SLOTS
 FIRST_ID :: 1000
 LARGE_ITEMS :: 40
+RENDER_ITEMS :: 104
 
 HEALTH_BODY :: "ok\n"
 TEXT_CONTENT_TYPE :: "text/plain; charset=utf-8"
 JSON_CONTENT_TYPE :: "application/json"
+HTML_CONTENT_TYPE :: "text/html; charset=utf-8"
 
 // Server_Kind selects the application that the server process builds.
 Server_Kind :: enum {
@@ -28,6 +30,8 @@ Server_Kind :: enum {
 	Raw_Param_Ready,
 	Static_Headers,
 	Three_Mw,
+	Render_3kb,
+	Mw_Language,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -36,6 +40,7 @@ Check :: enum {
 	Timing,
 	Zstd,
 	Static,
+	Language,
 }
 
 // Case is one server configuration; every case is measured at depth 1 and PIPELINE_DEPTH.
@@ -64,6 +69,8 @@ CASES := [?]Case{
 	{"param-ready-1k-zstd", .Zstd, 1, ""},
 	{"param-ready-static-headers", .Static_Headers, 1, ""},
 	{"param-ready-3mw", .Three_Mw, 1, ""},
+	{"render-3kb", .Render_3kb, 1, ""},
+	{"mw-language", .Mw_Language, 1, ""},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -110,13 +117,30 @@ large_body :: proc(slot: int, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
+// render_expected_body builds the page of render-3kb for the client to compare.
+render_expected_body :: proc(allocator := context.allocator) -> string {
+	b := strings.builder_make(allocator)
+	strings.write_string(&b, "<!doctype html><html><head><title>Items</title></head><body><h1>Items</h1><ul>")
+	for _ in 0 ..< RENDER_ITEMS {
+		strings.write_string(&b, "<li>benchmark-item x 12</li>")
+	}
+	strings.write_string(&b, "</ul></body></html>")
+	return strings.to_string(b)
+}
+
 // case_data_init builds the requests and expected bodies; allocator should be an arena.
 case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.allocator) {
 	d^ = {}
 	d.content_type = JSON_CONTENT_TYPE
+	expected_render := ""
+	if kind == .Render_3kb {
+		expected_render = render_expected_body(allocator)
+	}
 	switch kind {
 	case .Text, .Raw_Text, .Json_Decode:
 		d.content_type = TEXT_CONTENT_TYPE
+	case .Render_3kb:
+		d.content_type = HTML_CONTENT_TYPE
 	case .Cors:
 		d.checks = {.Cors}
 	case .Timing:
@@ -127,6 +151,8 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Zstd}
 	case .Static_Headers:
 		d.checks = {.Static}
+	case .Mw_Language:
+		d.checks = {.Language}
 	case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw:
 	}
 	batch := strings.builder_make(allocator)
@@ -139,6 +165,15 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
+		case .Mw_Language:
+			d.requests[i] = fmt.aprintf(
+				"GET /users/%d HTTP/1.1\r\nHost: bench\r\nAccept-Language: pt-BR, en;q=0.8\r\n\r\n",
+				id, allocator = allocator,
+			)
+			d.bodies[i] = ready_body(i, allocator)
+		case .Render_3kb:
+			d.requests[i] = "GET /page HTTP/1.1\r\nHost: bench\r\n\r\n"
+			d.bodies[i] = expected_render
 		case .Ready_Large, .Zstd:
 			d.requests[i] = fmt.aprintf(
 				"GET /users/%d HTTP/1.1\r\nHost: bench\r\nAccept-Encoding: zstd\r\n\r\n",

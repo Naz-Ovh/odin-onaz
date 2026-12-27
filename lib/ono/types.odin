@@ -118,6 +118,8 @@ Request :: struct {
 	_values:       ^Value_Node, // set_value; nil until a value is set.
 	_env:          ^Request_Env,
 	_pattern:      ^string, // The pattern of the matched route, or nil.
+	_language:     ^Language_Data, // The language middleware selection, or nil when it did not run.
+	_language_index: int, // The selected index in _language.supported.
 	_allow:        string,
 	_stream_open:  bool,
 	_stream_state: Stream_State,

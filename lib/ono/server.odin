@@ -137,7 +137,7 @@ dispatch_request :: proc (
 	ctx.arena, ctx.raw_resp, ctx.raw_server = w.arena_alloc, req.resp, req.server
 	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
 	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, pattern
-	ctx._allow, ctx._stream_open, ctx._stream_state = allow, false, {}
+	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, allow, false, {}
 	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, chain, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 	res := next(&ctx)
