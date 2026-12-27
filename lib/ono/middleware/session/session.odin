@@ -194,7 +194,7 @@ run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Re
 		_ = loop_state(c, d.loop_slot)
 	}
 	res := next(c)
-	if _, is_later := res.(Later); !is_later {
+	if _, is_later := res.(Later); !is_later && !c._stream_open {
 		head.top = prev_top
 	}
 	return res

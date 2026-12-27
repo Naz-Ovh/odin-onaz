@@ -83,7 +83,8 @@ route_target :: proc(root: ^App($S), a: ^App(S)) -> (router: ^Router, routes: ^[
 }
 
 // route_add registers a route for one method (or for all of them) and returns whether it was kept.
-// A refused route is noted for app_error. A route name has to be new.
+// A refused route is noted for app_error. A route name has to be new. run and run_data replace
+// handler for a route whose work needs prepared data, such as ws.
 @(private)
 route_add :: proc (
 	a: ^App($S),
@@ -94,6 +95,8 @@ route_add :: proc (
 	mws: []Middleware(S),
 	name: string,
 	blocking := false,
+	run: proc(c: ^Ctx(S), data: rawptr) -> Res = nil,
+	run_data: rawptr = nil,
 ) -> bool {
 	root := app_root(a)
 	if root == nil || a._bad {
@@ -103,7 +106,7 @@ route_add :: proc (
 		return false
 	}
 	label := "ALL" if any_method else method
-	if handler == nil {
+	if handler == nil && run == nil {
 		app_note(root, "route", pattern, "the handler is nil")
 		return false
 	}
@@ -164,6 +167,8 @@ route_add :: proc (
 	record := Route_Record(S){
 		handler = handler,
 		blocking = blocking,
+		run = run,
+		run_data = run_data,
 		name = record_name,
 		group_id = group_id,
 		group_mw_count = group_mw_count,

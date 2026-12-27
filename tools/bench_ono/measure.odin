@@ -68,6 +68,9 @@ run_sample :: proc(exe: string, c: Case, depth: int, timing: Timing) -> (s: Samp
 		client.load = &load
 		client.reader.buf = make([]u8, READ_BUFFER, allocator)
 		client.reader.sock, connected = connect(sp.port)
+		if connected && data.kind == .Ws_Echo {
+			connected = ws_client_handshake(client.reader.sock)
+		}
 	}
 	if connected {
 		s = drive(&sp, &load, clients, timing, allocator)

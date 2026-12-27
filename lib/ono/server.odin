@@ -38,6 +38,7 @@ Loop_Worker :: struct($State: typeid) {
 	ready:        int,
 	running:      int,
 	loop_run:     Loop_Run,
+	ws:           ^Ws_Loop, // The WebSocket state of this loop, nil when the app has no ws route.
 	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
 }
 
@@ -261,6 +262,9 @@ worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 		late_pool_sweep(w.late_loop)
 		w.late_loop.sweeps += 1
 	}
+	if w.ws != nil {
+		ws_loop_sweep(w.ws)
+	}
 	w.dispatched = false
 	w.sweeps += 1
 }
@@ -286,6 +290,15 @@ worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 		w.late_loop = ll
 	}
 	w.loop_run.late_loop = w.late_loop
+	if w.app._ws != nil && w.app._ws.enabled && w.ws == nil {
+		ll, lok := ws_loop_create(w.app._ws, w.allocator)
+		if !lok {
+			worker_resources_release(w)
+			return .Allocation
+		}
+		w.ws = ll
+	}
+	w.loop_run.ws_loop = w.ws
 	if w.live_loop == nil {
 		ll, ok := live_loop_create(&w.app._live_loops, &w.app._live_mu, w.allocator)
 		if !ok {
@@ -393,6 +406,7 @@ worker_resources_release :: proc(w: ^Loop_Worker($S)) {
 		late_loop_close(w.late_loop)
 		late_pool_stop_requests(w.late_loop, lp)
 	}
+	ws_worker_stop(w)
 	if w.live_loop != nil {
 		live_loop_close(w.live_loop)
 	}
@@ -436,6 +450,9 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 			w.bound_port = port
 		}
 	}
+	if err == .None {
+		err = ws_worker_start(w)
+	}
 	if err != .None {
 		worker_resources_release(w)
 		w.err = err
@@ -451,7 +468,11 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	}
 	sync.atomic_store(&w.running, 1)
 	sync.atomic_store(&w.ready, 1)
+	if w.ws != nil {
+		ws_current_loop = w.ws
+	}
 	sync.atomic_store(&w.end_err, server.server_run(&w.server))
+	ws_current_loop = nil
 	sync.atomic_store(&w.running, 0)
 	worker_resources_release(w)
 	// Last, so that the owner never joins a thread that is still cleaning up.

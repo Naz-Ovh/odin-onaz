@@ -94,6 +94,7 @@ app_destroy :: proc(a: ^App($State)) {
 	mounts_destroy(a, alloc)
 	hosts_destroy(a, alloc)
 	openapi_destroy(a, alloc)
+	ws_app_destroy(a)
 	for &named in a.named {
 		delete(named.name, alloc)
 		delete(named.pattern, alloc)

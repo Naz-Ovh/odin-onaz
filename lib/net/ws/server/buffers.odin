@@ -76,6 +76,62 @@ flush_batch :: proc(c: ^Conn) -> Error {
 	return write_now(c, hub.buffers.batch[:n])
 }
 
+// batch_begin makes c the owner of the batch of its loop. The batch of the outer owner is
+// written first, so no bytes mix. It returns that outer owner, to give back with batch_end.
+@(require_results)
+batch_begin :: proc(c: ^Conn) -> (outer: ^Conn, ok: bool) {
+	if c == nil || c.cleaned {
+		return nil, false
+	}
+	hub := conn_hub(c)
+	if hub == nil {
+		return nil, false
+	}
+	outer = hub.buffers.batch_owner
+	if outer != nil && outer != c {
+		_ = flush_batch(outer)
+		if c.cleaned {
+			return nil, false
+		}
+		if outer.cleaned {
+			outer = nil
+		}
+	}
+	hub.buffers.batch_owner = c
+	hub.buffers.batch_queued = -1
+	return outer, true
+}
+
+// batch_end writes the batch of c and gives ownership back to outer. A cleaned c loses its
+// batched bytes. An outer that closed meanwhile is not restored, so no pointer to it stays.
+batch_end :: proc(c: ^Conn, outer: ^Conn) {
+	if c == nil {
+		return
+	}
+	hub := conn_hub(c)
+	if hub == nil {
+		return
+	}
+	b := &hub.buffers
+	if b.batch_owner != c && b.batch_owner != nil {
+		// Another batch is in progress (ends out of order); leave it alone.
+		return
+	}
+	if b.batch_owner == c {
+		if c.cleaned {
+			b.batch_len = 0
+		} else {
+			_ = flush_batch(c)
+		}
+	}
+	if outer != nil && !outer.cleaned {
+		b.batch_owner = outer
+	} else {
+		b.batch_owner = nil
+	}
+	b.batch_queued = -1
+}
+
 // batch_space returns the next n bytes of the batch of c, writing the batch out first when they
 // do not fit. It returns false when there is no room for n bytes at all.
 @(require_results)

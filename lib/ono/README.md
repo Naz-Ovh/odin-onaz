@@ -990,6 +990,68 @@ package main
 
 import "onaz:ono"
 
+## WebSocket routes
+
+### Chat in 15 lines
+
+`ws_room` is the easy layer. It subscribes each connection to its room topic (the URL path by
+default), replays the recent history to a new member first, and broadcasts each text message to
+every member on every loop. `no_echo` leaves the sender out, `history` keeps the last messages
+(bounded by count, by `WS_ROOM_HISTORY_MAX_BYTES`, 64 KiB per room, and by `max_history_bytes`
+for all rooms of the app).
+
+```odin
+Chat_State :: struct {
+	joined: int,
+}
+
+main :: proc() {
+	app := ono.app_init(Chat_State, Chat_State{})
+	defer ono.app_destroy(&app)
+	ono.ws_room(&app, "/chat/:room", ono.Ws_Room(Chat_State){history = 50, no_echo = true},
+		ono.Ws_Options{compress = true})
+	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 4)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+A browser page needs only the built-in `WebSocket`:
+
+```html
+<input id="m" autofocus><pre id="log"></pre>
+<script>
+const ws = new WebSocket("ws://" + location.host + "/chat/lobby")
+ws.onmessage = e => log.textContent += e.data + "\n"
+m.onkeydown = e => {
+  if (e.key === "Enter") { ws.send(m.value); m.value = "" }
+}
+</script>
+```
+
+### Handlers and connection state
+
+`ono.ws(&app, pattern, handlers, opts, ..middleware)` serves WebSocket connections on the same
+port and loops as the HTTP routes. The route's middleware chain runs first, as for any request;
+only when it lets the request through is the connection upgraded. Refusals are `Http_Error`
+values, so the app's error handler and hooks see them: a missing upgrade or a wrong version
+answers `426` (with `Upgrade: websocket`, and `Sec-WebSocket-Version: 13` for the version), a
+broken upgrade `400`, a refused origin `403`, and `max_connections` `503`.
+
+`Ws(State)` has the app state `app`, your `data: rawptr`, `path`, `full_path`, `pattern`,
+`request_id`, `language`, `language_index`, and the middleware data that login or auth
+middleware left: `ws_param`, `ws_param_i64`, `ws_param_u64`, `ws_value`, `ws_claims`,
+`ws_jwt_header`, `ws_jwt_payload`, `ws_jwt_verified`, `ws_session_get` and `ws_basic_user`.
+`ws_arena(ws)` returns an arena allocator that lives until the connection closes.
+`open` runs once after the handshake; `message` gets each complete message (`data` is valid
+only during the call); `close` runs once for each `open`; `drain` runs when backpressure drains.
+`ws_send` and `ws_send_binary` return `Sent`, `Full` (dropped by backpressure), `Closed` or
+`Invalid` (the data is not valid for the send, such as bad UTF-8 text or JSON that cannot be
+marshaled); `ws_close` starts the close handshake; `ws_join` and `ws_leave` manage engine topics.
+
+```odin
 App_State :: struct {
 	name: string,
 }
@@ -1159,6 +1221,262 @@ allowed. Their hooks run on the loop after the handler ends, so hooks added afte
 blocking step are dropped when the time limit came first. Put response middleware
 before the blocking step when it must also cover timeout and lost-client answers. A
 `get_blocking` route keeps all its middleware before the handler on the loop.
+
+Echo_Conn :: struct {
+	room: string,
+}
+
+echo_open :: proc(ws: ^ono.Ws(App_State)) {
+	ws.data = new(Echo_Conn, ono.ws_arena(ws))
+}
+
+echo_message :: proc(ws: ^ono.Ws(App_State), kind: ono.Ws_Kind, data: []u8) {
+	conn := (^Echo_Conn)(ws.data)
+	switch kind {
+	case .Text:
+		if room, ok := ono.ws_param(ws, "room"); ok && conn != nil {
+			conn.room = room // Decoded once, in the connection memory.
+		}
+		_ = ono.ws_send(ws, string(data))
+	case .Binary:
+		_ = ono.ws_send_binary(ws, data)
+	}
+}
+
+echo_close :: proc(ws: ^ono.Ws(App_State), code: u16, reason: string) {
+	_ = ws
+	_ = code
+	_ = reason
+}
+
+ono.ws(&app, "/room/:room", ono.Ws_Handlers(App_State){
+	open = echo_open, message = echo_message, close = echo_close,
+}, ono.Ws_Options{
+	origins = []string{"https://app.example"}, // Same Host or listed origins; "*" allows all.
+	protocols = []string{"chat.v2", "chat.v1"}, // The route's first protocol the client offers is answered.
+	max_message = 64 * 1024, // 0 uses 16 MiB.
+	max_waiting = 64 * 1024, // Send buffer bytes; -1 is no limit.
+	idle_seconds = 60, // 0 is off.
+	compress = true, // permessage-deflate, shared compressor when possible.
+	max_connections = 1000, // Per route and loop; over it answers 503.
+})
+```
+
+The default origin check refuses a browser request whose `Origin` does not match `Host`: it
+answers `403`, so another site cannot open a socket with the user's cookies. A request without
+`Origin` passes. Wrong options are noted for `app_error` and `start` returns `.Invalid`.
+
+| `Ws_Options` setting | Default | Limit and meaning |
+| --- | --- | --- |
+| `origins` | same origin only | A request with no `Origin` passes. Each entry is `"*"` (any origin), `"null"`, or `http://host[:port]` / `https://host[:port]`; a bad entry is an `app_error`. |
+| `protocols` | `nil`, none asked | Each name must be a token. The route's first protocol that the client offers is answered. |
+| `max_message` | 0 uses 16 MiB | Largest message in bytes; negative is an `app_error`. A larger message closes with `1009`. |
+| `max_waiting` | 0 uses 64 KiB | Send buffer limit in bytes per connection; `-1` is no limit, below `-1` is an `app_error`. Over it a send returns `Full`. |
+| `idle_seconds` | 0 is off | Close an idle connection after this many seconds; 0 to 1020, outside is an `app_error`. |
+| `compress` | `false` | `true` negotiates permessage-deflate, with one shared compressor for published messages when possible. |
+| `max_connections` | 0 is no cap | Open connections of this route on one loop; negative is an `app_error`, over the cap answers `503`. |
+| `keep_seconds` | 0 uses 60 | `ws_room` only (see its table below): how long an empty room stays. |
+| `max_rooms` | 0 uses 10,000 | `ws_room` only: rooms of one app; at the limit empty rooms are freed at once to make way, and a new room closes with `1013` only when no empty room could be freed. |
+| `max_history_bytes` | 0 uses 8 MiB | `ws_room` only: total history bytes of all rooms of one app. |
+
+#### Rooms and JSON
+
+`ws_room(&app, pattern, Ws_Room(State){...}, opts, ..middleware)` sets:
+
+| `Ws_Room` setting | Default | Limit and meaning |
+| --- | --- | --- |
+| `topic` | `nil` uses the connection path | Picks the room name; an empty return also uses the path. |
+| `join` | `nil` accepts every member | Returning `false` closes the connection with `1008`. |
+| `message` | `nil` passes text unchanged | Text only; `(out, false)` drops the message (no number, no history). An empty text is a valid message and is delivered and kept like any other. |
+| `leave` | `nil` | Runs when a member goes. |
+| `history` | 0 keeps none | Number of last messages kept per room and replayed to a new member. |
+| `no_echo` | `false` | `true` leaves the sender out of its own message. |
+| `keep_seconds` | 0 uses `Ws_Options.keep_seconds`, else 60 | How long an empty room stays before a sweep frees it. A positive `Ws_Room` value wins over `Ws_Options`. |
+| `max_rooms` | 0 uses `Ws_Options.max_rooms`, else 10,000 | Rooms of one app. A positive `Ws_Room` value wins over `Ws_Options`. |
+| `max_history_bytes` | 0 uses `Ws_Options.max_history_bytes`, else 8 MiB | Total history bytes of all rooms of one app; the oldest messages go first. A positive `Ws_Room` value wins over `Ws_Options`. A message that cannot fit the app budget is delivered but not kept. A new room made when the budget is full opens normally but keeps no history until budget frees. Each room also holds at most `WS_ROOM_HISTORY_MAX_BYTES` (64 KiB). |
+
+When `max_rooms` is reached, the app frees empty rooms at once (no members, no holders and no
+in-flight publications, in any order), scanning at most once a second so a flood of new room names
+cannot force a scan on every attempt. Rooms in use stay; a new room closes with `1013` only when
+no empty room could be freed. `ws_room_count(&app, topic)` reports members on all loops.
+`ws_send_json(ws, value)` marshals with `onaz:encoding/njson` and sends; `ws_read_json(ws, data,
+&out)` unmarshals using per-connection memory that is reset for each parse;
+`ws_publish_json(&app, topic, value)` publishes to a topic, and also appends to its history when
+the topic is a room of the app.
+Messages are ordered, and history replay plus subscribe is atomic for a new member.
+
+```odin
+Room_State :: struct {
+	app: ^ono.App(Room_State),
+}
+
+Chat_Message :: struct {
+	user: string,
+	text: string,
+}
+
+Chat_Joined :: struct {
+	room:    string,
+	members: int,
+}
+
+room_join :: proc(ws: ^ono.Ws(Room_State)) -> bool {
+	return ono.ws_basic_user(ws) != ""
+}
+
+welcome_open :: proc(ws: ^ono.Ws(Room_State)) {
+	_ = ono.ws_send_json(ws, Chat_Joined{
+		room = ws.path,
+		members = ono.ws_room_count(ws.app.app, ws.path),
+	})
+}
+
+room_message :: proc(ws: ^ono.Ws(Room_State), text: string) -> (out: string, send: bool) {
+	msg: Chat_Message
+	if !ono.ws_read_json(ws, transmute([]u8)text, &msg) || msg.text == "" {
+		return "", false
+	}
+	return msg.text, true
+}
+
+room_leave :: proc(ws: ^ono.Ws(Room_State)) {
+	_ = ws
+}
+
+ono.ws_room(&app, "/chat/:room", ono.Ws_Room(Room_State){
+	join = room_join, message = room_message, leave = room_leave,
+	history = 50, no_echo = true,
+}, ono.Ws_Options{compress = true})
+```
+
+`ono.ws_publish_json(&app, "/chat/lobby", Chat_Joined{room = "/chat/lobby", members = 3})`
+publishes to a room from anywhere. `Ws_Room.topic` can map connections of one route to a topic,
+and `ws_room` accepts the same options and middleware as `ws`.
+
+### Login before the socket
+
+Put the login middleware before the WebSocket route (in a group, host, mounted app or the global
+chain). It runs before the upgrade and can answer `401` or let the request through. Values,
+session data, JWT claims and Basic identity it left are copied into connection memory, so they
+stay valid after the request ends. A connection that sends no close frame gets `1006`. The
+settings stay `middleware.X` values, such as `middleware.Session{...}` or `middleware.Jwt{...}`,
+passed to `ws` or `ws_room` as route middleware. A handler has no HTTP `Ctx` to pass on; it
+calls `ono.ws_session_get(ws, key)`, which makes the `session.get` call on the copied request.
+
+```odin
+Auth_User :: struct {
+	name: string,
+}
+
+login_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if ono.cookie(c, "sid") != "good" {
+		return ono.text(401, "login first")
+	}
+	_ = ono.set_value(c, Auth_User{name = "ada"})
+	return ono.next(c)
+}
+
+auth_open :: proc(ws: ^ono.Ws(App_State)) {
+	if user, ok := ono.ws_value(ws, Auth_User); ok {
+		_ = user.name // Survives the upgrade; stored in connection memory.
+	}
+	if sid, ok := ono.ws_session_get(ws, "sid"); ok {
+		_ = sid // Session loads on the connection arena on first use.
+	}
+	if claims, ok := ono.ws_claims(ws); ok {
+		_ = claims.sub
+	}
+	if header, ok := ono.ws_jwt_header(ws); ok {
+		_ = header.typ
+	}
+	_ = ono.ws_jwt_payload(ws)
+	_ = ono.ws_jwt_verified(ws)
+	if user := ono.ws_basic_user(ws); user != "" {
+		_ = user
+	}
+}
+
+ono.ws(&app, "/private", ono.Ws_Handlers(App_State){open = auth_open}, ono.Ws_Options{}, login_mw)
+```
+
+### Sending from another thread
+
+`ws_handle(ws)` returns a small value for other threads. `ws_post(handle, text)`,
+`ws_post_binary(handle, data)` and `ws_post_close(handle, code, reason)` queue work on the
+connection's loop. A handle of a closed connection or of a reused slot is safe and returns
+`false`. Each loop's job queue is capped at `WS_QUEUE_MAX_BYTES` (4 MiB), but a job is always
+accepted when the queue is empty, so one message over the cap still reaches the other loops.
+Over the cap `ws_post` and `ws_publish` return `false`. A loop that refuses a publication does
+not retry it: subscribers on that loop (room members, for a room message) miss that message, and
+`ws_publish_refusals(&app)` is the only record of the loss; it only grows.
+
+```odin
+send_open :: proc(ws: ^ono.Ws(App_State)) {
+	handle := ono.ws_handle(ws) // Store it for another thread.
+	thread_send(handle)
+}
+
+thread_send :: proc(handle: ono.Ws_Handle(App_State)) {
+	if !ono.ws_post(handle, "a message") {
+		// The connection is gone, or the loop's job queue is over WS_QUEUE_MAX_BYTES (4 MiB).
+	}
+	if !ono.ws_post_close(handle, 1000, "bye") {
+		// Already closed or stopped.
+	}
+	_ = ono.ws_post_binary(handle, []u8{1, 2, 3})
+}
+```
+
+`ws_publish(&app, topic, data)` and `ws_publish_binary` broadcast to every subscriber of a
+topic on all loops from any thread. A message is framed once and shared by every loop and
+subscriber; with `compress = true` the shared compressor also builds one compressed frame for
+deflated subscribers. Publishing on a loop's own thread serves that loop directly without
+posting a job.
+
+### Low layer
+
+`ws_conn(ws)` returns the `onaz:net/ws/server` connection for APIs ono does not wrap.
+`ws_frame_make(app, kind, data)` encodes one immutable `Ws_Frame` (including the compressed
+form when the app shares deflate); send it with `ws_send_frame(ws, frame)`, publish it with
+`ws_publish_frame(app, topic, frame)`, and drop your reference with `ws_frame_free(frame)`.
+`ws_publish_from(ws, topic, data)` (and `ws_publish_binary_from`) sends to every subscriber
+except the sender. `ws_batch_begin(ws)` and `ws_batch_end(ws)` batch several sends on the loop
+thread into one write per extent: call `begin` and `end` inside one handler (`begin` returns
+`false` on a connection that cannot send, begins may nest, a nested `end` flushes but keeps
+batching for the outer extent, and the last `end` restores the outer owner).
+
+```odin
+low_layer_example :: proc(ws: ^ono.Ws(App_State), app: ^ono.App(App_State)) {
+	conn := ono.ws_conn(ws) // ^onaz:net/ws/server.Conn for APIs ono does not wrap.
+	_ = conn
+
+	frame, ok := ono.ws_frame_make(app, .Text, transmute([]u8)string("hello"))
+	if !ok {
+		return
+	}
+	defer ono.ws_frame_free(frame) // The frame is immutable and may be shared.
+
+	_ = ono.ws_send_frame(ws, frame)
+	_ = ono.ws_publish_frame(app, "/room/lobby", frame)
+	_ = ono.ws_publish_from(ws, "/room/lobby", "everyone but the sender")
+
+	if ono.ws_batch_begin(ws) {
+		_ = ono.ws_send_frame(ws, frame)
+		_ = ono.ws_send(ws, "second frame in the same write")
+		ono.ws_batch_end(ws) // Flushes the batch on the loop thread.
+	}
+}
+```
+
+### Limits, close and memory
+
+A message over `max_message` closes with `1009`, invalid UTF-8 with `1007`, and a wrong mask
+with `1002`; `idle_seconds` closes an idle connection. `shutdown` sends every client a close
+frame with `1001` and waits for answers within its limit; `stop` closes what is left; a peer
+that sends no close frame gets `1006`. An app without a ws route creates no WebSocket server or
+per-loop state. In a measured run with 10,000 quiet open connections the ono layer kept 240
+bytes per `Ws` (with the WebSocket server's 104 bytes, about 350 bytes per quiet connection in
+tracked heap), down from 656 bytes for `Ws`.
 
 ## Live streams
 
@@ -1979,6 +2297,11 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `channel.odin`, `channel_member.odin`, `channel_registry.odin` | Channels: history, send and join, membership on each loop, and the records and their limit. |
 | `late.odin`, `late_pool.odin`, `late_move.odin`, `late_arena.odin` | Late replies: deferring an answer, the pooled slots, moving a request between loops, and the late arena. |
 | `blocking.odin`, `blocking_loop.odin`, `blocking_cancel.odin` | Blocking handlers: `blocking`, `get_blocking` and the others, pool start, cancellation and `on_cancel`; per-loop blocking slots, order checks, cleanup and wakeups. |
+| `ws_types.odin`, `ws_route.odin`, `ws_conn.odin` | WebSocket routes: connection types, settings and send results; registration, upgrade, origin and protocol checks; and making a connection and copying request data into it. |
+| `ws_loop.odin`, `ws_jobs.odin`, `ws_arena.odin` | Per-loop WebSocket state and connection slots, the job queue of other threads, and the request arena pool and sweep. |
+| `ws_pub.odin`, `ws_raw.odin` | Publishing one encoded frame to the subscribers of a topic on every loop, and the low layer: frames, publish refusals and send batching. |
+| `ws_room.odin`, `ws_room_store.odin` | `ws_room` chat rooms over a route (join, history replay and broadcast), and their history store, byte budgets and empty-room sweep. |
+| `ws_json.odin`, `ws_app.odin` | JSON send and read helpers of a connection, and the app-level WebSocket state and shared compressor. |
 | `files.odin` | `send_file` zero-copy streaming and safe `static_dir` mounts. |
 | `batteries.odin` | Opt-in helpers: the keyed `Rate_Limit_Config` limiter wrapper, multipart forms, and SSE helpers. |
 | `request/` | The `Request` type and its helpers: headers, cookies, query, values, hooks, proxy addresses, the blocking guard and prepared timeout data, and saving and relocating a request. |
@@ -2003,6 +2326,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `router_bridge.odin`, `router_internal.odin` | Bridges that re-export router types and helpers from `lib/ono/router` under the `ono` names. |
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, blocking handlers, timeouts, shutdown, and the test client. |
+| `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, shutdown, WebSocket routes and rooms, and the test client. |
 | `lib/ono/middleware/` test files | Tests for the subpackages and helpers: tokens, CSRF, IP filtering, rate limits, request IDs, timing and Zstd, access-log lines, cache stores, compression loops, metrics tables, and session cookies. |
 | `lib/ono/router/` test files | Router precedence, bounds, methods, rules, scanning, table checks, and random comparisons with plain reference matchers. |
 

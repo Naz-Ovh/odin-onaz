@@ -114,6 +114,16 @@ map_loop_error :: proc "contextless" (err: loop.Error) -> Response_Error {
 	return .Closed
 }
 
+// response_minor_version returns the HTTP minor version of the active request, or -1 when the
+// handle is no longer active.
+response_minor_version :: proc(h: Response_Handle) -> int {
+	_, _, x, ok := get_resp_conn(h)
+	if !ok {
+		return -1
+	}
+	return x.req.minor_version
+}
+
 @(private)
 get_resp_conn :: proc (h: Response_Handle) -> (srv: ^Server, c: ^Conn_State, x: ^Conn_Extra, ok: bool) {
 	if h.server == nil || !h.server.initialized {

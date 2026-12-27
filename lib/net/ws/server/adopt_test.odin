@@ -226,6 +226,7 @@ test_publish_reaches_adopted_connections :: proc(t: ^testing.T) {
 	testing.expect(t, cli_send(&a, masked_text(buf[:], "say:hello room")))
 	expect_text_frame(t, &a, "hello room")
 	expect_text_frame(t, &b, "hello room")
+	testing.expect(t, wait_for(&m.shared_released, 1), "shared frames released once")
 }
 
 @(test)
@@ -327,6 +328,7 @@ test_adopt_shared_compressed_publish :: proc(t: ^testing.T) {
 	defer delete(plain)
 	testing.expect_value(t, derr, wc.Error.None)
 	testing.expect_value(t, string(plain), "from-http")
+	testing.expect(t, wait_for(&m.shared_released, 1), "shared frames released once")
 }
 
 @(private)

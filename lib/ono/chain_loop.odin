@@ -29,6 +29,7 @@ mw_loop_run_init :: proc(run: ^Loop_Run, parts: []Loop_Part_Entry, allocator: me
 	run.parts = parts
 	run.allocator = allocator
 	run.states = nil
+	run.ws_loop = nil
 	slots := 0
 	for entry in parts {
 		slots = max(slots, entry.slot + 1)

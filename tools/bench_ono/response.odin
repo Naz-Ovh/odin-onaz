@@ -142,6 +142,41 @@ all_digits :: proc(s: string) -> bool {
 	return true
 }
 
+// reader_fill makes room in the buffer and reads more bytes into it.
+@(require_results)
+reader_fill :: proc(r: ^Reader) -> Read_Status {
+	if r.start > 0 {
+		copy(r.buf, r.buf[r.start:r.end])
+		r.end -= r.start
+		r.start = 0
+	}
+	if r.end == len(r.buf) {
+		return .Bad_Frame
+	}
+	n, err := net.recv_tcp(r.sock, r.buf[r.end:])
+	if err == .Timeout || err == .Would_Block {
+		return .Timeout
+	}
+	if err != nil || n <= 0 {
+		return .Closed
+	}
+	r.end += n
+	return .Ok
+}
+
+// reader_byte returns the next buffered byte, reading more when needed.
+@(require_results)
+reader_byte :: proc(r: ^Reader) -> (b: u8, status: Read_Status) {
+	for r.start >= r.end {
+		if status = reader_fill(r); status != .Ok {
+			return 0, status
+		}
+	}
+	b = r.buf[r.start]
+	r.start += 1
+	return b, .Ok
+}
+
 // read_response blocks until one whole response is buffered; it stays valid until the next call.
 read_response :: proc(r: ^Reader, out: ^Response) -> Read_Status {
 	for {
@@ -155,23 +190,50 @@ read_response :: proc(r: ^Reader, out: ^Response) -> Read_Status {
 				return .Ok
 			}
 		}
-		if r.start > 0 {
-			copy(r.buf, r.buf[r.start:r.end])
-			r.end -= r.start
-			r.start = 0
+		if status := reader_fill(r); status != .Ok {
+			return status
 		}
-		if r.end == len(r.buf) {
-			return .Bad_Frame
-		}
-		n, err := net.recv_tcp(r.sock, r.buf[r.end:])
-		if err == .Timeout || err == .Would_Block {
-			return .Timeout
-		}
-		if err != nil || n <= 0 {
-			return .Closed
-		}
-		r.end += n
 	}
+}
+
+// read_ws_frame reads one unmasked server WebSocket frame into payload.
+read_ws_frame :: proc(r: ^Reader, payload: []u8) -> (opcode: u8, n: int, status: Read_Status) {
+	b0, status0 := reader_byte(r)
+	if status0 != .Ok {
+		return 0, 0, status0
+	}
+	b1, status1 := reader_byte(r)
+	if status1 != .Ok {
+		return 0, 0, status1
+	}
+	if b1 & 0x80 != 0 {
+		return 0, 0, .Bad_Frame
+	}
+	length := int(b1 & 0x7f)
+	if length == 126 {
+		hi, sh := reader_byte(r)
+		if sh != .Ok {
+			return 0, 0, sh
+		}
+		lo, sl := reader_byte(r)
+		if sl != .Ok {
+			return 0, 0, sl
+		}
+		length = int(hi) << 8 | int(lo)
+	} else if length == 127 {
+		return 0, 0, .Bad_Frame
+	}
+	if length > len(payload) {
+		return 0, 0, .Bad_Frame
+	}
+	for i in 0 ..< length {
+		b, bs := reader_byte(r)
+		if bs != .Ok {
+			return 0, 0, bs
+		}
+		payload[i] = b
+	}
+	return b0 & 0x0f, length, .Ok
 }
 
 // response_matches checks status, required headers and the exact body.

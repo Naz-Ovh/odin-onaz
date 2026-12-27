@@ -406,6 +406,32 @@ send_message :: #force_inline proc(c: ^Conn, kind: Message_Kind, data: []u8) -> 
 	return send_message_encoded(c, kind, data)
 }
 
+// send_frame writes an already encoded frame (header and payload, unmasked
+// server form) to c. It applies the same open and backpressure checks as
+// send_text/send_binary, so an encoded frame can be sent many times.
+@(require_results)
+send_frame :: proc(c: ^Conn, frame: []u8) -> (Send_Result, Error) {
+	if c == nil || c.cleaned || c.dead || c.close_sent || c.state != .Open || !c.codec_ready {
+		return .Closed, .Closed
+	}
+	if len(frame) < 2 {
+		return .Closed, .Protocol
+	}
+	if !ensure_ext(c) {
+		return .Closed, .Out_Of_Memory
+	}
+	if c.ext.frag_send_active {
+		return .Closed, .Protocol
+	}
+	if over_limit(c) {
+		return .Dropped, .None
+	}
+	if werr := raw_write(c, frame); werr != .None {
+		return .Closed, werr
+	}
+	return .Sent, .None
+}
+
 // send_text sends s as one complete Text frame (compressed when
 // permessage-deflate was negotiated). Invalid UTF-8 is Error.UTF8
 // and nothing is written.

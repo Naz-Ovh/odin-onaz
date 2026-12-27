@@ -254,27 +254,10 @@ fail_with_code :: proc(c: ^Conn, code: u16) {
 // process_feed handles one received chunk. The answers it produces (echoes, pongs, close
 // replies) are gathered in the batch of the loop and written when the chunk is done.
 process_feed :: proc(c: ^Conn, data: []u8) {
-	hub := conn_hub(c)
-	outer: ^Conn
-	if hub != nil {
-		// A handler may adopt a connection, which reads that one inside this chunk.
-		outer = hub.buffers.batch_owner
-		if outer != nil && outer != c {
-			_ = flush_batch(outer)
-		}
-		hub.buffers.batch_owner = c
-		hub.buffers.batch_queued = -1
-	}
+	// A handler may adopt a connection, which reads that one inside this chunk.
+	outer, _ := batch_begin(c)
 	feed_frames(c, data)
-	if hub != nil {
-		if !c.cleaned {
-			_ = flush_batch(c)
-		} else {
-			hub.buffers.batch_len = 0
-		}
-		hub.buffers.batch_owner = outer
-		hub.buffers.batch_queued = -1
-	}
+	batch_end(c, outer)
 	if !c.cleaned {
 		release_idle_codec(c)
 	}
@@ -329,6 +312,9 @@ feed_frames :: proc(c: ^Conn, data: []u8) {
 			if h.on_message != nil {
 				kind := Message_Kind.Text if e.kind == .Text else Message_Kind.Binary
 				h.on_message(h.user_data, c, kind, e.data)
+			} else if h.on_message_direct != nil {
+				kind := Message_Kind.Text if e.kind == .Text else Message_Kind.Binary
+				h.on_message_direct(c.user_data, kind, e.data)
 			}
 		case wc.Ping:
 			on_activity(c)
@@ -564,6 +550,11 @@ cleanup_conn :: proc(c: ^Conn, notify_code: u16, reason: []u8) {
 	c.cleaned = true
 	c.state = .Closed
 	c.dead = true
+	if hub := conn_hub(c); hub != nil && hub.buffers.batch_owner == c {
+		hub.buffers.batch_owner = nil
+		hub.buffers.batch_len = 0
+		hub.buffers.batch_queued = -1
+	}
 	srv := c.server
 	if srv != nil {
 		if c.ext != nil {

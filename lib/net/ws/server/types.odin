@@ -69,6 +69,12 @@ Header :: struct {
 // the loop receive buffer that the codec unmasked in place.
 Message_Handler :: proc(user_data: rawptr, c: ^Conn, kind: Message_Kind, data: []u8)
 
+// Message_Direct_Handler receives one complete message with the
+// connection's own user_data and the message kind, without a Conn
+// argument. It runs instead of on_message when a route installs it, so
+// a wrapper layer can hand messages straight to its own callback.
+Message_Direct_Handler :: proc(user_data: rawptr, kind: Message_Kind, data: []u8)
+
 // Close_Handler is called exactly once per connection when its close
 // is determined: the peer's Close status code (1005 when the peer
 // sent none), a fatal protocol error code (1002/1007/1009/1013), a
@@ -90,14 +96,16 @@ Pong_Handler :: proc(user_data: rawptr, c: ^Conn, data: []u8)
 Drain_Handler :: proc(user_data: rawptr, c: ^Conn)
 
 // Handlers bundles the per-connection callbacks. user_data is passed
-// verbatim to every handler. All handlers are optional.
+// verbatim to every handler except on_message_direct, which receives
+// Conn.user_data. All handlers are optional.
 Handlers :: struct {
-	on_open:    Open_Handler,
-	on_message: Message_Handler,
-	on_close:   Close_Handler,
-	on_pong:    Pong_Handler,
-	on_drain:   Drain_Handler,
-	user_data:  rawptr,
+	on_open:           Open_Handler,
+	on_message:        Message_Handler,
+	on_message_direct: Message_Direct_Handler,
+	on_close:          Close_Handler,
+	on_pong:           Pong_Handler,
+	on_drain:          Drain_Handler,
+	user_data:         rawptr,
 }
 
 // Server_Options tunes listen. Zero values take defaults documented
@@ -272,10 +280,15 @@ Pending_Publish :: struct {
 	data: []u8,
 }
 
-// Pending_Frame is one owned encoded frame shared by every queued
-// subscriber delivery of that publication.
+// Pending_Frame is one encoded frame shared by every queued subscriber
+// delivery of that publication. A server-made frame is owned here and
+// freed after the drain. A shared frame calls release once instead; it
+// may carry both a plain and a compressed form.
 Pending_Frame :: struct {
-	frame: []u8,
+	frame:        []u8,
+	compressed:   []u8,
+	release:      proc(data: rawptr),
+	release_data: rawptr,
 }
 
 // Server owns one listener, its connections and the pub/sub store.

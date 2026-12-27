@@ -154,7 +154,7 @@ server_destroy :: proc(srv: ^Server) {
 	delete(srv.route_handlers, srv.allocator)
 	if srv.pending_frames != nil {
 		for i in 0 ..< srv.pending_frames_len {
-			delete(srv.pending_frames[i].frame, srv.allocator)
+			pending_frame_drop(srv, &srv.pending_frames[i])
 		}
 		delete(srv.pending_frames, srv.allocator)
 	}

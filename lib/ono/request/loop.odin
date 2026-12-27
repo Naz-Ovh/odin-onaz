@@ -9,6 +9,7 @@ Loop_Run :: struct {
 	allocator: mem.Allocator,
 	late_loop: rawptr,
 	live_loop: rawptr,
+	ws_loop:   rawptr,
 }
 
 loop_state :: proc(r: ^Request, slot: int) -> rawptr {

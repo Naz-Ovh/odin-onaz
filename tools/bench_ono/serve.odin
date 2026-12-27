@@ -174,6 +174,16 @@ discard_log :: proc(lines: []u8) {
 	_ = lines
 }
 
+// bench_ws_message echoes one WebSocket message of the ws-echo case.
+bench_ws_message :: proc(ws: ^ono.Ws(Bench_State), kind: ono.Ws_Kind, data: []u8) {
+	switch kind {
+	case .Text:
+		_ = ono.ws_send(ws, string(data))
+	case .Binary:
+		_ = ono.ws_send_binary(ws, data)
+	}
+}
+
 // STATIC_HEADER_LINES are the six fixed headers of the static-headers case.
 STATIC_HEADER_LINES :: [6][2]string{
 	{"X-Content-Type-Options", "nosniff"},
@@ -386,6 +396,8 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Mw_Idempotency:
 		ono.use(&app, middleware.Idempotency{methods = []string{"GET"}})
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Ws_Echo:
+		ono.ws(&app, "/ws", ono.Ws_Handlers(Bench_State){message = bench_ws_message})
 	case .Raw_Text, .Raw_Param_Ready:
 		return false
 	}

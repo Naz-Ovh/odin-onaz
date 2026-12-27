@@ -33,6 +33,7 @@ Mix :: struct {
 	last_code:   int,
 	bad_user:    int, // on_open saw a Conn.user_data that was not the route's.
 	adopt_err:   int, // The Error of the last adopt, as an int.
+	shared_released: int, // Shared publish frames released by the server.
 	capacity:    int,
 	idle_secs:   int,
 	deflate:     bool,
@@ -43,6 +44,67 @@ ROUTE_TAG: u8
 
 echo_handlers :: proc(m: ^Mix) -> Handlers {
 	return Handlers{on_open = mix_open, on_message = mix_message, on_close = mix_close, user_data = m}
+}
+
+// Shared_Pub_Bufs holds frames of one shared publish until the server releases them.
+Shared_Pub_Bufs :: struct {
+	mix:        ^Mix,
+	allocator:  runtime.Allocator,
+	plain:      []u8,
+	compressed: []u8,
+}
+
+// shared_pub_release frees the frames and counts the release.
+shared_pub_release :: proc(data: rawptr) {
+	b := cast(^Shared_Pub_Bufs)data
+	if b == nil {
+		return
+	}
+	if b.mix != nil {
+		sync.atomic_add(&b.mix.shared_released, 1)
+	}
+	allocator := b.allocator
+	if len(b.plain) > 0 {
+		delete(b.plain, allocator)
+	}
+	if len(b.compressed) > 0 {
+		delete(b.compressed, allocator)
+	}
+	free(b, allocator)
+}
+
+// encode_shared_frame encodes one server frame (compressed when payload is given compressed bytes).
+encode_shared_frame :: proc(kind: Message_Kind, payload: []u8, compressed: bool, allocator: runtime.Allocator) -> []u8 {
+	opcode := wc.Opcode.Text if kind == .Text else wc.Opcode.Binary
+	hlen := wc.header_len_of(len(payload), false)
+	frame, _ := make([]u8, hlen + len(payload), allocator)
+	_, _ = wc.encode_message_header(frame, opcode, len(payload), true, compressed, {}, false)
+	copy(frame[hlen:], payload)
+	return frame
+}
+
+// publish_shared_text publishes msg with server_publish_shared, building both forms once.
+publish_shared_text :: proc(m: ^Mix, topic: string, msg: string) -> int {
+	allocator := context.allocator
+	b, berr := new(Shared_Pub_Bufs, allocator)
+	if berr != nil || b == nil {
+		return 0
+	}
+	b.mix = m
+	b.allocator = allocator
+	b.plain = encode_shared_frame(.Text, transmute([]u8)msg, false, allocator)
+	if m.deflate {
+		if comp, cerr := wc.compress_permessage(transmute([]u8)msg); cerr == .None {
+			b.compressed = encode_shared_frame(.Text, comp, true, allocator)
+			delete(comp)
+		}
+	}
+	queued, taken := server_publish_shared(m.ws, topic, .Text, b.plain, b.compressed, nil, shared_pub_release, rawptr(b))
+	if !taken {
+		shared_pub_release(rawptr(b))
+		return 0
+	}
+	return queued
 }
 
 mix_open :: proc(ud: rawptr, c: ^Conn) {
@@ -127,7 +189,7 @@ mix_request :: proc(srv: ^hs.Server, req: ^hs.Request) {
 	case "/ws/refuse":
 		_ = hs.response_send(req.resp, 403, transmute([]u8)string("no"))
 	case "/publish":
-		n := server_publish(m.ws, "room", "from-http")
+		n := publish_shared_text(m, "room", "from-http")
 		_ = hs.response_send(req.resp, 200, transmute([]u8)fmt.tprintf("%d", n))
 	case "/count":
 		body := fmt.tprintf("http=%d ws=%d", hs.server_connection_count(srv), len(m.ws.clients))

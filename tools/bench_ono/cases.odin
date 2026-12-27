@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:strings"
+import wc "onaz:net/ws/codec"
 
 // SLOTS is the number of distinct requests per case; one pipelined batch holds all of them.
 SLOTS :: 64
@@ -54,6 +55,7 @@ Server_Kind :: enum {
 	Late_Inline,
 	Blocking,
 	Mw_Timeout,
+	Ws_Echo,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -117,6 +119,7 @@ CASES := [?]Case{
 	{"late-inline", .Late_Inline, 1, ""},
 	{"blocking", .Blocking, 1, "param-ready"},
 	{"mw-timeout", .Mw_Timeout, 1, "param-ready"},
+	{"ws-echo", .Ws_Echo, 1, ""},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -126,6 +129,8 @@ Case_Data :: struct {
 	batch:        string,
 	content_type: string,
 	checks:       bit_set[Check],
+	kind:         Server_Kind,
+	ws_payload:   string,
 }
 
 // find_case returns the case with the exact name.
@@ -177,7 +182,12 @@ render_expected_body :: proc(allocator := context.allocator) -> string {
 // case_data_init builds the requests and expected bodies; allocator should be an arena.
 case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.allocator) {
 	d^ = {}
+	d.kind = kind
 	d.content_type = JSON_CONTENT_TYPE
+	if kind == .Ws_Echo {
+		case_data_ws(d, allocator)
+		return
+	}
 	expected_render := ""
 	if kind == .Render_3kb {
 		expected_render = render_expected_body(allocator)
@@ -204,6 +214,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 	case .Mw_Cache:
 		d.checks = {.Cache}
 	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency, .Late_Inline, .Blocking, .Mw_Timeout:
+	case .Ws_Echo:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -253,8 +264,29 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 				len(body), body, allocator = allocator,
 			)
 			d.bodies[i] = fmt.aprintf("user%d", id, allocator = allocator)
+		case .Ws_Echo:
 		}
 		strings.write_string(&batch, d.requests[i])
+	}
+	d.batch = strings.to_string(batch)
+}
+
+// case_data_ws builds the masked text frame that the client sends and its expected echo.
+case_data_ws :: proc(d: ^Case_Data, allocator := context.allocator) {
+	payload := make([]u8, 64, allocator)
+	for i in 0 ..< len(payload) {
+		payload[i] = u8('a' + i % 26)
+	}
+	d.ws_payload = string(payload)
+	d.content_type = TEXT_CONTENT_TYPE
+	frame_buf: [256]u8
+	mask := [4]u8{0x11, 0x22, 0x33, 0x44}
+	batch := strings.builder_make(allocator)
+	for i in 0 ..< SLOTS {
+		n, _ := wc.encode_frame_ex(frame_buf[:], .Text, payload, true, false, mask, true)
+		frame := strings.clone(transmute(string)frame_buf[:n], allocator)
+		d.requests[i] = frame
+		strings.write_string(&batch, frame)
 	}
 	d.batch = strings.to_string(batch)
 }

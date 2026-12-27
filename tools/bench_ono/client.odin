@@ -93,12 +93,103 @@ learn_wire :: proc(load: ^Load, port: int, allocator := context.allocator) -> bo
 	return true
 }
 
+WS_HANDSHAKE_REQUEST :: "GET /ws HTTP/1.1\r\nHost: bench\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+
+// ws_client_handshake upgrades a client socket of the ws-echo case and checks the 101 line.
+@(require_results)
+ws_client_handshake :: proc(sock: net.TCP_Socket) -> bool {
+	if !send_all(sock, WS_HANDSHAKE_REQUEST) {
+		return false
+	}
+	buf: [512]u8
+	used := 0
+	for used < len(buf) {
+		n, err := net.recv_tcp(sock, buf[used:])
+		if err != nil || n <= 0 {
+			return false
+		}
+		used += n
+		if used >= 4 && string(buf[used - 4:used]) == "\r\n\r\n" {
+			return strings.has_prefix(string(buf[:used]), "HTTP/1.1 101 ")
+		}
+	}
+	return false
+}
+
+// client_ws_run sends masked text frames and checks each text echo in order.
+@(private)
+client_ws_run :: proc(c: ^Client) {
+	load := c.load
+	d := load.data
+	slot := 0
+	measuring := false
+	first, last: time.Tick
+	cpu0: f64
+	payload_buf: [256]u8
+	for {
+		sent_at := time.tick_now()
+		if time.tick_diff(sent_at, load.stop) <= 0 {
+			break
+		}
+		if !measuring && time.tick_diff(load.measure, sent_at) >= 0 {
+			measuring = true
+			first = sent_at
+			cpu0 = thread_cpu_seconds()
+		}
+		request := load.depth == 1 ? d.requests[slot] : d.batch
+		if !send_all(c.reader.sock, request) {
+			c.missing += u64(load.depth)
+			break
+		}
+		broken := false
+		for i in 0 ..< load.depth {
+			opcode, n, status := read_ws_frame(&c.reader, payload_buf[:])
+			if status != .Ok {
+				#partial switch status {
+				case .Timeout:
+					c.timeouts += 1
+				case .Bad_Frame:
+					c.wrong += 1
+				}
+				c.missing += u64(load.depth - i)
+				broken = true
+				break
+			}
+			if opcode != 1 || n != len(d.ws_payload) || string(payload_buf[:n]) != d.ws_payload {
+				c.wrong += 1
+			} else if measuring {
+				c.answers += 1
+			}
+		}
+		if broken {
+			break
+		}
+		if c.reader.end != c.reader.start {
+			c.wrong += 1
+			break
+		}
+		if measuring {
+			last = time.tick_now()
+			hist_record(&c.hist, u64(time.tick_diff(sent_at, last)))
+		}
+		slot = (slot + 1) % SLOTS
+	}
+	if measuring && c.answers > 0 {
+		c.span_s = time.duration_seconds(time.tick_diff(first, last))
+		c.cpu_s = thread_cpu_seconds() - cpu0
+	}
+}
+
 // client_run sends batches until the stop time and checks each answer in order.
 @(private)
 client_run :: proc(data: rawptr) {
 	c := cast(^Client)data
 	load := c.load
 	d := load.data
+	if d.kind == .Ws_Echo {
+		client_ws_run(c)
+		return
+	}
 	slot := 0
 	measuring := false
 	first, last: time.Tick

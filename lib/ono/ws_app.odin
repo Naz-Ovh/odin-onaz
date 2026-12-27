@@ -1,0 +1,230 @@
+package ono
+
+import "core:mem"
+import "core:sync"
+import "core:time"
+import wc "onaz:net/ws/codec"
+
+// Ws_App is the app-level state of WebSocket routes: whether the app (or a mounted app) has one,
+// which loops serve it, the rooms of ws_room and the shared compressor of published messages.
+@(private)
+Ws_App :: struct {
+	allocator:           mem.Allocator,
+	mutex:               sync.Mutex, // Guards active and loops.
+	own:                 bool, // The app itself registered a ws route.
+	own_compress:        bool,
+	enabled:             bool, // This app or a mounted app has a ws route.
+	compress:            bool, // Some route of this tree wants permessage-deflate.
+	all:                 [dynamic]^Ws_App, // This app and every mounted app that has a ws route.
+	active:              [dynamic]^Ws_Loop, // Running loops that serve this app.
+	loops:               [dynamic]^Ws_Loop, // Control blocks owned by this app until app_destroy.
+	rooms_mu:            sync.Mutex,
+	rooms:               map[string]^Ws_Room_Info,
+	room_evict_scan:     time.Tick, // Last forced empty-room scan; guarded by rooms_mu.
+	room_evict_valid:    bool, // Whether room_evict_scan holds a scan time.
+	codec_mu:            sync.Mutex,
+	codec:               wc.Codec,
+	codec_ready:         bool,
+	comp_scratch:        [dynamic]u8,
+	deflated_conns:      int, // Atomic count of open deflated connections on this app.
+	room_history_bytes:  u64, // Atomic total history text bytes of the rooms of this app.
+	publish_refusals:    u64, // Atomic count of loop queue refusals during publish.
+}
+
+// ws_app_ensure returns the state of root, making it on first use.
+@(private)
+ws_app_ensure :: proc(root: ^App($S)) -> ^Ws_App {
+	if root == nil {
+		return nil
+	}
+	if root._ws != nil {
+		return root._ws
+	}
+	allocator := root.allocator
+	if allocator.procedure == nil {
+		allocator = context.allocator
+	}
+	state, err := new(Ws_App, allocator)
+	if err != nil || state == nil {
+		app_note(root, "websocket", "state", "out of memory")
+		return nil
+	}
+	state^ = Ws_App{allocator = allocator}
+	state.all = make([dynamic]^Ws_App, 0, 0, allocator)
+	state.active = make([dynamic]^Ws_Loop, 0, 0, allocator)
+	state.loops = make([dynamic]^Ws_Loop, 0, 0, allocator)
+	state.comp_scratch = make([dynamic]u8, 0, 0, allocator)
+	state.rooms = make(map[string]^Ws_Room_Info, 0, allocator)
+	root._ws = state
+	return state
+}
+
+// ws_app_mark_own records a ws route of root itself.
+@(private)
+ws_app_mark_own :: proc(root: ^App($S), compress: bool) -> ^Ws_App {
+	state := ws_app_ensure(root)
+	if state == nil {
+		return nil
+	}
+	state.own = true
+	state.enabled = true
+	state.own_compress = state.own_compress || compress
+	state.compress = state.own_compress
+	return state
+}
+
+// ws_compile records which apps of a mount tree have WebSocket routes. It runs at compile time.
+@(private)
+ws_compile :: proc(root: ^App($S)) -> bool {
+	if root == nil {
+		return true
+	}
+	needs := root._ws != nil && root._ws.own
+	for &m in root.mounts {
+		if m.ws_state == nil {
+			continue
+		}
+		child := cast(^Ws_App)m.ws_state(m.sub_addr)
+		if child != nil && child.enabled {
+			needs = true
+		}
+	}
+	if !needs {
+		if root._ws != nil {
+			root._ws.enabled = false
+			clear(&root._ws.all)
+		}
+		return true
+	}
+	state := ws_app_ensure(root)
+	if state == nil {
+		return false
+	}
+	state.enabled = true
+	state.compress = state.own_compress
+	clear(&state.all)
+	if !ws_app_all_add(state, state) {
+		app_note(root, "websocket", "state", "out of memory")
+		return false
+	}
+	for &m in root.mounts {
+		if m.ws_state == nil {
+			continue
+		}
+		child := cast(^Ws_App)m.ws_state(m.sub_addr)
+		if child == nil || !child.enabled {
+			continue
+		}
+		state.compress = state.compress || child.compress
+		if !ws_app_all_add(state, child) {
+			app_note(root, "websocket", "mounts", "out of memory")
+			return false
+		}
+		for nested in child.all {
+			if !ws_app_all_add(state, nested) {
+				app_note(root, "websocket", "mounts", "out of memory")
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ws_app_all_add appends app to state.all when it is not there yet.
+@(private)
+ws_app_all_add :: proc(state, app: ^Ws_App) -> bool {
+	for known in state.all {
+		if known == app {
+			return true
+		}
+	}
+	if _, err := append(&state.all, app); err != nil {
+		return false
+	}
+	return true
+}
+
+// ws_app_compress_locked compresses data into the shared compressor scratch. The caller holds
+// state.codec_mu. The returned slice belongs to state.comp_scratch.
+@(private)
+ws_app_compress_locked :: proc(state: ^Ws_App, data: []u8) -> ([]u8, bool) {
+	if state == nil || len(data) == 0 {
+		return nil, false
+	}
+	if !state.codec_ready {
+		copts := wc.Options{
+			permessage_deflate = true,
+			deflate            = wc.Permessage_Deflate{server_no_context_takeover = true, client_no_context_takeover = true},
+		}
+		if err := wc.codec_init(&state.codec, .Server, copts, state.allocator); err != .None {
+			return nil, false
+		}
+		state.codec_ready = true
+	}
+	if perr := wc.compress_payload(&state.codec, data, &state.comp_scratch); perr != .None {
+		return nil, false
+	}
+	return state.comp_scratch[:], true
+}
+
+// ws_app_trim_comp_scratch_locked gives the scratch buffer back when it grew above 64 KiB.
+// The caller holds state.codec_mu.
+@(private)
+ws_app_trim_comp_scratch_locked :: proc(state: ^Ws_App) {
+	if state != nil && cap(state.comp_scratch) > WS_COMP_SCRATCH_KEEP_BYTES {
+		delete(state.comp_scratch)
+		state.comp_scratch = make([dynamic]u8, 0, 0, state.allocator)
+	}
+}
+
+// ws_app_compressed_frame compresses data once with the shared publish compressor and builds the
+// compressed server frame. The bytes belong to allocator. Only call it when deflated connections exist.
+@(private)
+ws_app_compressed_frame :: proc(state: ^Ws_App, kind: Ws_Kind, data: []u8, allocator: mem.Allocator) -> ([]u8, bool) {
+	if state == nil || len(data) == 0 {
+		return nil, false
+	}
+	sync.mutex_lock(&state.codec_mu)
+	defer sync.mutex_unlock(&state.codec_mu)
+	defer ws_app_trim_comp_scratch_locked(state)
+	payload, ok := ws_app_compress_locked(state, data)
+	if !ok {
+		return nil, false
+	}
+	opcode := wc.Opcode.Text if kind == .Text else wc.Opcode.Binary
+	hlen := wc.header_len_of(len(payload), false)
+	frame, err := make([]u8, hlen + len(payload), allocator)
+	if err != nil {
+		return nil, false
+	}
+	hn, herr := wc.encode_message_header(frame, opcode, len(payload), true, true, {}, false)
+	if herr != .None || hn != hlen {
+		delete(frame, allocator)
+		return nil, false
+	}
+	copy(frame[hlen:], payload)
+	return frame, true
+}
+
+// ws_app_destroy frees the app-level WebSocket state, its rooms and the loop control blocks.
+@(private)
+ws_app_destroy :: proc(a: ^App($S)) {
+	if a == nil || a._ws == nil {
+		return
+	}
+	state := a._ws
+	for l in state.loops {
+		ws_loop_destroy(l)
+	}
+	delete(state.loops)
+	ws_rooms_destroy(state)
+	if state.codec_ready {
+		wc.codec_destroy(&state.codec)
+		state.codec_ready = false
+	}
+	delete(state.comp_scratch)
+	delete(state.all)
+	delete(state.active)
+	free(state, state.allocator)
+	a._ws = nil
+}

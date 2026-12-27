@@ -27,6 +27,7 @@ Mount_Record :: struct($State: typeid) {
 	reaches:        proc(sub_raw, target: rawptr) -> bool,
 	mark_started:   proc(sub_raw: rawptr, change: int),
 	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
+	ws_state:       proc(sub_raw: rawptr) -> rawptr,
 	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
 	route_meta:     proc(sub_raw: rawptr, route_index: int) -> Route_Meta,
 	purge_all:      proc(sub_raw: rawptr, prefix: string),
@@ -161,6 +162,9 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 	}
 	m.loop_tree = proc(sub_raw: rawptr) -> []Loop_Part_Entry {
 		return (^App(T))(sub_raw)._loop_tree[:]
+	}
+	m.ws_state = proc(sub_raw: rawptr) -> rawptr {
+		return rawptr((^App(T))(sub_raw)._ws)
 	}
 	m.label_parts = proc(sub_raw: rawptr, patterns: []string) -> string {
 		return loop_parts_label((^App(T))(sub_raw), patterns)

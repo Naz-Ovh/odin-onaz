@@ -37,6 +37,7 @@ shutdown :: proc(rs: ^Running_Server($State), seconds := 10) -> bool {
 		if err := call_loop(&w.server, &w.running, server.server_drain, start, limit); err != .None && err != .Invalid {
 			clean = false
 		}
+		ws_worker_close_all(w, 1001, "going away")
 	}
 	clean = wait_loops_end(rs, start, limit) && clean
 	// What is left is stopped here; a stop after a drain closes the connections one by one.

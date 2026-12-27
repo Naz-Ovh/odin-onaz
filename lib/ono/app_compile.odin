@@ -187,6 +187,7 @@ app_compile_locked :: proc(root: ^App($S)) {
 	}
 	ok = url_rules_compile(root) && ok
 	ok = loop_parts_compile(root) && ok
+	ok = ws_compile(root) && ok
 	ok = openapi_compile(root) && ok
 	root.compile_failed = !ok
 	root.compiled = true

@@ -263,6 +263,7 @@ App :: struct($State: typeid) {
 	named:                      [dynamic]Named_Route,
 	_docs:                      ^oa_core.Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
 	_body_limits:               bool,
+	_ws:                        ^Ws_App, // The WebSocket state of this app, nil until it has a ws route.
 	_not_found_body:            Body_Limit_Plan,
 	_method_not_allowed_body:   Body_Limit_Plan,
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.

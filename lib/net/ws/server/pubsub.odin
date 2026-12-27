@@ -193,10 +193,9 @@ pub_queue_append :: proc(c: ^Conn, job: Pending_Publish, allocator: runtime.Allo
 	return true
 }
 
-// pending_frame_add registers one owned shared frame in the current
-// publication batch.
+// pending_frame_add_full registers one frame entry in the current publication batch.
 @(require_results)
-pending_frame_add :: proc(srv: ^Server, frame: []u8) -> bool {
+pending_frame_add_full :: proc(srv: ^Server, entry: Pending_Frame) -> bool {
 	if srv.pending_frames_len == len(srv.pending_frames) {
 		new_cap := max(64, len(srv.pending_frames) * 2)
 		grown, aerr := make([]Pending_Frame, new_cap, srv.allocator)
@@ -207,9 +206,35 @@ pending_frame_add :: proc(srv: ^Server, frame: []u8) -> bool {
 		delete(srv.pending_frames, srv.allocator)
 		srv.pending_frames = grown
 	}
-	srv.pending_frames[srv.pending_frames_len] = Pending_Frame{frame = frame}
+	srv.pending_frames[srv.pending_frames_len] = entry
 	srv.pending_frames_len += 1
 	return true
+}
+
+// pending_frame_add registers one owned shared frame in the current
+// publication batch.
+@(require_results)
+pending_frame_add :: proc(srv: ^Server, frame: []u8) -> bool {
+	return pending_frame_add_full(srv, Pending_Frame{frame = frame})
+}
+
+// pending_frame_drop frees an owned frame or calls the release hook of a shared one.
+pending_frame_drop :: proc(srv: ^Server, entry: ^Pending_Frame) {
+	if entry == nil {
+		return
+	}
+	if entry.release != nil {
+		entry.release(entry.release_data)
+		entry^ = {}
+		return
+	}
+	if len(entry.frame) > 0 {
+		delete(entry.frame, srv.allocator)
+	}
+	if len(entry.compressed) > 0 {
+		delete(entry.compressed, srv.allocator)
+	}
+	entry^ = {}
 }
 
 // make_published_frame builds and registers one shared encoded frame.
@@ -309,6 +334,73 @@ publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8
 	return queued
 }
 
+// server_publish_shared queues deliveries of an already encoded frame that is shared with other
+// servers. plain goes to plain subscribers and compressed, when non-empty, to deflated ones.
+// Subscribers equal to skip are left out, and skip_extra (when set) can leave out more. When
+// taken is true the server keeps one reference until its next drain or destroy, then calls
+// release(release_data) once. With no eligible subscriber nothing is queued and taken is false.
+@(require_results)
+server_publish_shared :: proc(
+	srv: ^Server,
+	topic: string,
+	kind: Message_Kind,
+	plain: []u8,
+	compressed: []u8,
+	skip: ^Conn,
+	release: proc(data: rawptr),
+	release_data: rawptr,
+	skip_extra: proc(data: rawptr, c: ^Conn) -> bool = nil,
+	skip_extra_data: rawptr = nil,
+) -> (queued: int, taken: bool) {
+	if srv == nil || len(plain) < 2 {
+		return 0, false
+	}
+	idx := topic_index(srv, topic)
+	if idx < 0 {
+		return 0, false
+	}
+	subs := srv.topics[idx].subs
+	eligible := 0
+	for sub in subs {
+		if sub == nil || sub == skip || sub.cleaned || sub.dead {
+			continue
+		}
+		if skip_extra != nil && skip_extra(skip_extra_data, sub) {
+			continue
+		}
+		eligible += 1
+	}
+	if eligible == 0 {
+		return 0, false
+	}
+	entry := Pending_Frame{frame = plain, compressed = compressed, release = release, release_data = release_data}
+	if !pending_frame_add_full(srv, entry) {
+		return 0, false
+	}
+	for sub in subs {
+		if sub == nil || sub == skip || sub.cleaned || sub.dead {
+			continue
+		}
+		if skip_extra != nil && skip_extra(skip_extra_data, sub) {
+			continue
+		}
+		chosen := plain
+		if sub.deflate_on && len(compressed) > 0 {
+			chosen = compressed
+		}
+		first := sub.ext == nil || sub.ext.pub_queue_len == 0
+		if !pub_queue_append(sub, Pending_Publish{kind = kind, data = chosen}, srv.allocator) {
+			continue
+		}
+		if first && !dirty_append(srv, sub) {
+			sub.ext.pub_queue_len -= 1
+			continue
+		}
+		queued += 1
+	}
+	return queued, true
+}
+
 // remove_dirty unregisters c from the dirty-subscriber list.
 remove_dirty :: proc(srv: ^Server, c: ^Conn) {
 	for i in 0 ..< srv.pub_dirty_len {
@@ -354,6 +446,15 @@ server_publish_binary :: proc(srv: ^Server, topic: string, msg: []u8) -> int {
 	return publish_from(srv, topic, .Binary, msg)
 }
 
+// server_drain_pending delivers every queued publication now. It runs only on the loop thread,
+// after the server post hook already ran, for a publication queued by a local callback.
+server_drain_pending :: proc(srv: ^Server) {
+	if srv == nil || srv.destroyed {
+		return
+	}
+	drain_pending(srv)
+}
+
 // drain_pending sends every subscriber's queued publications. Runs only from the server post
 // hook, so a burst of publishes inside one iteration is delivered together at its boundary:
 // one delivery is written straight from the shared frame, more are corked into one write (plus
@@ -381,7 +482,7 @@ drain_pending :: proc(srv: ^Server) {
 		drain_conn(srv, c)
 	}
 	for i in 0 ..< frame_len {
-		delete(frames[i].frame, srv.allocator)
+		pending_frame_drop(srv, &frames[i])
 	}
 	keep_arrays(srv, dirty, frames)
 }

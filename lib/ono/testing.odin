@@ -344,6 +344,12 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 		mount_mark_started(root, -1)
 		return nil, serr
 	}
+	if werr := ws_worker_start(w); werr != .None {
+		worker_resources_release(w)
+		test_client_release(t)
+		mount_mark_started(root, -1)
+		return nil, werr
+	}
 	worker_loop_start(w)
 	w.server.lp.sweep_data = w
 	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {
@@ -525,7 +531,13 @@ test_more :: proc(t: ^Test_Client($S)) -> Test_Answer {
 			t.answer.error = .Timeout
 			return t.answer
 		}
-		if lerr := loop.loop_run_once(l, wait); lerr != .None {
+		prev_ws_loop := ws_current_loop
+		if t.worker.ws != nil {
+			ws_current_loop = t.worker.ws
+		}
+		lerr := loop.loop_run_once(l, wait)
+		ws_current_loop = prev_ws_loop
+		if lerr != .None {
 			t.answer.error = test_error_from_loop(lerr)
 			test_client_drop(t)
 			return t.answer

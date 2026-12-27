@@ -191,10 +191,11 @@ late_relocate_ctx :: proc(c: ^Ctx(Empty), rel: Reloc) {
 	relocate_bytes(&c.jwt_payload, rel)
 }
 
-// late_copy_head copies the head and headers into the request arena at defer_reply, so every
-// text read from the context after that stays valid until the request ends.
+// head_copy_and_relocate copies the request head and headers into the current arena of c and
+// moves every text of the context that pointed into the old head buffer. Late answers and
+// WebSocket connections that keep middleware state use it.
 @(private)
-late_copy_head :: proc(c: ^Ctx($S), slot: ^Late_Slot) -> bool {
+head_copy_and_relocate :: proc(c: ^Ctx($S)) -> (rel: Reloc, ok: bool) {
 	hr: Head_Range
 	head_range_add(&hr, c.method)
 	head_range_add(&hr, c.path)
@@ -206,17 +207,16 @@ late_copy_head :: proc(c: ^Ctx($S), slot: ^Late_Slot) -> bool {
 	if len(c.req_headers) > 0 {
 		copied, err := make([]parse.Header, len(c.req_headers), c.arena)
 		if err != nil {
-			return false
+			return {}, false
 		}
 		copy(copied, c.req_headers)
 		c.req_headers = copied
 	}
-	rel: Reloc
 	if hr.ok && hr.hi > hr.lo {
 		size := int(hr.hi - hr.lo)
 		buf, err := make([]u8, size, c.arena)
 		if err != nil {
-			return false
+			return {}, false
 		}
 		copy(buf, ([^]u8)(hr.lo)[:size])
 		rel = Reloc{
@@ -230,13 +230,24 @@ late_copy_head :: proc(c: ^Ctx($S), slot: ^Late_Slot) -> bool {
 		allow := c._allow
 		buf, err := make([]u8, len(allow), c.arena)
 		if err != nil {
-			return false
+			return {}, false
 		}
 		copy(buf, transmute([]u8)allow)
 		c._allow = string(buf)
 	}
-	slot.reloc = rel
 	late_relocate_ctx(cast(^Ctx(Empty))c, rel)
+	return rel, true
+}
+
+// late_copy_head copies the head and headers into the request arena at defer_reply, so every
+// text read from the context after that stays valid until the request ends.
+@(private)
+late_copy_head :: proc(c: ^Ctx($S), slot: ^Late_Slot) -> bool {
+	rel, ok := head_copy_and_relocate(c)
+	if !ok {
+		return false
+	}
+	slot.reloc = rel
 	return true
 }
 

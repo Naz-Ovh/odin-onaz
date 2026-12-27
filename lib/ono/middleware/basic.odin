@@ -62,7 +62,7 @@ basic_finish :: #force_inline proc(c: ^$C, name: string, $next: proc(c: ^C) -> R
 	prev := head.top
 	head.top = name
 	res := next(c)
-	if _, is_later := res.(Later); !is_later {
+	if _, is_later := res.(Later); !is_later && !c._stream_open {
 		head.top = prev
 	}
 	return res
