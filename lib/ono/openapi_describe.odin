@@ -15,6 +15,9 @@ describe :: proc(a: ^App($S), method, pattern: string, doc: Route_Doc) -> bool {
 	if root == nil || a._bad {
 		return false
 	}
+	if !app_writable(root, "describe", pattern) {
+		return false
+	}
 	final_pattern := pattern
 	builder: strings.Builder
 	joined := false

@@ -18,6 +18,11 @@ url_for :: proc(c: ^Ctx($S), name: string, values: ..string) -> (string, bool) {
 		return "", false
 	}
 	pattern := root.named[found].pattern
+	if len(c._url_prefix) > 0 {
+		b := strings.builder_make(0, len(c._url_prefix) + len(pattern) + 1, c.arena)
+		joined, _ := join_group_pattern(c._url_prefix, pattern, &b)
+		pattern = joined
+	}
 	info, perr := validate_pattern(pattern)
 	if perr != .None || len(values) > info.slots || len(values) < info.slots - info.optional {
 		return "", false

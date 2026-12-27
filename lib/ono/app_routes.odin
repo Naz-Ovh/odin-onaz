@@ -98,6 +98,9 @@ route_add :: proc (
 	if root == nil || a._bad {
 		return false
 	}
+	if !app_writable(root, "route", pattern) {
+		return false
+	}
 	label := "ALL" if any_method else method
 	if handler == nil {
 		app_note(root, "route", pattern, "the handler is nil")

@@ -396,6 +396,59 @@ that is not trusted. `App_Options.trusted_proxies` takes addresses, networks
 counts as IPv4. The default is no trusted proxy, so a forged header is ignored.
 `start` returns `.Invalid` for an entry that is not an address.
 
+### Mounted apps
+
+`ono.mount(&app, "/blog", &blog)` joins an app with its own state type under a
+prefix. The inner route `/posts/:id` is reached at `/blog/posts/:id`. The inner
+app keeps its own state, middleware, error handler, `on_not_found` and 405
+answer. It also works when it is started alone.
+
+```odin
+Outer_State :: struct {
+	title: string,
+}
+
+Blog_State :: struct {
+	name: string,
+}
+
+blog_post :: proc(c: ^ono.Ctx(Blog_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	return ono.text(200, fmt.aprintf("%s %s %s", c.app.name, id, c.path, allocator = c.arena))
+}
+
+main :: proc() {
+	blog := ono.app_init(Blog_State, Blog_State{name = "blog"})
+	defer ono.app_destroy(&blog)
+	ono.get(&blog, "/posts/:id", blog_post)
+
+	app := ono.app_init(Outer_State, Outer_State{title = "site"})
+	defer ono.app_destroy(&app)
+	if !ono.mount(&app, "/blog", &blog) {
+		// ono.app_error(&app) says why.
+		return
+	}
+	// Start app here. A request to /blog/posts/7 sees c.path = /posts/7.
+}
+```
+
+- Middleware runs in this order: outer app, `mount` middleware, inner app,
+  route. `full_path(c)` is the path as the client sent it, while `c.path` is the
+  path without the prefix. `route_pattern(c)` has the full pattern, such as
+  `/blog/posts/:id`. `url_for` of an inner route includes the prefix.
+- Prefix parameters such as `/shops/:shop` are readable with `param(c, "shop")`
+  inside the inner app. `/blog` and `/blog/` both reach the inner route `/`.
+- Request values, response headers, streaming state and hooks are the same
+  request on both sides.
+- The inner routes join the outer router at compile time, so a request does one
+  lookup. An app without a mount pays nothing per request.
+- Mounting an app into itself, a cycle, a second mount at the same place, or a
+  change after `start` is noted for `app_error` and never crashes.
+- The caller owns the inner app. Keep it alive while the outer app exists, and
+  destroy the outer app before the inner one (`app_destroy` frees only the
+  outer app's data). Do not start or change the inner app while the outer app
+  runs.
+
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
@@ -809,6 +862,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `router_search.odin`, `router_search_full.odin`, `router_scan.odin`, `router_tables.odin` | The straight walk, the full search with backtracking, byte scanning and hashing, the table types. |
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
+| `mount.odin`, `mount_compile.odin`, `mount_run.odin` | Mounted apps: setup checks, flattened routes and fallbacks, and the typed request bridge. |
 | `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
@@ -833,6 +887,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
+| `mount_test.odin` | Mounted apps: two state types, order, paths, prefix values, error and fallback handlers, request values and hooks, setup errors, nested mounts. |
 | `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
 | `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
 

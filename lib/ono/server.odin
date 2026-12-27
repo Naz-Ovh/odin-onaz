@@ -138,6 +138,7 @@ dispatch_request :: proc (
 	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
 	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, pattern
 	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, allow, false, {}
+	ctx._full_path, ctx._url_prefix = "", ""
 	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, chain, 0, nil
 	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 	res := next(&ctx)
@@ -521,6 +522,7 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	if allocator.procedure == nil {
 		allocator = context.allocator
 	}
+	mount_mark_started(root, true)
 	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
@@ -580,6 +582,9 @@ stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if rs.unix != nil {
 		_ = loop.unix_close(rs.unix) // Reports only the removal tried above.
 		free(rs.unix, rs.allocator)
+	}
+	if rs.app != nil {
+		mount_mark_started(rs.app, false)
 	}
 	delete(rs.workers, rs.allocator)
 	delete(rs.threads, rs.allocator)

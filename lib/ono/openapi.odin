@@ -12,6 +12,9 @@ openapi :: proc(a: ^App($S), path: string, info: Openapi_Info, mws: ..Middleware
 	if root == nil || a._bad {
 		return false
 	}
+	if !app_writable(root, "openapi", path) {
+		return false
+	}
 	d := docs_get(root)
 	if d == nil {
 		app_note(root, "openapi", path, "out of memory")

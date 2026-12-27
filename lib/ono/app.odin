@@ -13,6 +13,20 @@ app_root :: proc(a: ^App($S)) -> ^App(S) {
 	return a
 }
 
+// app_writable tells whether a change to the app is still allowed: not after start. It notes the
+// problem under what and subject, so app_error says why the setup failed.
+@(private)
+app_writable :: proc(root: ^App($S), what, subject: string) -> bool {
+	if root == nil {
+		return false
+	}
+	if root._started {
+		app_note(root, what, subject, "the app is already started")
+		return false
+	}
+	return true
+}
+
 // app_init creates an App owning state, its router and its setup allocations.
 app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator := context.allocator) -> App(State) {
 	a: App(State)
@@ -27,6 +41,7 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a.mw_items = make([dynamic]Mw_Item(State), 0, 4, allocator)
 	a.mw_parts = make([dynamic][]Middleware(State), 0, 0, allocator)
 	a.global_ids = make([dynamic]int, 0, 4, allocator)
+	a.mounts = make([dynamic]Mount_Record(State), 0, 0, allocator)
 	return a
 }
 
@@ -63,6 +78,7 @@ app_destroy :: proc(a: ^App($State)) {
 	delete(a.global_ids)
 	chains_destroy(a, alloc)
 	mw_items_destroy(a, alloc)
+	mounts_destroy(a, alloc)
 	hosts_destroy(a, alloc)
 	openapi_destroy(a, alloc)
 	for &named in a.named {
@@ -79,6 +95,9 @@ app_destroy :: proc(a: ^App($State)) {
 use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	root := app_root(a)
 	if root == nil {
+		return
+	}
+	if !app_writable(root, "middleware", "use") {
 		return
 	}
 	if a._root != nil && a._group_id >= 0 {
@@ -98,6 +117,9 @@ on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res) {
 	if root == nil {
 		return
 	}
+	if !app_writable(root, "error handler", "on_error") {
+		return
+	}
 	root.error_handler = fn
 }
 
@@ -105,6 +127,9 @@ on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res) {
 on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res) {
 	root := app_root(a)
 	if root == nil {
+		return
+	}
+	if !app_writable(root, "not found handler", "on_not_found") {
 		return
 	}
 	root.not_found_handler = fn
@@ -118,6 +143,13 @@ group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S) {
 	root := app_root(a)
 	if root == nil {
 		return {}
+	}
+	if !app_writable(root, "group", prefix) {
+		bad: App(S)
+		bad.allocator = root.allocator
+		bad._root = root
+		bad._bad = true
+		return bad
 	}
 	parent_id := -1
 	base_prefix := prefix

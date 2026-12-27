@@ -135,6 +135,9 @@ static_dir :: proc(
 	if root == nil || len(prefix) == 0 || prefix[0] != '/' || len(root_dir) == 0 {
 		return false
 	}
+	if !app_writable(root, "static_dir", prefix) {
+		return false
+	}
 	for i in 0 ..< len(prefix) {
 		if prefix[i] == 0 || prefix[i] == ':' || prefix[i] == '*' {
 			return false

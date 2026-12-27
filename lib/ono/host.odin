@@ -224,6 +224,10 @@ host :: proc(a: ^App($S), pattern: string) -> App(S) {
 	view.allocator = root.allocator
 	view._root = root
 	view._group_id = -1
+	if !app_writable(root, "host", pattern) {
+		view._bad = true
+		return view
+	}
 	labels, ok := host_parse(pattern, root.allocator)
 	if !ok {
 		app_note(root, "host", pattern, "a host pattern is labels with dots: exact, `*` first, or `:name`, and no port")

@@ -19,6 +19,7 @@ HTML_CONTENT_TYPE :: "text/html; charset=utf-8"
 Server_Kind :: enum {
 	Text,
 	Param_Ready,
+	Param_Mounted,
 	Json_Encode,
 	Json_Decode,
 	Cors,
@@ -59,6 +60,7 @@ CASES := [?]Case{
 	{"text-4loops", .Text, 4, "raw-text-4loops"},
 	{"raw-param-ready", .Raw_Param_Ready, 1, ""},
 	{"param-ready", .Param_Ready, 1, "raw-param-ready"},
+	{"param-mounted", .Param_Mounted, 1, ""},
 	{"json-encode-1loop", .Json_Encode, 1, ""},
 	{"json-encode-4loops", .Json_Encode, 4, ""},
 	{"post-json-decode", .Json_Decode, 1, ""},
@@ -153,7 +155,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Static}
 	case .Mw_Language:
 		d.checks = {.Language}
-	case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw:
+	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -174,6 +176,9 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Render_3kb:
 			d.requests[i] = "GET /page HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = expected_render
+		case .Param_Mounted:
+			d.requests[i] = fmt.aprintf("GET /api/users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
+			d.bodies[i] = ready_body(i, allocator)
 		case .Ready_Large, .Zstd:
 			d.requests[i] = fmt.aprintf(
 				"GET /users/%d HTTP/1.1\r\nHost: bench\r\nAccept-Encoding: zstd\r\n\r\n",

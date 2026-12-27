@@ -35,6 +35,9 @@ render_bench_set: tmpl.Set
 
 @(private)
 render_bench_view: tmpl.View(Render_Page)
+Mounted_State :: struct {
+	ready: [SLOTS]string,
+}
 
 User_View :: struct {
 	id: string,
@@ -58,6 +61,13 @@ ono_health :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 }
 
 ono_user_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	slot, ok := slot_of(id)
+	ono.guard(ok, 404, "unknown id") or_return
+	return ono.json_raw(200, c.app.ready[slot])
+}
+
+ono_mounted_ready :: proc(c: ^ono.Ctx(Mounted_State)) -> ono.Res {
 	id := ono.param(c, "id") or_return
 	slot, ok := slot_of(id)
 	ono.guard(ok, 404, "unknown id") or_return
@@ -221,6 +231,13 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/health", ono_health)
 	case .Param_Ready:
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Param_Mounted:
+		inner := ono.app_init(Mounted_State, Mounted_State{ready = state.ready})
+		ono.get(&inner, "/users/:id", ono_mounted_ready)
+		if !ono.mount(&app, "/api", &inner) {
+			fmt.eprintln("mounted case setup failed:", ono.app_error(&app))
+			return false
+		}
 	case .Json_Encode:
 		ono.get(&app, "/users/:id", ono_user_json)
 	case .Json_Decode:

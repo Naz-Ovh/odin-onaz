@@ -120,6 +120,7 @@ Request :: struct {
 	_pattern:      ^string, // The pattern of the matched route, or nil.
 	_language:     ^Language_Data, // The language middleware selection, or nil when it did not run.
 	_language_index: int, // The selected index in _language.supported.
+	_full_path:    string, // The path as the client sent it; set inside a mounted app.
 	_allow:        string,
 	_stream_open:  bool,
 	_stream_state: Stream_State,
@@ -159,6 +160,7 @@ Ctx :: struct($State: typeid) {
 	_chain:        []Chain_Entry(State),
 	_cursor:       int,
 	_frame:        ^Some_Frame(State),
+	_url_prefix:   string, // The prefix of the mount that entered this app, or empty.
 	_sse_buf:      [dynamic]u8,
 	jwt_claims:    jwt.Claims,
 	jwt_header:    jwt.Header,
@@ -176,11 +178,14 @@ Mw_Item :: struct($State: typeid) {
 
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
+	run:            proc(c: ^Ctx(State), data: rawptr) -> Res, // A mounted route runs this instead of handler.
+	run_data:       rawptr,
 	group_id:       int,
 	group_mw_count: int,
 	mw_ids:         [dynamic]int,
 	chain:          []Chain_Entry(State),
 	pattern:        string, // The full pattern, with the prefix of its groups.
+	_mount:         bool, // Made by app_compile for a mount; removed before the next compile.
 }
 
 Group_Record :: struct($State: typeid) {
@@ -266,11 +271,13 @@ App :: struct($State: typeid) {
 	method_not_allowed_chain:   []Chain_Entry(State),
 	hosts:                      [dynamic]Host_Record(State),
 	fallbacks:                  []Fallback_Group(State),
+	mounts:                     [dynamic]Mount_Record(State),
 	named:                      [dynamic]Named_Route,
 	_docs:                      ^Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
 	_error_len:                 int,
 	compiled:                   bool,
+	_started:                   bool, // start was called: registration is refused and noted for app_error.
 	compile_failed:             bool, // A chain of app_compile could not be allocated.
 	_prep:                      vmem.Arena, // Everything that the prepare procedures made.
 	_prep_ready:                bool,

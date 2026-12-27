@@ -78,6 +78,7 @@ start_unix :: proc(
 		return rs, err
 	}
 	unix^ = opened
+	mount_mark_started(root, true)
 	return launch_workers(root, net.Endpoint{}, unix, count, false, allocator)
 }
 

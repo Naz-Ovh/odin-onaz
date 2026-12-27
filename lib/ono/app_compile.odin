@@ -43,7 +43,11 @@ compile_chain :: proc(
 	chain_put(root, chain, &pos, root.global_ids[:])
 	chain_put(root, chain, &pos, group_ids)
 	chain_put(root, chain, &pos, route.mw_ids[:])
-	chain[pos] = Chain_Entry(S){plain = route.handler}
+	if route.run != nil {
+		chain[pos] = Chain_Entry(S){run = route.run, data = route.run_data}
+	} else {
+		chain[pos] = Chain_Entry(S){plain = route.handler}
+	}
 	pos += 1
 	route.chain = chain[:pos]
 	return true
@@ -113,6 +117,7 @@ app_compile :: proc(a: ^App($S)) {
 	}
 	chains_destroy(root, root.allocator)
 	ok := mw_prepare_all(root)
+	ok = mounts_prepare(root) && ok
 	ok = routes_compile(root, &root.routes) && ok
 	for &host in root.hosts {
 		ok = routes_compile(root, &host.routes) && ok
@@ -135,6 +140,7 @@ app_compile :: proc(a: ^App($S)) {
 	root.method_not_allowed_chain = compile_fallback_chain(root, nil, method_not_allowed)
 	ok = ok && root.not_found_chain != nil && root.method_not_allowed_chain != nil
 	ok = fallbacks_compile(root, not_found, method_not_allowed) && ok
+	ok = mount_fallbacks_compile(root) && ok
 	root.router.ignore_slash = root.options.trailing_slash == .Ignore
 	router_compile(&root.router)
 	for &host in root.hosts {
