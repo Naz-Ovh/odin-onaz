@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:net"
 import "core:strings"
@@ -64,33 +65,33 @@ acap_d_write :: proc(lines: []u8) { acap_append(&acap_d, lines) }
 acap_e_write :: proc(lines: []u8) { acap_append(&acap_e, lines) }
 
 @(private)
-ac_log_error :: proc(c: ^Ctx(Test_State), e: Http_Error) -> Res {
+ac_log_error :: proc(c: ^ono.Ctx(Test_State), e: ono.Http_Error) -> ono.Res {
 	_ = c
 	_ = e
-	return text(418, "teapot")
+	return ono.text(418, "teapot")
 }
 
 @(private)
-ac_log_slow :: proc(c: ^Ctx(Test_State)) -> Res {
+ac_log_slow :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
 	time.sleep(8 * time.Millisecond)
-	return text(200, "slow")
+	return ono.text(200, "slow")
 }
 
 @(private)
-ac_log_ok :: proc(c: ^Ctx(Test_State)) -> Res {
+ac_log_ok :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "hi")
+	return ono.text(200, "hi")
 }
 
 @(private)
-ac_log_fail :: proc(c: ^Ctx(Test_State)) -> Res {
+ac_log_fail :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return err(500, "boom")
+	return ono.err(500, "boom")
 }
 
 @(private)
-ac_skip_path :: proc(r: ^Request) -> bool {
+ac_skip_path :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/skip"
 }
 
@@ -108,17 +109,17 @@ ac_line_count :: proc(text: string) -> int {
 @(test)
 test_access_log_middleware_json_final_status :: proc(t: ^testing.T) {
 	acap_reset(&acap_a)
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	on_error(&app, ac_log_error)
-	use(&app, middleware.Access_Log{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.on_error(&app, ac_log_error)
+	ono.use(&app, middleware.Access_Log{
 		format = .Json,
 		fields = {.Time, .Method, .Path, .Query, .Status, .Bytes, .Duration, .Address, .Route, .User_Agent},
 		output = acap_a_write,
 	})
-	get(&app, "/ok", ac_log_ok)
-	get(&app, "/fail", ac_log_fail)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	ono.get(&app, "/ok", ac_log_ok)
+	ono.get(&app, "/fail", ac_log_fail)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -127,7 +128,7 @@ test_access_log_middleware_json_final_status :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "hi")
 	res = core_get(rs.port, "/fail")
 	expect_ok(t, &res, 418, "teapot")
-	stop(&rs)
+	ono.stop(&rs)
 	text := acap_text(&acap_a)
 	defer acap_free(&acap_a)
 	testing.expect_value(t, ac_line_count(text), 2)
@@ -185,17 +186,17 @@ test_access_log_middleware_json_final_status :: proc(t: ^testing.T) {
 test_access_log_middleware_filters_and_skip :: proc(t: ^testing.T) {
 	acap_reset(&acap_b)
 	acap_reset(&acap_c)
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Access_Log{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Access_Log{
 		format = .Text,
 		fields = {.Method, .Path, .Status},
 		only_failed = true,
 		output = acap_b_write,
 	})
-	get(&app, "/ok", ac_log_ok)
-	get(&app, "/bad", ac_log_fail)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	ono.get(&app, "/ok", ac_log_ok)
+	ono.get(&app, "/bad", ac_log_fail)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -204,26 +205,26 @@ test_access_log_middleware_filters_and_skip :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "hi")
 	res = core_get(rs.port, "/bad")
 	expect_ok(t, &res, 500, "boom")
-	stop(&rs)
+	ono.stop(&rs)
 	text := acap_text(&acap_b)
 	defer acap_free(&acap_b)
 	testing.expect(t, strings.contains(text, "path=/bad status=500"), "failed request is logged")
 	testing.expect(t, !strings.contains(text, "path=/ok"), "success is left out")
 	testing.expect_value(t, ac_line_count(text), 1)
 
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, middleware.Access_Log{
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, middleware.Access_Log{
 		format = .Text,
 		fields = {.Path, .Status},
 		only_slow_ms = 5,
 		output = acap_c_write,
 		skip = ac_skip_path,
 	})
-	get(&app2, "/fast", ac_log_ok)
-	get(&app2, "/slow", ac_log_slow)
-	get(&app2, "/skip", ac_log_ok)
-	rs2, serr2 := start(&app2, "127.0.0.1", 0, 1)
+	ono.get(&app2, "/fast", ac_log_ok)
+	ono.get(&app2, "/slow", ac_log_slow)
+	ono.get(&app2, "/skip", ac_log_ok)
+	rs2, serr2 := ono.start(&app2, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr2, loop.Error.None)
 	if serr2 != .None {
 		return
@@ -234,7 +235,7 @@ test_access_log_middleware_filters_and_skip :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "slow")
 	res = core_get(rs2.port, "/skip")
 	expect_ok(t, &res, 200, "hi")
-	stop(&rs2)
+	ono.stop(&rs2)
 	text = acap_text(&acap_c)
 	defer acap_free(&acap_c)
 	testing.expect(t, strings.contains(text, "path=/slow"), "slow request is logged")
@@ -267,16 +268,16 @@ ac_client_run :: proc(data: rawptr) {
 @(test)
 test_access_log_middleware_two_loops_exact :: proc(t: ^testing.T) {
 	acap_reset(&acap_d)
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Access_Log{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Access_Log{
 		format = .Text,
 		fields = {.Method, .Path, .Status},
 		output = acap_d_write,
 	})
-	get(&app, "/x", ac_log_ok)
-	get(&app, "/y", ac_log_ok)
-	rs, serr := start(&app, "127.0.0.1", 0, 2)
+	ono.get(&app, "/x", ac_log_ok)
+	ono.get(&app, "/y", ac_log_ok)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 2)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -296,7 +297,7 @@ test_access_log_middleware_two_loops_exact :: proc(t: ^testing.T) {
 	for i in 0 ..< 4 {
 		testing.expect_value(t, clients[i].fail, 0)
 	}
-	stop(&rs)
+	ono.stop(&rs)
 	text := acap_text(&acap_d)
 	defer acap_free(&acap_d)
 	testing.expect_value(t, ac_line_count(text), 200)
@@ -309,21 +310,21 @@ gone_entered, gone_closed: sync.Sema
 
 // ac_log_wait_gone answers only after the client has closed its connection.
 @(private = "file")
-ac_log_wait_gone :: proc(c: ^Ctx(Test_State)) -> Res {
+ac_log_wait_gone :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
 	sync.sema_post(&gone_entered)
 	_ = sync.sema_wait_with_timeout(&gone_closed, 2 * time.Second)
-	return text(200, "hi")
+	return ono.text(200, "hi")
 }
 
 @(test)
 test_access_log_has_the_address_of_a_client_that_is_gone :: proc(t: ^testing.T) {
 	acap_reset(&acap_e)
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Access_Log{fields = {.Path, .Address}, output = acap_e_write})
-	get(&app, "/gone", ac_log_wait_gone)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Access_Log{fields = {.Path, .Address}, output = acap_e_write})
+	ono.get(&app, "/gone", ac_log_wait_gone)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -340,7 +341,7 @@ test_access_log_has_the_address_of_a_client_that_is_gone :: proc(t: ^testing.T) 
 		time.sleep(5 * time.Millisecond)
 		sync.sema_post(&gone_closed)
 	}
-	stop(&rs)
+	ono.stop(&rs)
 	defer acap_free(&acap_e)
 	text := acap_text(&acap_e)
 	testing.expectf(t, strings.contains(text, "address=127.0.0.1"), "log line %q", text)

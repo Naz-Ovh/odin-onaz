@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import compress_core "onaz:ono/middleware/compress"
 import "core:compress/deflate"
@@ -11,27 +12,27 @@ import zstdpkg "onaz:compress/zstd"
 // Tests of the compression middleware.
 
 @(private)
-compress_json :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_json :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	data := make([]u8, 600, c.arena)
 	pattern := "{\"id\":123,\"name\":\"item\",\"ok\":true},"
 	n := 0
 	for n < len(data) {
 		n += copy(data[n:], transmute([]u8)pattern)
 	}
-	return bytes(200, "application/json", data[:n])
+	return ono.bytes(200, "application/json", data[:n])
 }
 
 @(private)
-compress_plain :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_plain :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	data := make([]u8, 300, c.arena)
 	for i in 0 ..< len(data) {
 		data[i] = 'a'
 	}
-	return bytes(200, "text/plain; charset=utf-8", data)
+	return ono.bytes(200, "text/plain; charset=utf-8", data)
 }
 
 @(private)
-compress_incompressible :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_incompressible :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	data := make([]u8, 400, c.arena)
 	rng: u32 = 0x1234567
 	for i in 0 ..< len(data) {
@@ -40,83 +41,83 @@ compress_incompressible :: proc(c: ^Ctx(Test_State)) -> Res {
 		rng ~= rng << 5
 		data[i] = u8(rng >> 24)
 	}
-	return bytes(200, "text/plain", data)
+	return ono.bytes(200, "text/plain", data)
 }
 
 @(private)
-compress_status :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_status :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	switch c.path {
 	case "/204":
-		return empty(204)
+		return ono.empty(204)
 	case "/304":
-		return Body{status = 304, content_type = "text/plain", data = transmute([]u8)string("not modified")}
+		return ono.Body{status = 304, content_type = "text/plain", data = transmute([]u8)string("not modified")}
 	case "/206":
 		data := make([]u8, 300, c.arena)
 		for i in 0 ..< len(data) {
 			data[i] = 'p'
 		}
-		return Body{status = 206, content_type = "text/plain", data = data}
+		return ono.Body{status = 206, content_type = "text/plain", data = data}
 	}
 	return compress_plain(c)
 }
 
 @(private)
-compress_etag_strong :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "ETag", "\"abc123\"")
+compress_etag_strong :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "ETag", "\"abc123\"")
 	return compress_plain(c)
 }
 
 @(private)
-compress_etag_weak :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "ETag", "W/\"weak\"")
+compress_etag_weak :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "ETag", "W/\"weak\"")
 	return compress_plain(c)
 }
 
 @(private)
-compress_etag_tiny :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "ETag", "\"small\"")
-	return text(200, "tiny")
+compress_etag_tiny :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "ETag", "\"small\"")
+	return ono.text(200, "tiny")
 }
 
 @(private)
-compress_no_transform_handler :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "Cache-Control", "public, no-transform, max-age=60")
+compress_no_transform_handler :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "Cache-Control", "public, no-transform, max-age=60")
 	return compress_plain(c)
 }
 
 @(private)
-compress_pre_encoded :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "Content-Encoding", "br")
+compress_pre_encoded :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "Content-Encoding", "br")
 	return compress_plain(c)
 }
 
 @(private)
-compress_tiny :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_tiny :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "tiny")
+	return ono.text(200, "tiny")
 }
 
 @(private)
-compress_type_handler :: proc(c: ^Ctx(Test_State)) -> Res {
+compress_type_handler :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	data := make([]u8, 300, c.arena)
 	for i in 0 ..< len(data) {
 		data[i] = 't'
 	}
 	switch c.path {
 	case "/json":
-		return bytes(200, "application/json; charset=utf-8", data)
+		return ono.bytes(200, "application/json; charset=utf-8", data)
 	case "/svg":
-		return bytes(200, "image/svg+xml", data)
+		return ono.bytes(200, "image/svg+xml", data)
 	case "/ldjson":
-		return bytes(200, "application/ld+json", data)
+		return ono.bytes(200, "application/ld+json", data)
 	case "/png":
-		return bytes(200, "image/png", data)
+		return ono.bytes(200, "image/png", data)
 	case "/octet":
-		return bytes(200, "application/octet-stream", data)
+		return ono.bytes(200, "application/octet-stream", data)
 	case "/custom":
-		return bytes(200, "application/x-custom", data)
+		return ono.bytes(200, "application/x-custom", data)
 	}
-	return bytes(200, "text/html; charset=utf-8", data)
+	return ono.bytes(200, "text/html; charset=utf-8", data)
 }
 
 @(private)
@@ -168,15 +169,15 @@ compress_unpack_all :: proc(t: ^testing.T, res: ^Test_Response, encoding: string
 
 @(test)
 test_compress_negotiates_zstd_and_gzip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Compress{})
-	get(&app, "/json", compress_json)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Compress{})
+	ono.get(&app, "/json", compress_json)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := compress_req(rs.port, "GET", "/json", "Accept-Encoding: gzip, zstd\r\n")
 	testing.expect_value(t, res.status, 200)
 	encoding, _ := resp_header(&res, "Content-Encoding")
@@ -216,21 +217,21 @@ test_compress_negotiates_zstd_and_gzip :: proc(t: ^testing.T) {
 
 @(test)
 test_compress_types_min_bytes_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	skip_json :: proc(r: ^Request) -> bool {
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	skip_json :: proc(r: ^ono.Request) -> bool {
 		return r.path == "/g/json"
 	}
-	use(&app, middleware.Compress{min_bytes = 100, types = []string{"text/*", "image/*", "application/x-custom"}, skip = skip_json})
-	get(&app, "/json", compress_type_handler)
-	get(&app, "/png", compress_type_handler)
-	get(&app, "/svg", compress_type_handler)
-	get(&app, "/custom", compress_type_handler)
+	ono.use(&app, middleware.Compress{min_bytes = 100, types = []string{"text/*", "image/*", "application/x-custom"}, skip = skip_json})
+	ono.get(&app, "/json", compress_type_handler)
+	ono.get(&app, "/png", compress_type_handler)
+	ono.get(&app, "/svg", compress_type_handler)
+	ono.get(&app, "/custom", compress_type_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := compress_req(rs.port, "GET", "/json", "Accept-Encoding: zstd\r\n")
 	_, has_enc := resp_header(&res, "Content-Encoding")
 	testing.expect(t, !has_enc, "skip leaves the answer plain")
@@ -247,21 +248,21 @@ test_compress_types_min_bytes_and_skip :: proc(t: ^testing.T) {
 	testing.expect_value(t, encoding, "zstd")
 
 	// Group-level skip passes its route on while the global middleware still runs.
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	group_skip :: proc(r: ^Request) -> bool {
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	group_skip :: proc(r: ^ono.Request) -> bool {
 		return r.path == "/g/svg"
 	}
-	use(&app2, middleware.Compress{min_bytes = 1000})
-	g := group(&app2, "/g", middleware.Compress{min_bytes = 10, skip = group_skip})
-	get(&app2, "/svg", compress_type_handler)
-	get(&g, "/svg", compress_type_handler)
-	get(&g, "/html", compress_type_handler)
+	ono.use(&app2, middleware.Compress{min_bytes = 1000})
+	g := ono.group(&app2, "/g", middleware.Compress{min_bytes = 10, skip = group_skip})
+	ono.get(&app2, "/svg", compress_type_handler)
+	ono.get(&g, "/svg", compress_type_handler)
+	ono.get(&g, "/html", compress_type_handler)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = compress_req(rs2.port, "GET", "/svg", "Accept-Encoding: zstd\r\n")
 	_, has_enc = resp_header(&res, "Content-Encoding")
 	testing.expect(t, !has_enc, "global min_bytes is too high")
@@ -275,20 +276,20 @@ test_compress_types_min_bytes_and_skip :: proc(t: ^testing.T) {
 
 @(test)
 test_compress_defaults_cover_json_svg_ldjson :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Compress{})
-	get(&app, "/json", compress_type_handler)
-	get(&app, "/svg", compress_type_handler)
-	get(&app, "/ldjson", compress_type_handler)
-	get(&app, "/png", compress_type_handler)
-	get(&app, "/octet", compress_type_handler)
-	get(&app, "/html", compress_type_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Compress{})
+	ono.get(&app, "/json", compress_type_handler)
+	ono.get(&app, "/svg", compress_type_handler)
+	ono.get(&app, "/ldjson", compress_type_handler)
+	ono.get(&app, "/png", compress_type_handler)
+	ono.get(&app, "/octet", compress_type_handler)
+	ono.get(&app, "/html", compress_type_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for path in ([?]string{"/json", "/svg", "/ldjson", "/html"}) {
 		res := compress_req(rs.port, "GET", path, "Accept-Encoding: gzip\r\n")
 		encoding, has := resp_header(&res, "Content-Encoding")
@@ -304,25 +305,25 @@ test_compress_defaults_cover_json_svg_ldjson :: proc(t: ^testing.T) {
 
 @(test)
 test_compress_status_etag_no_transform_and_head :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Compress{min_bytes = 10})
-	get(&app, "/204", compress_status)
-	get(&app, "/304", compress_status)
-	get(&app, "/206", compress_status)
-	get(&app, "/strong", compress_etag_strong)
-	get(&app, "/weak", compress_etag_weak)
-	get(&app, "/etag-tiny", compress_etag_tiny)
-	get(&app, "/notransform", compress_no_transform_handler)
-	get(&app, "/pre", compress_pre_encoded)
-	get(&app, "/plain", compress_plain)
-	get(&app, "/tiny", compress_tiny)
-	get(&app, "/random", compress_incompressible)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Compress{min_bytes = 10})
+	ono.get(&app, "/204", compress_status)
+	ono.get(&app, "/304", compress_status)
+	ono.get(&app, "/206", compress_status)
+	ono.get(&app, "/strong", compress_etag_strong)
+	ono.get(&app, "/weak", compress_etag_weak)
+	ono.get(&app, "/etag-tiny", compress_etag_tiny)
+	ono.get(&app, "/notransform", compress_no_transform_handler)
+	ono.get(&app, "/pre", compress_pre_encoded)
+	ono.get(&app, "/plain", compress_plain)
+	ono.get(&app, "/tiny", compress_tiny)
+	ono.get(&app, "/random", compress_incompressible)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for path in ([?]string{"/204", "/304", "/206"}) {
 		res := compress_req(rs.port, "GET", path, "Accept-Encoding: zstd\r\n")
 		_, has_enc := resp_header(&res, "Content-Encoding")
@@ -377,12 +378,12 @@ test_compress_level_config_and_leaks :: proc(t: ^testing.T) {
 	mem.tracking_allocator_init(&tracking, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracking)
 	alloc := mem.tracking_allocator(&tracking)
-	app := app_init(Test_State, Test_State{}, allocator = alloc)
-	use(&app, middleware.Compress{level = 1, min_bytes = 20})
-	get(&app, "/json", compress_json)
+	app := ono.app_init(Test_State, Test_State{}, allocator = alloc)
+	ono.use(&app, middleware.Compress{level = 1, min_bytes = 20})
+	ono.get(&app, "/json", compress_json)
 	rs, ok := core_start(t, &app)
 	if !ok {
-		app_destroy(&app)
+		ono.app_destroy(&app)
 		return
 	}
 	for _ in 0 ..< 4 {
@@ -393,15 +394,15 @@ test_compress_level_config_and_leaks :: proc(t: ^testing.T) {
 		encoding, _ = resp_header(&res, "Content-Encoding")
 		testing.expect_value(t, encoding, "gzip")
 	}
-	stop(&rs)
-	app_destroy(&app)
+	ono.stop(&rs)
+	ono.app_destroy(&app)
 	testing.expect_value(t, len(tracking.allocation_map), 0)
 	testing.expect_value(t, len(tracking.bad_free_array), 0)
 }
 
 @(test)
 test_compress_wrong_settings :: proc(t: ^testing.T) {
-	bad := [?]Middleware(Test_State){
+	bad := [?]ono.Middleware(Test_State){
 		middleware.Compress{encodings = []compress_core.Encoding{.Zstd, .Zstd}},
 		middleware.Compress{level = -1},
 		middleware.Compress{level = 11},
@@ -416,7 +417,7 @@ test_compress_wrong_settings :: proc(t: ^testing.T) {
 		err, has_text := core_bad_app(mw)
 		testing.expectf(t, err == .Invalid && has_text, "case %d: error %v, has text %v", i, err, has_text)
 	}
-	good := [?]Middleware(Test_State){
+	good := [?]ono.Middleware(Test_State){
 		middleware.Compress{},
 		middleware.Compress{encodings = []compress_core.Encoding{.Gzip}},
 		middleware.Compress{encodings = []compress_core.Encoding{.Gzip, .Zstd}},
@@ -431,17 +432,17 @@ test_compress_wrong_settings :: proc(t: ^testing.T) {
 
 @(test)
 test_compress_group_and_route_level :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	g := group(&app, "/g", middleware.Compress{min_bytes = 20})
-	get(&g, "/a", compress_plain)
-	get(&app, "/r", compress_plain, middleware.Compress{min_bytes = 20})
-	get(&app, "/n", compress_plain)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	g := ono.group(&app, "/g", middleware.Compress{min_bytes = 20})
+	ono.get(&g, "/a", compress_plain)
+	ono.get(&app, "/r", compress_plain, middleware.Compress{min_bytes = 20})
+	ono.get(&app, "/n", compress_plain)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := compress_req(rs.port, "GET", "/g/a", "Accept-Encoding: gzip\r\n")
 	encoding, _ := resp_header(&res, "Content-Encoding")
 	testing.expect_value(t, encoding, "gzip")

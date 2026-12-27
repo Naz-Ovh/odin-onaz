@@ -1,60 +1,61 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:strings"
 import "core:testing"
 import loop "onaz:net/loop"
 
 @(private)
-etag_decorated :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "Cache-Control", "max-age=60")
-	return text(200, "hello")
+etag_decorated :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "Cache-Control", "max-age=60")
+	return ono.text(200, "hello")
 }
 
 @(private)
-etag_preloaded :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "ETag", "\"custom\"")
-	return text(200, "hello")
+etag_preloaded :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "ETag", "\"custom\"")
+	return ono.text(200, "hello")
 }
 
 @(private)
-etag_text :: proc(c: ^Ctx(Test_State)) -> Res {
+etag_text :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "hello")
+	return ono.text(200, "hello")
 }
 
 @(private)
-etag_created :: proc(c: ^Ctx(Test_State)) -> Res {
+etag_created :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(201, "made")
+	return ono.text(201, "made")
 }
 
 @(private)
-etag_small_ok :: proc(c: ^Ctx(Test_State)) -> Res {
+etag_small_ok :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "ok")
+	return ono.text(200, "ok")
 }
 
 @(private)
-etag_no_content :: proc(c: ^Ctx(Test_State)) -> Res {
+etag_no_content :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return empty(204)
+	return ono.empty(204)
 }
 
 @(private)
-etag_empty_ok :: proc(c: ^Ctx(Test_State)) -> Res {
+etag_empty_ok :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return empty(200)
+	return ono.empty(200)
 }
 
 @(private)
-etag_stream :: proc(c: ^Ctx(Test_State)) -> Res {
-	if !stream_begin(c, 200, "text/plain") {
-		return err(500, "stream")
+etag_stream :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	if !ono.stream_begin(c, 200, "text/plain") {
+		return ono.err(500, "stream")
 	}
-	_, _ = write_str(c, "stream")
-	_ = end(c)
-	return streamed()
+	_, _ = ono.write_str(c, "stream")
+	_ = ono.end(c)
+	return ono.streamed()
 }
 
 @(private)
@@ -64,30 +65,30 @@ etag_hash_fixed :: proc(data: []u8) -> u64 {
 }
 
 @(private)
-etag_skip_path :: proc(r: ^Request) -> bool {
+etag_skip_path :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/skip"
 }
 
 @(test)
 test_etag_middleware_get_head_and_conditions :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Etag{})
-	get(&app, "/text", etag_text)
-	get(&app, "/cache", etag_decorated)
-	get(&app, "/existing", etag_preloaded)
-	post(&app, "/posttext", etag_text)
-	get(&app, "/created", etag_created)
-	get(&app, "/empty", etag_no_content)
-	get(&app, "/get-empty", etag_empty_ok)
-	get(&app, "/stream", etag_stream)
-	head(&app, "/head-empty", etag_empty_ok)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Etag{})
+	ono.get(&app, "/text", etag_text)
+	ono.get(&app, "/cache", etag_decorated)
+	ono.get(&app, "/existing", etag_preloaded)
+	ono.post(&app, "/posttext", etag_text)
+	ono.get(&app, "/created", etag_created)
+	ono.get(&app, "/empty", etag_no_content)
+	ono.get(&app, "/get-empty", etag_empty_ok)
+	ono.get(&app, "/stream", etag_stream)
+	ono.head(&app, "/head-empty", etag_empty_ok)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/text")
 	expect_ok(t, &res, 200, "hello")
 	etag, has_etag := resp_header(&res, "ETag")
@@ -154,11 +155,11 @@ test_etag_middleware_get_head_and_conditions :: proc(t: ^testing.T) {
 
 @(test)
 test_etag_middleware_weak_max_bytes_skip_hash :: proc(t: ^testing.T) {
-	weak_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&weak_app)
-	use(&weak_app, middleware.Etag{weak = true})
-	get(&weak_app, "/text", etag_text)
-	rs, serr := start(&weak_app, "127.0.0.1", 0, 1)
+	weak_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&weak_app)
+	ono.use(&weak_app, middleware.Etag{weak = true})
+	ono.get(&weak_app, "/text", etag_text)
+	rs, serr := ono.start(&weak_app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -178,14 +179,14 @@ test_etag_middleware_weak_max_bytes_skip_hash :: proc(t: ^testing.T) {
 	defer delete(weak_header)
 	res = core_get(rs.port, "/text", weak_header)
 	testing.expect_value(t, res.status, 304)
-	stop(&rs)
+	ono.stop(&rs)
 
-	limit_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&limit_app)
-	use(&limit_app, middleware.Etag{max_bytes = 4, hash = etag_hash_fixed})
-	get(&limit_app, "/big", etag_text)
-	get(&limit_app, "/small", etag_small_ok)
-	rs2, serr2 := start(&limit_app, "127.0.0.1", 0, 1)
+	limit_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&limit_app)
+	ono.use(&limit_app, middleware.Etag{max_bytes = 4, hash = etag_hash_fixed})
+	ono.get(&limit_app, "/big", etag_text)
+	ono.get(&limit_app, "/small", etag_small_ok)
+	rs2, serr2 := ono.start(&limit_app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr2, loop.Error.None)
 	if serr2 != .None {
 		return
@@ -198,18 +199,18 @@ test_etag_middleware_weak_max_bytes_skip_hash :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "ok")
 	small_tag, has_small := resp_header(&res, "ETag")
 	testing.expect(t, has_small && small_tag == "\"000000000000002a\"", "small body gets custom hash tag")
-	stop(&rs2)
+	ono.stop(&rs2)
 
-	skip_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&skip_app)
-	get(&skip_app, "/skip", etag_text, middleware.Etag{skip = etag_skip_path, hash = etag_hash_fixed, max_bytes = 100})
-	get(&skip_app, "/keep", etag_text, middleware.Etag{skip = etag_skip_path, hash = etag_hash_fixed, max_bytes = 100})
-	rs3, serr3 := start(&skip_app, "127.0.0.1", 0, 1)
+	skip_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&skip_app)
+	ono.get(&skip_app, "/skip", etag_text, middleware.Etag{skip = etag_skip_path, hash = etag_hash_fixed, max_bytes = 100})
+	ono.get(&skip_app, "/keep", etag_text, middleware.Etag{skip = etag_skip_path, hash = etag_hash_fixed, max_bytes = 100})
+	rs3, serr3 := ono.start(&skip_app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr3, loop.Error.None)
 	if serr3 != .None {
 		return
 	}
-	defer stop(&rs3)
+	defer ono.stop(&rs3)
 	res = core_get(rs3.port, "/skip")
 	expect_ok(t, &res, 200, "hello")
 	_, has_skip := resp_header(&res, "ETag")
@@ -219,11 +220,11 @@ test_etag_middleware_weak_max_bytes_skip_hash :: proc(t: ^testing.T) {
 	keep_tag, has_keep := resp_header(&res, "ETag")
 	testing.expect(t, has_keep && keep_tag == "\"000000000000002a\"", "route level etag and custom hash")
 
-	bad_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&bad_app)
-	use(&bad_app, middleware.Etag{max_bytes = -1})
-	get(&bad_app, "/x", etag_text)
-	_, bad_err := start(&bad_app, "127.0.0.1", 0, 1)
+	bad_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&bad_app)
+	ono.use(&bad_app, middleware.Etag{max_bytes = -1})
+	ono.get(&bad_app, "/x", etag_text)
+	_, bad_err := ono.start(&bad_app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, bad_err, loop.Error.Invalid)
-	testing.expect(t, len(app_error(&bad_app)) > 0, "negative max_bytes is noted")
+	testing.expect(t, len(ono.app_error(&bad_app)) > 0, "negative max_bytes is noted")
 }

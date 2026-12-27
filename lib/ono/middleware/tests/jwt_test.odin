@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 import "core:mem"
@@ -14,15 +15,15 @@ test_jwt_keys_and_optional :: proc(t: ^testing.T) {
 	defer middleware.jwt_keys_destroy(&keys)
 	json := `{"keys":[{"kty":"oct","kid":"one","alg":"HS256","k":"b25vLWJhdHRlcmllcy1qd3Qtc2VjcmV0LWtleS0wMTIzNDU2Nzg5"}]}`
 	testing.expect_value(t, middleware.jwt_keys_set(&keys, transmute([]u8)json), jwt.Error.None)
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Jwt{keys = &keys, optional = true, verify_options = {now_unix = JWT_TEST_NOW, validate_exp = true}})
-	get(&app, "/x", batteries_jwt_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Jwt{keys = &keys, optional = true, verify_options = {now_unix = JWT_TEST_NOW, validate_exp = true}})
+	ono.get(&app, "/x", batteries_jwt_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, jwt.Key(jwt.hmac_key_prepare(batteries_secret(JWT_TEST_SECRET))), jwt.Claims{sub = "alice"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
 		return
@@ -62,14 +63,14 @@ test_jwt_rejects_algorithm_confusion :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, middleware.jwt_keys_set(&keys, transmute([]u8)json), jwt.Error.None) {
 		return
 	}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	public_bytes, err := base64.decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", base64.DEC_URL_TABLE, options = {.Strict, .No_Padding})
 	if !testing.expect(t, err == nil, "decode public key") {
 		return
@@ -87,26 +88,26 @@ test_jwt_rejects_algorithm_confusion :: proc(t: ^testing.T) {
 }
 
 @(private)
-jwt_test_check :: proc(r: ^Request, claims: jwt.Claims) -> bool {
+jwt_test_check :: proc(r: ^ono.Request, claims: jwt.Claims) -> bool {
 	return r.path == "/x" && claims.sub == "accepted"
 }
 
 @(test)
 test_jwt_cookie_check_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	cfg := batteries_jwt_config()
 	cfg.from = {cookie = "auth"}
 	cfg.check = jwt_test_check
 	cfg.skip = cors_never_skip_health
-	use(&app, cfg)
-	get(&app, "/x", core_ok)
-	get(&app, "/health", core_ok)
+	ono.use(&app, cfg)
+	ono.get(&app, "/x", core_ok)
+	ono.get(&app, "/health", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, cfg.key, jwt.Claims{iss = "issuer", sub = "accepted"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
 		return
@@ -150,18 +151,18 @@ test_jwt_rotation_during_requests :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, middleware.jwt_keys_set(&keys, transmute([]u8)first), jwt.Error.None) {
 		return
 	}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
 	loops := 1
 	when ODIN_OS == .Linux {
 		loops = 2
 	}
-	rs, start_err := start(&app, "127.0.0.1", 0, loops)
+	rs, start_err := ono.start(&app, "127.0.0.1", 0, loops)
 	if !testing.expect_value(t, start_err, .None) {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, jwt.Key(jwt.hmac_key_prepare(batteries_secret(JWT_TEST_SECRET))), jwt.Claims{sub = "alice"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
 		return
@@ -189,25 +190,25 @@ test_jwt_rotation_during_requests :: proc(t: ^testing.T) {
 
 @(test)
 test_jwt_invalid_settings :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, middleware.Jwt{from = {header = "X-Token", query = "token"}})
-	app_compile(&app)
-	testing.expect(t, app_error(&app) != "", "a JWT without a key must fail preparation")
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, middleware.Jwt{from = {header = "X-Token", query = "token"}})
+	ono.app_compile(&app)
+	testing.expect(t, ono.app_error(&app) != "", "a JWT without a key must fail preparation")
 }
 
 @(test)
 test_jwt_query_group_and_answer_kinds :: proc(t: ^testing.T) {
 	cfg := batteries_jwt_config()
 	cfg.from = {query = "token"}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	g := group(&app, "", cfg)
-	get(&g, "/error", cors_boom)
-	get(&g, "/stream", stream_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	g := ono.group(&app, "", cfg)
+	ono.get(&g, "/error", cors_boom)
+	ono.get(&g, "/stream", stream_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, cfg.key, jwt.Claims{iss = "issuer", sub = "accepted"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) { return }
 	defer delete(token)
@@ -230,12 +231,12 @@ test_jwt_query_group_and_answer_kinds :: proc(t: ^testing.T) {
 test_jwt_legacy_header_scheme_and_claim_check :: proc(t: ^testing.T) {
 	cfg := batteries_jwt_config()
 	cfg.header_name, cfg.scheme, cfg.check = "X-Auth", "Token", jwt_test_check
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, cfg)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, cfg)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	accepted, err := jwt.sign_claims(.HS256, cfg.key, jwt.Claims{iss = "issuer", sub = "accepted"}, "")
 	if !testing.expect_value(t, err, jwt.Error.None) { return }
 	defer delete(accepted)
@@ -275,7 +276,7 @@ test_jwt_keys_custom_allocator_and_failed_update :: proc(t: ^testing.T) {
 }
 
 @(private)
-jwt_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
+jwt_setup_stack :: #force_no_inline proc(a: ^ono.App(Test_State)) {
 	secret_buf: [len(JWT_TEST_SECRET)]u8
 	copy(secret_buf[:], JWT_TEST_SECRET)
 	issuer_buf: [6]u8
@@ -283,7 +284,7 @@ jwt_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
 	query_buf: [5]u8
 	copy(query_buf[:], "token")
 	key := jwt.Key(jwt.hmac_key_prepare(secret_buf[:]))
-	use(a, middleware.Jwt{
+	ono.use(a, middleware.Jwt{
 		algorithm = .HS256,
 		key = key,
 		verify_options = {
@@ -297,16 +298,16 @@ jwt_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
 
 @(test)
 test_jwt_settings_on_a_setup_stack :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	jwt_setup_stack(&app)
 	testing.expect(t, core_overwrite_stack() > 0)
-	get(&app, "/x", batteries_jwt_handler)
+	ono.get(&app, "/x", batteries_jwt_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	key := jwt.Key(jwt.hmac_key_prepare(batteries_secret(JWT_TEST_SECRET)))
 	token, err := jwt.sign_claims(.HS256, key, jwt.Claims{iss = "issuer", sub = "alice"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
@@ -326,14 +327,14 @@ test_jwt_settings_on_a_setup_stack :: proc(t: ^testing.T) {
 @(test)
 test_jwt_rejects_alg_none :: proc(t: ^testing.T) {
 	cfg := batteries_jwt_config()
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, cfg)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, cfg)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	forged := [?]string{
 		"eyJhbGciOiJub25lIn0.e30.signature",
 		"eyJhbGciOiJub25lIiwia2lkIjoib25lIn0.e30.signature",
@@ -373,18 +374,18 @@ test_jwt_keys_set_from_second_thread :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, middleware.jwt_keys_set(&keys, transmute([]u8)first), jwt.Error.None) {
 		return
 	}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.get(&app, "/x", core_ok, middleware.Jwt{keys = &keys})
 	loops := 1
 	when ODIN_OS == .Linux {
 		loops = 2
 	}
-	rs, start_err := start(&app, "127.0.0.1", 0, loops)
+	rs, start_err := ono.start(&app, "127.0.0.1", 0, loops)
 	if !testing.expect_value(t, start_err, .None) {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, jwt.Key(jwt.hmac_key_prepare(batteries_secret(JWT_TEST_SECRET))), jwt.Claims{sub = "alice"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
 		return
@@ -414,20 +415,20 @@ test_jwt_keys_set_from_second_thread :: proc(t: ^testing.T) {
 @(test)
 test_jwt_in_mounted_app_with_outer_login :: proc(t: ^testing.T) {
 	cfg := batteries_jwt_config()
-	inner := app_init(Test_State, Test_State{})
-	defer app_destroy(&inner)
-	get(&inner, "/x", batteries_jwt_handler)
-	outer := app_init(Test_State, Test_State{})
-	defer app_destroy(&outer)
-	use(&outer, cfg)
-	if !testing.expect(t, mount(&outer, "/sub", &inner), "mount") {
+	inner := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&inner)
+	ono.get(&inner, "/x", batteries_jwt_handler)
+	outer := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&outer)
+	ono.use(&outer, cfg)
+	if !testing.expect(t, ono.mount(&outer, "/sub", &inner), "mount") {
 		return
 	}
 	rs, ok := core_start(t, &outer)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	token, err := jwt.sign_claims(.HS256, cfg.key, jwt.Claims{iss = "issuer", sub = "alice"}, "one")
 	if !testing.expect_value(t, err, jwt.Error.None) {
 		return

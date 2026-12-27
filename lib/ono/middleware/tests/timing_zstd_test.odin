@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:strconv"
 import "core:strings"
@@ -9,30 +10,30 @@ import zstdpkg "onaz:compress/zstd"
 // Tests of the timing and zstd middleware with their configs.
 
 @(private)
-tz_big :: proc(c: ^Ctx(Test_State)) -> Res {
+tz_big :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	data := make([]u8, 600, c.arena)
 	for i in 0 ..< len(data) {
 		data[i] = 'a'
 	}
-	return bytes(200, "text/plain", data)
+	return ono.bytes(200, "text/plain", data)
 }
 
 @(private)
-tz_fail :: proc(c: ^Ctx(Test_State)) -> Res {
-	return Http_Error{status = 500, message = "x"}
+tz_fail :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	return ono.Http_Error{status = 500, message = "x"}
 }
 
 @(private)
-tz_error_handler :: proc(c: ^Ctx(Test_State), e: Http_Error) -> Res {
+tz_error_handler :: proc(c: ^ono.Ctx(Test_State), e: ono.Http_Error) -> ono.Res {
 	data := make([]u8, 600, c.arena)
 	for i in 0 ..< len(data) {
 		data[i] = 'e'
 	}
-	return bytes(e.status, "text/plain", data)
+	return ono.bytes(e.status, "text/plain", data)
 }
 
 @(private)
-tz_skip_plain :: proc(r: ^Request) -> bool {
+tz_skip_plain :: proc(r: ^ono.Request) -> bool {
 	return strings.has_suffix(r.path, "/plain")
 }
 
@@ -55,15 +56,15 @@ tz_dur_ok :: proc(value, name: string) -> bool {
 
 @(test)
 test_timing_sends_both_headers :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Timing{})
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Timing{})
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for path in ([?]string{"/x", "/missing"}) {
 		res := core_get(rs.port, path)
 		us, has_us := resp_header(&res, "X-Response-Time-Us")
@@ -76,22 +77,22 @@ test_timing_sends_both_headers :: proc(t: ^testing.T) {
 
 @(test)
 test_timing_options :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	a := group(&app, "/a", middleware.Timing{no_response_time = true})
-	b := group(&app, "/b", middleware.Timing{no_server_timing = true})
-	c := group(&app, "/c", middleware.Timing{metric = "app"})
-	d := group(&app, "/d", middleware.Timing{no_response_time = true, no_server_timing = true})
-	e := group(&app, "/e", middleware.Timing{skip = tz_skip_plain})
-	for g in ([?]^App(Test_State){&a, &b, &c, &d, &e}) {
-		get(g, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	a := ono.group(&app, "/a", middleware.Timing{no_response_time = true})
+	b := ono.group(&app, "/b", middleware.Timing{no_server_timing = true})
+	c := ono.group(&app, "/c", middleware.Timing{metric = "app"})
+	d := ono.group(&app, "/d", middleware.Timing{no_response_time = true, no_server_timing = true})
+	e := ono.group(&app, "/e", middleware.Timing{skip = tz_skip_plain})
+	for g in ([?]^ono.App(Test_State){&a, &b, &c, &d, &e}) {
+		ono.get(g, "/x", core_ok)
 	}
-	get(&e, "/plain", core_ok)
+	ono.get(&e, "/plain", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/a/x")
 	_, has_us := resp_header(&res, "X-Response-Time-Us")
 	value, has_server := resp_header(&res, "Server-Timing")
@@ -131,16 +132,16 @@ tz_decompressed :: proc(t: ^testing.T, res: ^Test_Response, length: int, letter:
 
 @(test)
 test_zstd_config_and_accept_encoding :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Zstd{min_bytes = 100, level = 1})
-	get(&app, "/big", tz_big)
-	get(&app, "/small", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Zstd{min_bytes = 100, level = 1})
+	ono.get(&app, "/big", tz_big)
+	ono.get(&app, "/small", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/big", "Accept-Encoding: gzip, zstd\r\n")
 	encoding, _ := resp_header(&res, "Content-Encoding")
 	vary, _ := resp_header(&res, "Vary")
@@ -162,16 +163,16 @@ test_zstd_config_and_accept_encoding :: proc(t: ^testing.T) {
 
 @(test)
 test_zstd_compresses_the_answer_of_the_error_handler :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Zstd{}, middleware.Cors{allow_origins = []string{"https://a.example"}})
-	on_error(&app, tz_error_handler)
-	get(&app, "/fail", tz_fail)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Zstd{}, middleware.Cors{allow_origins = []string{"https://a.example"}})
+	ono.on_error(&app, tz_error_handler)
+	ono.get(&app, "/fail", tz_fail)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/fail", "Accept-Encoding: zstd\r\nOrigin: https://a.example\r\n")
 	testing.expect_value(t, res.status, 500)
 	encoding, _ := resp_header(&res, "Content-Encoding")
@@ -184,17 +185,17 @@ test_zstd_compresses_the_answer_of_the_error_handler :: proc(t: ^testing.T) {
 
 @(test)
 test_zstd_skip_and_app_options :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{}, App_Options{zstd = middleware.Zstd{min_bytes = 50}})
-	defer app_destroy(&app)
-	use(&app, middleware.zstd)
-	skipping := group(&app, "/s", middleware.Zstd{skip = tz_skip_plain})
-	get(&skipping, "/plain", tz_big)
-	get(&app, "/big", tz_big)
+	app := ono.app_init(Test_State, Test_State{}, ono.App_Options{zstd = middleware.Zstd{min_bytes = 50}})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.zstd)
+	skipping := ono.group(&app, "/s", middleware.Zstd{skip = tz_skip_plain})
+	ono.get(&skipping, "/plain", tz_big)
+	ono.get(&app, "/big", tz_big)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/big", "Accept-Encoding: zstd\r\n")
 	encoding, _ := resp_header(&res, "Content-Encoding")
 	testing.expect_value(t, encoding, "zstd")

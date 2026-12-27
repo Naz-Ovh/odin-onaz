@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import session_core "onaz:ono/middleware/session"
 import "core:strings"
@@ -7,41 +8,41 @@ import "core:encoding/endian"
 import "core:testing"
 
 @(private)
-session_test_handler :: proc(c: ^Ctx(Test_State)) -> Res {
+session_test_handler :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	switch c.path {
 	case "/set", "/stream":
-		if !session_core.set(c, "name", "alice") { return text(500, "set failed") }
+		if !session_core.set(c, "name", "alice") { return ono.text(500, "set failed") }
 		if c.path == "/stream" {
-			if !stream_begin(c, 200, "text/plain") { return text(500, "stream failed") }
-			_, err := write_str(c, "stream")
-			if err != .None || !end(c) { return nil }
-			return streamed()
+			if !ono.stream_begin(c, 200, "text/plain") { return ono.text(500, "stream failed") }
+			_, err := ono.write_str(c, "stream")
+			if err != .None || !ono.end(c) { return nil }
+			return ono.streamed()
 		}
-		return text(200, "set")
+		return ono.text(200, "set")
 	case "/nil":
-		if !session_core.set(c, "name", "alice") { return text(500, "set failed") }
+		if !session_core.set(c, "name", "alice") { return ono.text(500, "set failed") }
 		return nil
 	case "/error":
-		if !session_core.set(c, "name", "alice") { return text(500, "set failed") }
-		return Http_Error{status = 418, message = "error"}
+		if !session_core.set(c, "name", "alice") { return ono.text(500, "set failed") }
+		return ono.Http_Error{status = 418, message = "error"}
 	case "/get":
 		v, ok := session_core.get(c, "name")
-		return text(200, v if ok else "empty")
+		return ono.text(200, v if ok else "empty")
 	case "/renew":
 		session_core.renew(c)
-		return text(200, "renewed")
+		return ono.text(200, "renewed")
 	case "/remove":
 		session_core.remove(c, "name")
-		return text(200, "removed")
+		return ono.text(200, "removed")
 	case "/destroy":
 		session_core.destroy(c)
-		return text(200, "destroyed")
+		return ono.text(200, "destroyed")
 	case "/destroy-set":
 		session_core.destroy(c)
-		if !session_core.set(c, "name", "bob") { return text(500, "set failed") }
-		return text(200, "destroy-set")
+		if !session_core.set(c, "name", "bob") { return ono.text(500, "set failed") }
+		return ono.text(200, "destroy-set")
 	case:
-		return text(404, "missing")
+		return ono.text(404, "missing")
 	}
 }
 
@@ -69,14 +70,14 @@ test_session_stores_and_stream :: proc(t: ^testing.T) {
 	secret[0], secret[1], secret[2] = 1, 2, 3
 	stores := [?]session_core.Store{.Cookie, .Memory}
 	for store in stores {
-		app := app_init(Test_State, Test_State{})
-		use(&app, middleware.Session{store = store, secret = secret[:], max_sessions = 4, max_bytes = 4096})
+		app := ono.app_init(Test_State, Test_State{})
+		ono.use(&app, middleware.Session{store = store, secret = secret[:], max_sessions = 4, max_bytes = 4096})
 		paths := [?]string{"/set", "/get", "/renew", "/remove", "/destroy", "/stream"}
 		for path in paths {
-			get(&app, path, session_test_handler)
+			ono.get(&app, path, session_test_handler)
 		}
 		rs, ok := core_start(t, &app)
-		if !ok { app_destroy(&app); return }
+		if !ok { ono.app_destroy(&app); return }
 		res := cors_req(rs.port, "GET", "/get", "")
 		expect_ok(t, &res, 200, "empty")
 		_, has := resp_header(&res, "Set-Cookie")
@@ -107,28 +108,28 @@ test_session_stores_and_stream :: proc(t: ^testing.T) {
 		testing.expect(t, stream_cookie != "", "stream includes session cookie")
 		res = session_test_get(rs.port, "/get", stream_cookie)
 		expect_ok(t, &res, 200, "alice")
-		stop(&rs)
-		app_destroy(&app)
+		ono.stop(&rs)
+		ono.app_destroy(&app)
 	}
 }
 
 @(test)
 test_session_invalid_and_skipped :: proc(t: ^testing.T) {
-	bad := app_init(Test_State, Test_State{})
-	use(&bad, middleware.Session{secret = []u8{1, 2}})
-	get(&bad, "/x", core_ok)
-	app_compile(&bad)
-	testing.expect(t, app_error(&bad) != "", "invalid secret is rejected")
-	app_destroy(&bad)
+	bad := ono.app_init(Test_State, Test_State{})
+	ono.use(&bad, middleware.Session{secret = []u8{1, 2}})
+	ono.get(&bad, "/x", core_ok)
+	ono.app_compile(&bad)
+	testing.expect(t, ono.app_error(&bad) != "", "invalid secret is rejected")
+	ono.app_destroy(&bad)
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	grouped := group(&app, "/", middleware.Session{secret = secret[:], skip = cors_never_skip_health, insecure = true, same_site = "Strict"})
-	get(&grouped, "/health", core_ok)
-	get(&grouped, "/set", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	grouped := ono.group(&app, "/", middleware.Session{secret = secret[:], skip = cors_never_skip_health, insecure = true, same_site = "Strict"})
+	ono.get(&grouped, "/health", core_ok)
+	ono.get(&grouped, "/set", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/health", "")
 	expect_ok(t, &res, 200, "ok")
 	res = cors_req(rs.port, "GET", "/set", "")
@@ -139,14 +140,14 @@ test_session_invalid_and_skipped :: proc(t: ^testing.T) {
 @(test)
 test_session_rejects_repeated_cookie :: proc(t: ^testing.T) {
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	cfg := middleware.Session{secret = secret[:]}
-	get(&app, "/set", session_test_handler, cfg)
-	get(&app, "/get", session_test_handler, cfg)
+	ono.get(&app, "/set", session_test_handler, cfg)
+	ono.get(&app, "/get", session_test_handler, cfg)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	buf: [4096]u8
 	ck := session_test_cookie(&res, buf[:])
@@ -161,24 +162,24 @@ test_session_rejects_repeated_cookie :: proc(t: ^testing.T) {
 test_session_cookie_rotation_and_tampering :: proc(t: ^testing.T) {
 	old_key, new_key: [32]u8
 	old_key[0], new_key[0] = 1, 2
-	first := app_init(Test_State, Test_State{})
-	use(&first, middleware.Session{secret = old_key[:]})
-	get(&first, "/set", session_test_handler)
+	first := ono.app_init(Test_State, Test_State{})
+	ono.use(&first, middleware.Session{secret = old_key[:]})
+	ono.get(&first, "/set", session_test_handler)
 	rs, ok := core_start(t, &first)
-	if !ok { app_destroy(&first); return }
+	if !ok { ono.app_destroy(&first); return }
 	res := cors_req(rs.port, "GET", "/set", "")
 	buf: [4096]u8
 	ck := session_test_cookie(&res, buf[:])
-	stop(&rs)
-	app_destroy(&first)
-	second := app_init(Test_State, Test_State{})
-	defer app_destroy(&second)
+	ono.stop(&rs)
+	ono.app_destroy(&first)
+	second := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&second)
 	keys := [2][]u8{new_key[:], old_key[:]}
-	use(&second, middleware.Session{secrets = keys[:]})
-	get(&second, "/get", session_test_handler)
+	ono.use(&second, middleware.Session{secrets = keys[:]})
+	ono.get(&second, "/get", session_test_handler)
 	rs2, ok2 := core_start(t, &second)
 	if !ok2 { return }
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = session_test_get(rs2.port, "/get", ck)
 	expect_ok(t, &res, 200, "alice")
 	buf[len(ck) / 2] = 'A' if buf[len(ck) / 2] != 'A' else 'B'
@@ -191,16 +192,16 @@ test_session_cookie_rotation_and_tampering :: proc(t: ^testing.T) {
 @(test)
 test_session_memory_revokes_old_id :: proc(t: ^testing.T) {
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 2, max_bytes = 4096})
-	get(&app, "/set", session_test_handler)
-	get(&app, "/get", session_test_handler)
-	get(&app, "/renew", session_test_handler)
-	get(&app, "/destroy", session_test_handler)
-	rs, err := start(&app, "127.0.0.1", 0, 2)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 2, max_bytes = 4096})
+	ono.get(&app, "/set", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
+	ono.get(&app, "/renew", session_test_handler)
+	ono.get(&app, "/destroy", session_test_handler)
+	rs, err := ono.start(&app, "127.0.0.1", 0, 2)
 	if !testing.expect_value(t, err, .None) { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	old_buf, new_buf: [4096]u8
 	old := session_test_cookie(&res, old_buf[:])
@@ -218,15 +219,15 @@ test_session_memory_revokes_old_id :: proc(t: ^testing.T) {
 @(test)
 test_session_memory_limit_and_remove :: proc(t: ^testing.T) {
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 1, max_bytes = 4096})
-	get(&app, "/set", session_test_handler)
-	get(&app, "/get", session_test_handler)
-	get(&app, "/remove", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 1, max_bytes = 4096})
+	ono.get(&app, "/set", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
+	ono.get(&app, "/remove", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	first_buf, second_buf: [4096]u8
 	first := session_test_cookie(&res, first_buf[:])
@@ -257,26 +258,26 @@ test_session_settings_validation :: proc(t: ^testing.T) {
 		{secret = key[:], max_bytes = -1},
 	}
 	for cfg in bad {
-		app := app_init(Test_State, Test_State{})
-		use(&app, cfg)
-		get(&app, "/x", core_ok)
-		app_compile(&app)
-		testing.expect(t, app_error(&app) != "", "bad session settings must fail")
-		app_destroy(&app)
+		app := ono.app_init(Test_State, Test_State{})
+		ono.use(&app, cfg)
+		ono.get(&app, "/x", core_ok)
+		ono.app_compile(&app)
+		testing.expect(t, ono.app_error(&app) != "", "bad session settings must fail")
+		ono.app_destroy(&app)
 	}
 }
 
 @(test)
 test_session_idle_refresh_and_error_answer :: proc(t: ^testing.T) {
 	key: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{secret = key[:], idle_seconds = 10, lifetime_seconds = 100})
-	get(&app, "/get", session_test_handler)
-	get(&app, "/error", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{secret = key[:], idle_seconds = 10, lifetime_seconds = 100})
+	ono.get(&app, "/get", session_test_handler)
+	ono.get(&app, "/error", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	now := session_core.now()
 	plain: [64]u8
 	testing.expect(t, endian.put_u64(plain[:8], .Big, now + 100), "write absolute expiry")
@@ -302,16 +303,16 @@ test_session_idle_refresh_and_error_answer :: proc(t: ^testing.T) {
 @(test)
 test_session_cookie_scope_and_limits :: proc(t: ^testing.T) {
 	key: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{
 		secret = key[:], cookie_name = "sid", path = "/scope", domain = "example.com",
 		same_site = "None", lifetime_seconds = 7, idle_seconds = 3,
 	})
-	get(&app, "/set", session_test_handler)
+	ono.get(&app, "/set", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	line, has := resp_header(&res, "Set-Cookie")
 	testing.expect(t, has && strings.has_prefix(line, "sid=") && strings.contains(line, "; Path=/scope") && strings.contains(line, "; Domain=example.com"), "cookie scope")
@@ -321,13 +322,13 @@ test_session_cookie_scope_and_limits :: proc(t: ^testing.T) {
 @(test)
 test_session_memory_byte_limit :: proc(t: ^testing.T) {
 	key: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{store = .Memory, secret = key[:], max_sessions = 1, max_bytes = 4})
-	get(&app, "/set", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{store = .Memory, secret = key[:], max_sessions = 1, max_bytes = 4})
+	ono.get(&app, "/set", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	expect_ok(t, &res, 500, "set failed")
 	_, has := resp_header(&res, "Set-Cookie")
@@ -337,14 +338,14 @@ test_session_memory_byte_limit :: proc(t: ^testing.T) {
 @(test)
 test_session_nil_answer_saves :: proc(t: ^testing.T) {
 	key: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{secret = key[:]})
-	get(&app, "/nil", session_test_handler)
-	get(&app, "/get", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{secret = key[:]})
+	ono.get(&app, "/nil", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/nil", "")
 	testing.expect_value(t, res.status, 204)
 	buf: [4096]u8
@@ -355,7 +356,7 @@ test_session_nil_answer_saves :: proc(t: ^testing.T) {
 }
 
 @(private)
-session_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
+session_setup_stack :: #force_no_inline proc(a: ^ono.App(Test_State)) {
 	secret: [32]u8
 	secret[0], secret[1] = 3, 4
 	name_buf: [3]u8
@@ -366,7 +367,7 @@ session_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
 	copy(domain_buf[:], "example.com")
 	same_buf: [6]u8
 	copy(same_buf[:], "Strict")
-	use(a, middleware.Session{
+	ono.use(a, middleware.Session{
 		secret = secret[:],
 		cookie_name = string(name_buf[:]),
 		path = string(path_buf[:]),
@@ -377,17 +378,17 @@ session_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
 
 @(test)
 test_session_settings_on_a_setup_stack :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	session_setup_stack(&app)
 	testing.expect(t, core_overwrite_stack() > 0)
-	get(&app, "/set", session_test_handler)
-	get(&app, "/get", session_test_handler)
+	ono.get(&app, "/set", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	line, has := resp_header(&res, "Set-Cookie")
 	testing.expect(t, has && strings.has_prefix(line, "sid="), "copied cookie name")
@@ -404,25 +405,25 @@ test_session_in_mounted_app :: proc(t: ^testing.T) {
 	with_outer_options := [2]bool{false, true}
 	for with_outer in with_outer_options {
 		secret: [32]u8
-		inner := app_init(Test_State, Test_State{})
-		use(&inner, middleware.Session{secret = secret[:], cookie_name = "inner"})
-		get(&inner, "/set", session_test_handler)
-		get(&inner, "/get", session_test_handler)
-		outer := app_init(Test_State, Test_State{})
+		inner := ono.app_init(Test_State, Test_State{})
+		ono.use(&inner, middleware.Session{secret = secret[:], cookie_name = "inner"})
+		ono.get(&inner, "/set", session_test_handler)
+		ono.get(&inner, "/get", session_test_handler)
+		outer := ono.app_init(Test_State, Test_State{})
 		if with_outer {
-			use(&outer, middleware.Session{secret = secret[:], cookie_name = "outer"})
-			get(&outer, "/set", session_test_handler)
-			get(&outer, "/get", session_test_handler)
+			ono.use(&outer, middleware.Session{secret = secret[:], cookie_name = "outer"})
+			ono.get(&outer, "/set", session_test_handler)
+			ono.get(&outer, "/get", session_test_handler)
 		}
-		if !testing.expect(t, mount(&outer, "/sub", &inner), "mount") {
-			app_destroy(&outer)
-			app_destroy(&inner)
+		if !testing.expect(t, ono.mount(&outer, "/sub", &inner), "mount") {
+			ono.app_destroy(&outer)
+			ono.app_destroy(&inner)
 			continue
 		}
 		rs, ok := core_start(t, &outer)
 		if !ok {
-			app_destroy(&outer)
-			app_destroy(&inner)
+			ono.app_destroy(&outer)
+			ono.app_destroy(&inner)
 			continue
 		}
 		res := cors_req(rs.port, "GET", "/sub/set", "")
@@ -441,29 +442,29 @@ test_session_in_mounted_app :: proc(t: ^testing.T) {
 			res = session_test_get(rs.port, "/get", outer_ck)
 			expect_ok(t, &res, 200, "alice")
 		}
-		stop(&rs)
-		app_destroy(&outer)
-		app_destroy(&inner)
+		ono.stop(&rs)
+		ono.app_destroy(&outer)
+		ono.app_destroy(&inner)
 	}
 }
 
 @(test)
 test_session_memory_shared_by_two_loops :: proc(t: ^testing.T) {
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 16, max_bytes = 4096})
-	get(&app, "/set", session_test_handler)
-	get(&app, "/get", session_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{store = .Memory, secret = secret[:], max_sessions = 16, max_bytes = 4096})
+	ono.get(&app, "/set", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
 	loops := 1
 	when ODIN_OS == .Linux {
 		loops = 2
 	}
-	rs, err := start(&app, "127.0.0.1", 0, loops)
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops)
 	if !testing.expect_value(t, err, .None) {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/set", "")
 	buf: [4096]u8
 	ck := session_test_cookie(&res, buf[:])
@@ -480,27 +481,27 @@ test_session_memory_shared_by_two_loops :: proc(t: ^testing.T) {
 test_session_secrets_first_key_signs_and_all_verify :: proc(t: ^testing.T) {
 	old_key, new_key: [32]u8
 	old_key[0], new_key[0] = 1, 2
-	first := app_init(Test_State, Test_State{})
-	use(&first, middleware.Session{secret = old_key[:]})
-	get(&first, "/set", session_test_handler)
+	first := ono.app_init(Test_State, Test_State{})
+	ono.use(&first, middleware.Session{secret = old_key[:]})
+	ono.get(&first, "/set", session_test_handler)
 	rs1, ok1 := core_start(t, &first)
 	if !ok1 {
-		app_destroy(&first)
+		ono.app_destroy(&first)
 		return
 	}
 	res := cors_req(rs1.port, "GET", "/set", "")
 	old_buf: [4096]u8
 	old_cookie := session_test_cookie(&res, old_buf[:])
-	stop(&rs1)
-	app_destroy(&first)
+	ono.stop(&rs1)
+	ono.app_destroy(&first)
 	keys := [2][]u8{new_key[:], old_key[:]}
-	second := app_init(Test_State, Test_State{})
-	use(&second, middleware.Session{secrets = keys[:]})
-	get(&second, "/get", session_test_handler)
-	get(&second, "/set", session_test_handler)
+	second := ono.app_init(Test_State, Test_State{})
+	ono.use(&second, middleware.Session{secrets = keys[:]})
+	ono.get(&second, "/get", session_test_handler)
+	ono.get(&second, "/set", session_test_handler)
 	rs2, ok2 := core_start(t, &second)
 	if !ok2 {
-		app_destroy(&second)
+		ono.app_destroy(&second)
 		return
 	}
 	res = session_test_get(rs2.port, "/get", old_cookie)
@@ -508,17 +509,17 @@ test_session_secrets_first_key_signs_and_all_verify :: proc(t: ^testing.T) {
 	res = cors_req(rs2.port, "GET", "/set", "")
 	new_buf: [4096]u8
 	new_cookie := session_test_cookie(&res, new_buf[:])
-	stop(&rs2)
-	app_destroy(&second)
-	third := app_init(Test_State, Test_State{})
-	defer app_destroy(&third)
-	use(&third, middleware.Session{secret = old_key[:]})
-	get(&third, "/get", session_test_handler)
+	ono.stop(&rs2)
+	ono.app_destroy(&second)
+	third := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&third)
+	ono.use(&third, middleware.Session{secret = old_key[:]})
+	ono.get(&third, "/get", session_test_handler)
 	rs3, ok3 := core_start(t, &third)
 	if !ok3 {
 		return
 	}
-	defer stop(&rs3)
+	defer ono.stop(&rs3)
 	res = session_test_get(rs3.port, "/get", new_cookie)
 	expect_ok(t, &res, 200, "empty")
 }

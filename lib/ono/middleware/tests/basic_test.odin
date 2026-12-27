@@ -1,26 +1,27 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 import "core:encoding/base64"
 import "core:strings"
 
 @(private)
-basic_test_handler :: proc(c: ^Ctx(Test_State)) -> Res {
-	return text(200, middleware.basic_user(c))
+basic_test_handler :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	return ono.text(200, middleware.basic_user(c))
 }
 
 @(test)
 test_basic_credentials :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}, realm = "members"})
-	get(&app, "/x", basic_test_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}, realm = "members"})
+	ono.get(&app, "/x", basic_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/x", "Authorization: Basic YWxpY2U6cGFzcw==\r\n")
 	expect_ok(t, &res, 200, "alice")
 	cases := [?]string{"", "Authorization: Basic YWxpY2U6d3Jvbmc=\r\n", "Authorization: Basic !!!!\r\n", "Authorization: Basic YWxpY2U=\r\n", "Authorization: Basic YWxpY2U6cGEKc3M=\r\n"}
@@ -34,41 +35,41 @@ test_basic_credentials :: proc(t: ^testing.T) {
 
 @(test)
 test_basic_invalid_realm :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Basic{realm = "bad\"realm"})
-	get(&app, "/x", core_ok)
-	app_compile(&app)
-	testing.expect(t, len(app_error(&app)) > 0, "invalid realm must fail preparation")
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Basic{realm = "bad\"realm"})
+	ono.get(&app, "/x", core_ok)
+	ono.app_compile(&app)
+	testing.expect(t, len(ono.app_error(&app)) > 0, "invalid realm must fail preparation")
 }
 
 @(test)
 test_basic_needs_users_or_check :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Basic{realm = "Members"})
-	get(&app, "/x", core_ok)
-	app_compile(&app)
-	testing.expect(t, len(app_error(&app)) > 0, "Basic without users or check must fail preparation")
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Basic{realm = "Members"})
+	ono.get(&app, "/x", core_ok)
+	ono.app_compile(&app)
+	testing.expect(t, len(ono.app_error(&app)) > 0, "Basic without users or check must fail preparation")
 }
 
 @(private)
-basic_test_check :: proc(r: ^Request, name, password: string) -> bool {
+basic_test_check :: proc(r: ^ono.Request, name, password: string) -> bool {
 	return r.path == "/check" && name == "alice" && password == "pass"
 }
 
 @(test)
 test_basic_group_check_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	g := group(&app, "", middleware.Basic{check = basic_test_check, skip = cors_never_skip_health})
-	get(&g, "/check", basic_test_handler)
-	get(&g, "/health", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	g := ono.group(&app, "", middleware.Basic{check = basic_test_check, skip = cors_never_skip_health})
+	ono.get(&g, "/check", basic_test_handler)
+	ono.get(&g, "/health", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/check", "Authorization: Basic YWxpY2U6cGFzcw==\r\n")
 	expect_ok(t, &res, 200, "alice")
 	res = cors_req(rs.port, "GET", "/health", "")
@@ -77,14 +78,14 @@ test_basic_group_check_and_skip :: proc(t: ^testing.T) {
 
 @(test)
 test_basic_short_and_long_credential_lengths :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	long := "123456789012345678901234567890123"
-	get(&app, "/short", basic_test_handler, middleware.Basic{users = []middleware.Basic_User{{"a", "x"}, {"alice", "password"}}})
-	get(&app, "/long", basic_test_handler, middleware.Basic{users = []middleware.Basic_User{{"alice", long}}})
+	ono.get(&app, "/short", basic_test_handler, middleware.Basic{users = []middleware.Basic_User{{"a", "x"}, {"alice", "password"}}})
+	ono.get(&app, "/long", basic_test_handler, middleware.Basic{users = []middleware.Basic_User{{"alice", long}}})
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/short", "Authorization: Basic YTp4\r\n")
 	expect_ok(t, &res, 200, "a")
 	res = cors_req(rs.port, "GET", "/short", "Authorization: Basic YTp4eA==\r\n")
@@ -104,14 +105,14 @@ test_basic_short_and_long_credential_lengths :: proc(t: ^testing.T) {
 
 @(test)
 test_basic_error_and_stream_answers :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
-	get(&app, "/error", cors_boom)
-	get(&app, "/stream", stream_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
+	ono.get(&app, "/error", cors_boom)
+	ono.get(&app, "/stream", stream_handler)
 	rs, ok := core_start(t, &app)
 	if !ok { return }
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	auth := "Authorization: Basic YWxpY2U6cGFzcw==\r\n"
 	res := cors_req(rs.port, "GET", "/error", auth)
 	expect_ok(t, &res, 500, "boom")
@@ -120,10 +121,10 @@ test_basic_error_and_stream_answers :: proc(t: ^testing.T) {
 }
 
 @(private)
-basic_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
+basic_setup_stack :: #force_no_inline proc(a: ^ono.App(Test_State)) {
 	realm_buf: [7]u8
 	copy(realm_buf[:], "members")
-	use(a, middleware.Basic{
+	ono.use(a, middleware.Basic{
 		users = []middleware.Basic_User{{name = "alice", password = "pass"}},
 		realm = string(realm_buf[:]),
 	})
@@ -131,16 +132,16 @@ basic_setup_stack :: #force_no_inline proc(a: ^App(Test_State)) {
 
 @(test)
 test_basic_settings_on_a_setup_stack :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	basic_setup_stack(&app)
 	testing.expect(t, core_overwrite_stack() > 0)
-	get(&app, "/x", basic_test_handler)
+	ono.get(&app, "/x", basic_test_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/x", "Authorization: Basic YWxpY2U6cGFzcw==\r\n")
 	expect_ok(t, &res, 200, "alice")
 	res = cors_req(rs.port, "GET", "/x", "")
@@ -151,21 +152,21 @@ test_basic_settings_on_a_setup_stack :: proc(t: ^testing.T) {
 
 @(test)
 test_basic_in_mounted_app_with_outer_login :: proc(t: ^testing.T) {
-	inner := app_init(Test_State, Test_State{})
-	defer app_destroy(&inner)
-	use(&inner, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
-	get(&inner, "/x", basic_test_handler)
-	outer := app_init(Test_State, Test_State{})
-	defer app_destroy(&outer)
-	use(&outer, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
-	if !testing.expect(t, mount(&outer, "/sub", &inner), "mount") {
+	inner := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&inner)
+	ono.use(&inner, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
+	ono.get(&inner, "/x", basic_test_handler)
+	outer := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&outer)
+	ono.use(&outer, middleware.Basic{users = []middleware.Basic_User{{"alice", "pass"}}})
+	if !testing.expect(t, ono.mount(&outer, "/sub", &inner), "mount") {
 		return
 	}
 	rs, ok := core_start(t, &outer)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/sub/x", "Authorization: Basic YWxpY2U6cGFzcw==\r\n")
 	expect_ok(t, &res, 200, "alice")
 }

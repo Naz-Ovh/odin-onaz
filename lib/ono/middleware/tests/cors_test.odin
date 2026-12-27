@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 
@@ -25,15 +26,15 @@ cors_allow_of :: proc(res: ^Test_Response) -> string {
 
 @(test)
 test_cors_wildcard_subdomain_origins :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cors{allow_origins = []string{"https://app.example", "https://*.example.com"}})
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cors{allow_origins = []string{"https://app.example", "https://*.example.com"}})
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	allowed := [?]string{"https://app.example", "https://a.example.com", "https://a.b-c.example.com"}
 	for origin in allowed {
 		line := [128]u8{}
@@ -64,22 +65,22 @@ test_cors_wildcard_subdomain_origins :: proc(t: ^testing.T) {
 }
 
 @(private)
-cors_decide :: proc(r: ^Request, origin: string) -> bool {
+cors_decide :: proc(r: ^ono.Request, origin: string) -> bool {
 	return len(origin) > 8 && origin[len(origin) - 4:] == ".dev" && r.path == "/x"
 }
 
 @(test)
 test_cors_procedure_decides :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cors{allow_origin_fn = cors_decide})
-	get(&app, "/x", core_ok)
-	get(&app, "/y", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cors{allow_origin_fn = cors_decide})
+	ono.get(&app, "/x", core_ok)
+	ono.get(&app, "/y", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/x", "Origin: https://my.dev\r\n")
 	testing.expect_value(t, cors_allow_of(&res), "https://my.dev")
 	res = cors_req(rs.port, "GET", "/x", "Origin: https://my.com\r\n")
@@ -92,15 +93,15 @@ test_cors_procedure_decides :: proc(t: ^testing.T) {
 
 @(test)
 test_cors_credentials_never_use_star :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cors{allow_origins = []string{"*"}, allow_credentials = true, expose_headers = "X-Id"})
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cors{allow_origins = []string{"*"}, allow_credentials = true, expose_headers = "X-Id"})
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/x", "Origin: https://c.example\r\n")
 	testing.expect_value(t, cors_allow_of(&res), "https://c.example")
 	creds, _ := resp_header(&res, "Access-Control-Allow-Credentials")
@@ -116,23 +117,23 @@ test_cors_credentials_never_use_star :: proc(t: ^testing.T) {
 
 @(test)
 test_cors_preflight_and_plain_options :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cors{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cors{
 		allow_origins = []string{"https://a.example"},
 		allow_methods = "GET, PUT",
 		allow_headers = "X-Key",
 		max_age = 90,
 	})
-	get(&app, "/x", core_ok)
-	options(&app, "/x", proc(c: ^Ctx(Test_State)) -> Res {
-		return text(200, "route options")
+	ono.get(&app, "/x", core_ok)
+	ono.options(&app, "/x", proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+		return ono.text(200, "route options")
 	})
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	pre := "Origin: https://a.example\r\nAccess-Control-Request-Method: PUT\r\n"
 	res := cors_req(rs.port, "OPTIONS", "/x", pre)
 	expect_ok(t, &res, 204, "")
@@ -163,17 +164,17 @@ test_cors_preflight_and_plain_options :: proc(t: ^testing.T) {
 
 @(test)
 test_cors_defaults_and_max_age :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	g1 := group(&app, "/a", middleware.Cors{})
-	g2 := group(&app, "/b", middleware.Cors{max_age = -1})
-	options(&g1, "/x", core_ok)
-	options(&g2, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	g1 := ono.group(&app, "/a", middleware.Cors{})
+	g2 := ono.group(&app, "/b", middleware.Cors{max_age = -1})
+	ono.options(&g1, "/x", core_ok)
+	ono.options(&g2, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	pre := "Origin: https://a.example\r\nAccess-Control-Request-Method: GET\r\n"
 	res := cors_req(rs.port, "OPTIONS", "/a/x", pre)
 	expect_ok(t, &res, 204, "")
@@ -190,27 +191,27 @@ test_cors_defaults_and_max_age :: proc(t: ^testing.T) {
 }
 
 @(private)
-cors_boom :: proc(c: ^Ctx(Test_State)) -> Res {
-	return Http_Error{status = 500, message = "boom"}
+cors_boom :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	return ono.Http_Error{status = 500, message = "boom"}
 }
 
 @(private)
-cors_never_skip_health :: proc(r: ^Request) -> bool {
+cors_never_skip_health :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/health"
 }
 
 @(test)
 test_cors_headers_survive_errors_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cors{allow_origins = []string{"https://a.example"}, skip = cors_never_skip_health})
-	get(&app, "/boom", cors_boom)
-	get(&app, "/health", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cors{allow_origins = []string{"https://a.example"}, skip = cors_never_skip_health})
+	ono.get(&app, "/boom", cors_boom)
+	ono.get(&app, "/health", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/boom", "Origin: https://a.example\r\n")
 	expect_ok(t, &res, 500, "boom")
 	testing.expect_value(t, cors_allow_of(&res), "https://a.example")

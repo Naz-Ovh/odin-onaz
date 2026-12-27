@@ -1,25 +1,26 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 
 @(private)
-csrf_test_check :: proc(r: ^Request, origin: string) -> bool {
+csrf_test_check :: proc(r: ^ono.Request, origin: string) -> bool {
 	return r.path == "/x" && origin == "https://check.example"
 }
 
 @(test)
 test_csrf_requests :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Csrf{trusted_origins = []string{"https://trusted.example"}, check = csrf_test_check})
-	post(&app, "/x", core_ok)
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Csrf{trusted_origins = []string{"https://trusted.example"}, check = csrf_test_check})
+	ono.post(&app, "/x", core_ok)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	cases := [?]struct {method, headers: string, status: int}{
 		{"GET", "Origin: null\r\n", 200},
 		{"POST", "", 200},
@@ -41,25 +42,25 @@ test_csrf_requests :: proc(t: ^testing.T) {
 }
 
 @(private)
-csrf_skip_test :: proc(r: ^Request) -> bool {
+csrf_skip_test :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/skip"
 }
 
 @(test)
 test_csrf_scopes_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Csrf{skip = csrf_skip_test, trusted_origins = []string{"https://app.example"}})
-	post(&app, "/skip", core_ok)
-	post(&app, "/app", core_ok)
-	g := group(&app, "/group", middleware.Csrf{trusted_origins = []string{"https://group.example"}})
-	post(&g, "/x", core_ok)
-	post(&app, "/route", core_ok, middleware.Csrf{trusted_origins = []string{"https://route.example"}})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Csrf{skip = csrf_skip_test, trusted_origins = []string{"https://app.example"}})
+	ono.post(&app, "/skip", core_ok)
+	ono.post(&app, "/app", core_ok)
+	g := ono.group(&app, "/group", middleware.Csrf{trusted_origins = []string{"https://group.example"}})
+	ono.post(&g, "/x", core_ok)
+	ono.post(&app, "/route", core_ok, middleware.Csrf{trusted_origins = []string{"https://route.example"}})
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	cross := "Sec-Fetch-Site: cross-site\r\nOrigin: https://app.example\r\n"
 	res := cors_req(rs.port, "POST", "/skip", "Origin: null\r\n")
 	expect_ok(t, &res, 200, "ok")

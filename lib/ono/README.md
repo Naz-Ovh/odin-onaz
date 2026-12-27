@@ -2327,6 +2327,8 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `THIRD_PARTY_LICENSES.md` | License texts of the routers whose ideas the router uses. |
 | `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, blocking handlers, timeouts, shutdown, and the test client. |
 | `lib/ono/` test files | End-to-end and unit tests for apps, routing, middleware, sessions, authentication, cache, compression, idempotency, live streams, channels, late replies, shutdown, WebSocket routes and rooms, and the test client. |
+| `lib/ono/` test files | End-to-end and unit tests for apps, routing, live streams, channels, late replies, blocking handlers, shutdown, and the test client. `chain_prepare_test.odin` holds the tests that need prepared middleware internals of this package. |
+| `lib/ono/middleware/tests/` test files | Whole-app tests of the built-in middleware (package `ono_middleware_tests`): access log, authentication, body limits, cache, compression, CORS, CSRF, ETag, idempotency, IP filtering, JWT, language, metrics, rate limits, request IDs, security headers, sessions, timeouts, timing and Zstd. |
 | `lib/ono/middleware/` test files | Tests for the subpackages and helpers: tokens, CSRF, IP filtering, rate limits, request IDs, timing and Zstd, access-log lines, cache stores, compression loops, metrics tables, and session cookies. |
 | `lib/ono/router/` test files | Router precedence, bounds, methods, rules, scanning, table checks, and random comparisons with plain reference matchers. |
 

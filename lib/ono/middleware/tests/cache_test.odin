@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import cache_core "onaz:ono/middleware/cache"
 import "core:mem"
@@ -9,46 +10,46 @@ import "core:time"
 // Tests of the response cache middleware.
 
 @(private)
-cache_handler :: proc(c: ^Ctx(Test_State)) -> Res {
+cache_handler :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	c.app.hits += 1
 	switch c.path {
 	case "/set-cookie":
-		_ = set_cookie(c, Cookie{name = "sid", value = "1"})
-		return text(200, "cookie")
+		_ = ono.set_cookie(c, ono.Cookie{name = "sid", value = "1"})
+		return ono.text(200, "cookie")
 	case "/no-store":
-		_ = header(c, "Cache-Control", "no-store")
-		return text(200, "no-store")
+		_ = ono.header(c, "Cache-Control", "no-store")
+		return ono.text(200, "no-store")
 	case "/private":
-		_ = header(c, "Cache-Control", "private")
-		return text(200, "private")
+		_ = ono.header(c, "Cache-Control", "private")
+		return ono.text(200, "private")
 	case "/no-cache":
-		_ = header(c, "Cache-Control", "no-cache")
-		return text(200, "no-cache")
+		_ = ono.header(c, "Cache-Control", "no-cache")
+		return ono.text(200, "no-cache")
 	case "/vary-star":
-		_ = header(c, "Vary", "*")
-		return text(200, "star")
+		_ = ono.header(c, "Vary", "*")
+		return ono.text(200, "star")
 	case "/max-age-0":
-		_ = header(c, "Cache-Control", "max-age=0")
-		return text(200, "zero")
+		_ = ono.header(c, "Cache-Control", "max-age=0")
+		return ono.text(200, "zero")
 	case "/max-age-1":
-		_ = header(c, "Cache-Control", "max-age=1")
-		return text(200, "one")
+		_ = ono.header(c, "Cache-Control", "max-age=1")
+		return ono.text(200, "one")
 	case "/missing":
-		return text(404, "missing")
+		return ono.text(404, "missing")
 	case "/vary":
-		return text(200, req_header(c, "X-Variant"))
+		return ono.text(200, ono.req_header(c, "X-Variant"))
 	case "/custom":
-		return text(200, "custom")
+		return ono.text(200, "custom")
 	case "/header":
-		_ = header(c, "X-Handler", "yes")
-		return text(200, "header")
+		_ = ono.header(c, "X-Handler", "yes")
+		return ono.text(200, "header")
 	case "/stream":
-		if !stream_begin(c, 200, "text/plain") {
-			return Http_Error{status = 500, message = "stream"}
+		if !ono.stream_begin(c, 200, "text/plain") {
+			return ono.Http_Error{status = 500, message = "stream"}
 		}
-		_, _ = write_str(c, "hello")
-		_ = end(c)
-		return streamed()
+		_, _ = ono.write_str(c, "hello")
+		_ = ono.end(c)
+		return ono.streamed()
 	case "/json":
 		return compress_json(c)
 	}
@@ -56,7 +57,7 @@ cache_handler :: proc(c: ^Ctx(Test_State)) -> Res {
 	for i in 0 ..< len(data) {
 		data[i] = 'c'
 	}
-	return bytes(200, "text/plain; charset=utf-8", data)
+	return ono.bytes(200, "text/plain; charset=utf-8", data)
 }
 
 @(private)
@@ -72,7 +73,7 @@ cache_req :: proc(port: int, method, path, extra: string) -> Test_Response {
 }
 
 @(private)
-cache_hits :: proc(app: ^App(Test_State)) -> int {
+cache_hits :: proc(app: ^ono.App(Test_State)) -> int {
 	return app.state.hits
 }
 
@@ -84,16 +85,16 @@ cache_xcache :: proc(res: ^Test_Response) -> string {
 
 @(test)
 test_cache_miss_hit_head_age_and_keys :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{})
-	get(&app, "/item", cache_handler)
-	get(&app, "/header", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{})
+	ono.get(&app, "/item", cache_handler)
+	ono.get(&app, "/header", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/item", "")
 	testing.expect_value(t, res.status, 200)
 	testing.expect_value(t, cache_xcache(&res), "MISS")
@@ -132,15 +133,15 @@ test_cache_miss_hit_head_age_and_keys :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_vary_and_custom_key :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{vary = []string{"X-Variant"}})
-	get(&app, "/vary", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{vary = []string{"X-Variant"}})
+	ono.get(&app, "/vary", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/vary", "X-Variant: a\r\n")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	testing.expect_value(t, string(res.body[:res.body_len]), "a")
@@ -155,18 +156,18 @@ test_cache_vary_and_custom_key :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(res.body[:res.body_len]), "b")
 
 	// A custom key procedure adds its value to the key.
-	key_by_path :: proc(r: ^Request) -> string {
-		return req_header(r, "X-Key")
+	key_by_path :: proc(r: ^ono.Request) -> string {
+		return ono.req_header(r, "X-Key")
 	}
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, middleware.Cache{key = key_by_path})
-	get(&app2, "/custom", cache_handler)
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, middleware.Cache{key = key_by_path})
+	ono.get(&app2, "/custom", cache_handler)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = cache_req(rs2.port, "GET", "/custom", "X-Key: one\r\n")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs2.port, "GET", "/custom", "X-Key: one\r\n")
@@ -177,17 +178,17 @@ test_cache_vary_and_custom_key :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_never_stores_private_answers_and_streams :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{})
 	for path in ([?]string{"/set-cookie", "/no-store", "/private", "/no-cache", "/vary-star", "/max-age-0", "/missing", "/stream"}) {
-		get(&app, path, cache_handler)
+		ono.get(&app, path, cache_handler)
 	}
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for path in ([?]string{"/set-cookie", "/no-store", "/private", "/no-cache", "/vary-star", "/max-age-0", "/missing"}) {
 		before := cache_hits(&app)
 		res := cache_req(rs.port, "GET", path, "")
@@ -206,15 +207,15 @@ test_cache_never_stores_private_answers_and_streams :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_private_requests_and_share_private :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{})
-	get(&app, "/item", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{})
+	ono.get(&app, "/item", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/item", "Authorization: Bearer a\r\n")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/item", "Authorization: Bearer a\r\n")
@@ -224,15 +225,15 @@ test_cache_private_requests_and_share_private :: proc(t: ^testing.T) {
 	res = cache_req(rs.port, "GET", "/item", "Cookie: sid=1\r\n")
 	testing.expect_value(t, cache_hits(&app), 4)
 
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, middleware.Cache{share_private = true})
-	get(&app2, "/item", cache_handler)
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, middleware.Cache{share_private = true})
+	ono.get(&app2, "/item", cache_handler)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = cache_req(rs2.port, "GET", "/item", "Authorization: Bearer a\r\n")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs2.port, "GET", "/item", "Authorization: Bearer a\r\n")
@@ -245,16 +246,16 @@ test_cache_private_requests_and_share_private :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_max_age_response_and_config :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{max_age_seconds = 1})
-	get(&app, "/item", cache_handler)
-	get(&app, "/max-age-1", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{max_age_seconds = 1})
+	ono.get(&app, "/item", cache_handler)
+	ono.get(&app, "/max-age-1", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/item", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/item", "")
@@ -274,16 +275,16 @@ test_cache_max_age_response_and_config :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_statuses_and_no_x_cache :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{statuses = []u16{200, 404}, no_x_cache = true})
-	get(&app, "/missing", cache_handler)
-	get(&app, "/item", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{statuses = []u16{200, 404}, no_x_cache = true})
+	ono.get(&app, "/missing", cache_handler)
+	ono.get(&app, "/item", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/missing", "")
 	testing.expect_value(t, res.status, 404)
 	_, has_x := resp_header(&res, "X-Cache")
@@ -299,20 +300,20 @@ test_cache_statuses_and_no_x_cache :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_eviction_lru_and_max_entry_bytes :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	entry_est := size_of(cache_core.Entry) + 400 + len("text/plain; charset=utf-8") + 64
 	max_bytes := 2 * entry_est + entry_est / 2
-	use(&app, middleware.Cache{max_bytes = max_bytes, max_entry_bytes = max_bytes})
+	ono.use(&app, middleware.Cache{max_bytes = max_bytes, max_entry_bytes = max_bytes})
 	for path in ([?]string{"/a", "/b", "/c"}) {
-		get(&app, path, cache_handler)
+		ono.get(&app, path, cache_handler)
 	}
-	get(&app, "/big", cache_handler)
+	ono.get(&app, "/big", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/a", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/b", "")
@@ -327,15 +328,15 @@ test_cache_eviction_lru_and_max_entry_bytes :: proc(t: ^testing.T) {
 	res = cache_req(rs.port, "GET", "/b", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, middleware.Cache{max_entry_bytes = 100})
-	get(&app2, "/a", cache_handler)
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, middleware.Cache{max_entry_bytes = 100})
+	ono.get(&app2, "/a", cache_handler)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = cache_req(rs2.port, "GET", "/a", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs2.port, "GET", "/a", "")
@@ -345,34 +346,34 @@ test_cache_eviction_lru_and_max_entry_bytes :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_purge_and_group_route_level_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{})
-	g := group(&app, "/g", middleware.Cache{})
-	get(&g, "/a", cache_handler)
-	get(&g, "/b", cache_handler)
-	get(&app, "/a/1", cache_handler)
-	get(&app, "/a/2", cache_handler)
-	get(&app, "/b/1", cache_handler)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{})
+	g := ono.group(&app, "/g", middleware.Cache{})
+	ono.get(&g, "/a", cache_handler)
+	ono.get(&g, "/b", cache_handler)
+	ono.get(&app, "/a/1", cache_handler)
+	ono.get(&app, "/a/2", cache_handler)
+	ono.get(&app, "/b/1", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cache_req(rs.port, "GET", "/a/1", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/a/2", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/b/1", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
-	cache_purge(&app, "/a")
+	ono.cache_purge(&app, "/a")
 	res = cache_req(rs.port, "GET", "/a/1", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	res = cache_req(rs.port, "GET", "/a/1", "")
 	testing.expect_value(t, cache_xcache(&res), "HIT")
 	res = cache_req(rs.port, "GET", "/b/1", "")
 	testing.expect_value(t, cache_xcache(&res), "HIT")
-	cache_purge(&app, "")
+	ono.cache_purge(&app, "")
 	res = cache_req(rs.port, "GET", "/b/1", "")
 	testing.expect_value(t, cache_xcache(&res), "MISS")
 	// Group level cache works.
@@ -381,19 +382,19 @@ test_cache_purge_and_group_route_level_skip :: proc(t: ^testing.T) {
 	res = cache_req(rs.port, "GET", "/g/a", "")
 	testing.expect_value(t, cache_xcache(&res), "HIT")
 	// A skipped route is not cached.
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	skip_path :: proc(r: ^Request) -> bool {
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	skip_path :: proc(r: ^ono.Request) -> bool {
 		return r.path == "/free"
 	}
-	use(&app2, middleware.Cache{skip = skip_path})
-	get(&app2, "/free", cache_handler)
-	get(&app2, "/item", cache_handler)
+	ono.use(&app2, middleware.Cache{skip = skip_path})
+	ono.get(&app2, "/free", cache_handler)
+	ono.get(&app2, "/item", cache_handler)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	before := cache_hits(&app2)
 	res = cache_req(rs2.port, "GET", "/free", "")
 	testing.expect_value(t, cache_xcache(&res), "")
@@ -408,15 +409,15 @@ test_cache_purge_and_group_route_level_skip :: proc(t: ^testing.T) {
 @(test)
 test_cache_outside_and_inside_compression :: proc(t: ^testing.T) {
 	// Cache outside compression keeps the compressed form.
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Cache{}, middleware.Compress{min_bytes = 20})
-	get(&app, "/json", compress_json)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Cache{}, middleware.Compress{min_bytes = 20})
+	ono.get(&app, "/json", compress_json)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := compress_req(rs.port, "GET", "/json", "Accept-Encoding: zstd\r\n")
 	encoding, _ := resp_header(&res, "Content-Encoding")
 	testing.expect_value(t, encoding, "zstd")
@@ -442,15 +443,15 @@ test_cache_outside_and_inside_compression :: proc(t: ^testing.T) {
 	testing.expect_value(t, cache_xcache(&res), "HIT")
 
 	// Compression outside the cache compresses a stored plain answer on the way out.
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, middleware.Compress{min_bytes = 20}, middleware.Cache{})
-	get(&app2, "/json", compress_json)
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, middleware.Compress{min_bytes = 20}, middleware.Cache{})
+	ono.get(&app2, "/json", compress_json)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = compress_req(rs2.port, "GET", "/json", "Accept-Encoding: zstd\r\n")
 	encoding, _ = resp_header(&res, "Content-Encoding")
 	testing.expect_value(t, encoding, "zstd")
@@ -465,7 +466,7 @@ test_cache_outside_and_inside_compression :: proc(t: ^testing.T) {
 
 @(test)
 test_cache_wrong_settings_and_leaks :: proc(t: ^testing.T) {
-	bad := [?]Middleware(Test_State){
+	bad := [?]ono.Middleware(Test_State){
 		middleware.Cache{max_age_seconds = -1},
 		middleware.Cache{max_bytes = -1},
 		middleware.Cache{max_entry_bytes = -1},
@@ -479,7 +480,7 @@ test_cache_wrong_settings_and_leaks :: proc(t: ^testing.T) {
 		err, has_text := core_bad_app(mw)
 		testing.expectf(t, err == .Invalid && has_text, "case %d: error %v, has text %v", i, err, has_text)
 	}
-	good := [?]Middleware(Test_State){
+	good := [?]ono.Middleware(Test_State){
 		middleware.Cache{},
 		middleware.Cache{max_age_seconds = 5, max_bytes = 1024, max_entry_bytes = 512},
 		middleware.Cache{vary = []string{"Accept-Language", "X-Tenant"}, statuses = []u16{200, 404}},
@@ -494,20 +495,20 @@ test_cache_wrong_settings_and_leaks :: proc(t: ^testing.T) {
 	mem.tracking_allocator_init(&tracking, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracking)
 	alloc := mem.tracking_allocator(&tracking)
-	app := app_init(Test_State, Test_State{}, allocator = alloc)
-	use(&app, middleware.Cache{})
-	get(&app, "/item", cache_handler)
+	app := ono.app_init(Test_State, Test_State{}, allocator = alloc)
+	ono.use(&app, middleware.Cache{})
+	ono.get(&app, "/item", cache_handler)
 	rs, ok := core_start(t, &app)
 	if !ok {
-		app_destroy(&app)
+		ono.app_destroy(&app)
 		return
 	}
 	_ = cache_req(rs.port, "GET", "/item", "")
 	_ = cache_req(rs.port, "GET", "/item", "")
-	cache_purge(&app, "/item")
+	ono.cache_purge(&app, "/item")
 	_ = cache_req(rs.port, "GET", "/item", "")
-	stop(&rs)
-	app_destroy(&app)
+	ono.stop(&rs)
+	ono.app_destroy(&app)
 	testing.expect_value(t, len(tracking.allocation_map), 0)
 	testing.expect_value(t, len(tracking.bad_free_array), 0)
 }

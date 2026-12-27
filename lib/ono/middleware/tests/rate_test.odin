@@ -1,40 +1,41 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 import "core:thread"
 import loop "onaz:net/loop"
 
 @(private)
-rate_test_key :: proc(r: ^Request) -> string {
-	return req_header(r, "X-Key")
+rate_test_key :: proc(r: ^ono.Request) -> string {
+	return ono.req_header(r, "X-Key")
 }
 
 @(private)
-rate_test_response :: proc(r: ^Request) -> Res {
-	return text(429, "slow")
+rate_test_response :: proc(r: ^ono.Request) -> ono.Res {
+	return ono.text(429, "slow")
 }
 
 @(private)
 Rate_Mount_State :: struct {}
 
 @(private)
-rate_mount_ok :: proc(c: ^Ctx(Rate_Mount_State)) -> Res {
+rate_mount_ok :: proc(c: ^ono.Ctx(Rate_Mount_State)) -> ono.Res {
 	_ = c
-	return text(200, "inner")
+	return ono.text(200, "inner")
 }
 
 @(test)
 test_rate_limit_and_eviction :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Rate{limit = 2, window_seconds = 60, max_keys = 2, key = rate_test_key})
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Rate{limit = 2, window_seconds = 60, max_keys = 2, key = rate_test_key})
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for _ in 0 ..< 2 {
 		res := cors_req(rs.port, "GET", "/x", "X-Key: a\r\n")
 		expect_ok(t, &res, 200, "ok")
@@ -55,16 +56,16 @@ test_rate_limit_and_eviction :: proc(t: ^testing.T) {
 
 @(test)
 test_rate_skip_custom_and_bad_settings :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Rate{limit = 1, key = rate_test_key, skip = core_skip_path, on_limit = rate_test_response, no_headers = true})
-	get(&app, "/skip", core_ok)
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Rate{limit = 1, key = rate_test_key, skip = core_skip_path, on_limit = rate_test_response, no_headers = true})
+	ono.get(&app, "/skip", core_ok)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	for _ in 0 ..< 2 {
 		res := core_get(rs.port, "/skip")
 		expect_ok(t, &res, 200, "ok")
@@ -81,20 +82,20 @@ test_rate_skip_custom_and_bad_settings :: proc(t: ^testing.T) {
 
 @(test)
 test_rate_group_route_and_mounted_levels :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	g := group(&app, "/g", middleware.Rate{limit = 1, key = rate_test_key})
-	get(&g, "/x", core_ok)
-	get(&app, "/r", core_ok, middleware.Rate{limit = 1, key = rate_test_key})
-	inner := app_init(Rate_Mount_State, Rate_Mount_State{})
-	defer app_destroy(&inner)
-	get(&inner, "/x", rate_mount_ok, middleware.Rate{limit = 1, key = rate_test_key})
-	testing.expect(t, mount(&app, "/blog", &inner), "rate mount")
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	g := ono.group(&app, "/g", middleware.Rate{limit = 1, key = rate_test_key})
+	ono.get(&g, "/x", core_ok)
+	ono.get(&app, "/r", core_ok, middleware.Rate{limit = 1, key = rate_test_key})
+	inner := ono.app_init(Rate_Mount_State, Rate_Mount_State{})
+	defer ono.app_destroy(&inner)
+	ono.get(&inner, "/x", rate_mount_ok, middleware.Rate{limit = 1, key = rate_test_key})
+	testing.expect(t, ono.mount(&app, "/blog", &inner), "rate mount")
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := cors_req(rs.port, "GET", "/g/x", "X-Key: a\r\n")
 	expect_ok(t, &res, 200, "ok")
 	res = cors_req(rs.port, "GET", "/g/x", "X-Key: a\r\n")
@@ -139,11 +140,11 @@ rate_client_run :: proc(data: rawptr) {
 
 @(test)
 test_rate_two_loops_share_one_limit_for_a_key :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Rate{limit = 25, window_seconds = 3600})
-	get(&app, "/x", core_ok)
-	rs, err := start(&app, "127.0.0.1", 0, 2)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Rate{limit = 25, window_seconds = 3600})
+	ono.get(&app, "/x", core_ok)
+	rs, err := ono.start(&app, "127.0.0.1", 0, 2)
 	testing.expect_value(t, err, loop.Error.None)
 	if err != .None {
 		return
@@ -160,7 +161,7 @@ test_rate_two_loops_share_one_limit_for_a_key :: proc(t: ^testing.T) {
 			thread.destroy(threads[i])
 		}
 	}
-	stop(&rs)
+	ono.stop(&rs)
 	total_pass, total_deny, total_fail := 0, 0, 0
 	for c in clients {
 		testing.expect_value(t, c.fail, 0)

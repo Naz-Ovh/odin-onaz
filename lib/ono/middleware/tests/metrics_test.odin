@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:strings"
 import "core:testing"
@@ -19,37 +20,37 @@ met_http :: proc(port: int, method, path: string, extra := "") -> Test_Response 
 }
 
 @(private)
-met_handler_ok :: proc(c: ^Ctx(Test_State)) -> Res {
+met_handler_ok :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "hello")
+	return ono.text(200, "hello")
 }
 
 @(private)
-met_handler_made :: proc(c: ^Ctx(Test_State)) -> Res {
+met_handler_made :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(201, "made")
+	return ono.text(201, "made")
 }
 
 @(private)
-met_handler_anything :: proc(c: ^Ctx(Test_State)) -> Res {
+met_handler_anything :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	_ = c
-	return text(200, "ok")
+	return ono.text(200, "ok")
 }
 
 @(private)
-met_skip_path :: proc(r: ^Request) -> bool {
+met_skip_path :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/skip"
 }
 
 @(test)
 test_metrics_middleware_default_and_labels :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Metrics{})
-	get(&app, "/users/:id", met_handler_ok)
-	post(&app, "/users", met_handler_made)
-	all(&app, "/anything", met_handler_anything)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Metrics{})
+	ono.get(&app, "/users/:id", met_handler_ok)
+	ono.post(&app, "/users", met_handler_made)
+	ono.all(&app, "/anything", met_handler_anything)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -66,7 +67,7 @@ test_metrics_middleware_default_and_labels :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 404, "Not Found\n")
 	res = core_get(rs.port, "/metrics")
 	testing.expect_value(t, res.status, 200)
-	stop(&rs)
+	ono.stop(&rs)
 	body := string(res.body[:res.body_len])
 	content_type, has_ct := resp_header(&res, "Content-Type")
 	testing.expect(t, has_ct && strings.contains(content_type, "version=0.0.4"), "Prometheus content type")
@@ -86,16 +87,16 @@ test_metrics_middleware_default_and_labels :: proc(t: ^testing.T) {
 
 @(test)
 test_metrics_middleware_options_allow_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Metrics{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Metrics{
 		path = "/stats",
 		name_prefix = "my_",
 		buckets = []f64{0.001, 1},
 		allow = []string{"127.0.0.1"},
 	})
-	get(&app, "/p/:id", met_handler_anything)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	ono.get(&app, "/p/:id", met_handler_anything)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -104,31 +105,31 @@ test_metrics_middleware_options_allow_and_skip :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "ok")
 	res = core_get(rs.port, "/stats")
 	testing.expect_value(t, res.status, 200)
-	stop(&rs)
+	ono.stop(&rs)
 	body := string(res.body[:res.body_len])
 	testing.expect(t, met_contains(body, `my_http_requests_total{method="GET",route="/p/:id",status="200"} 1`), "custom prefix and path")
 	testing.expect(t, met_contains(body, `my_http_request_duration_seconds_bucket{route="/p/:id",le="0.001"}`), "custom bucket")
 	testing.expect(t, met_contains(body, `my_http_request_duration_seconds_bucket{route="/p/:id",le="1"}`), "custom bucket 1")
 
-	denied := app_init(Test_State, Test_State{})
-	defer app_destroy(&denied)
-	use(&denied, middleware.Metrics{allow = []string{"10.0.0.1"}})
-	get(&denied, "/x", met_handler_anything)
-	rs2, serr2 := start(&denied, "127.0.0.1", 0, 1)
+	denied := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&denied)
+	ono.use(&denied, middleware.Metrics{allow = []string{"10.0.0.1"}})
+	ono.get(&denied, "/x", met_handler_anything)
+	rs2, serr2 := ono.start(&denied, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr2, loop.Error.None)
 	if serr2 != .None {
 		return
 	}
 	res = core_get(rs2.port, "/metrics")
 	testing.expect_value(t, res.status, 403)
-	stop(&rs2)
+	ono.stop(&rs2)
 
-	skipped := app_init(Test_State, Test_State{})
-	defer app_destroy(&skipped)
-	use(&skipped, middleware.Metrics{skip = met_skip_path})
-	get(&skipped, "/count", met_handler_anything)
-	get(&skipped, "/skip", met_handler_anything)
-	rs3, serr3 := start(&skipped, "127.0.0.1", 0, 1)
+	skipped := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&skipped)
+	ono.use(&skipped, middleware.Metrics{skip = met_skip_path})
+	ono.get(&skipped, "/count", met_handler_anything)
+	ono.get(&skipped, "/skip", met_handler_anything)
+	rs3, serr3 := ono.start(&skipped, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr3, loop.Error.None)
 	if serr3 != .None {
 		return
@@ -139,7 +140,7 @@ test_metrics_middleware_options_allow_and_skip :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "ok")
 	res = core_get(rs3.port, "/metrics")
 	testing.expect_value(t, res.status, 200)
-	stop(&rs3)
+	ono.stop(&rs3)
 	body = string(res.body[:res.body_len])
 	testing.expect(t, met_contains(body, `route="/count"`), "counted route")
 	testing.expect(t, !met_contains(body, `route="/skip"`), "skipped route is left out")
@@ -158,23 +159,23 @@ test_metrics_middleware_wrong_settings :: proc(t: ^testing.T) {
 		{middleware.Metrics{allow = []string{"not-an-address"}}},
 	}
 	for tc in cases {
-		app := app_init(Test_State, Test_State{})
-		use(&app, tc.cfg)
-		get(&app, "/x", met_handler_anything)
-		_, err := start(&app, "127.0.0.1", 0, 1)
+		app := ono.app_init(Test_State, Test_State{})
+		ono.use(&app, tc.cfg)
+		ono.get(&app, "/x", met_handler_anything)
+		_, err := ono.start(&app, "127.0.0.1", 0, 1)
 		testing.expect_value(t, err, loop.Error.Invalid)
-		testing.expect(t, len(app_error(&app)) > 0, "metrics setting problem is noted")
-		app_destroy(&app)
+		testing.expect(t, len(ono.app_error(&app)) > 0, "metrics setting problem is noted")
+		ono.app_destroy(&app)
 	}
 }
 
 @(test)
 test_metrics_middleware_group_and_route_levels :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	api := group(&app, "/api", middleware.Metrics{path = "/api/metrics"})
-	get(&api, "/users/:id", met_handler_anything)
-	rs, serr := start(&app, "127.0.0.1", 0, 1)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	api := ono.group(&app, "/api", middleware.Metrics{path = "/api/metrics"})
+	ono.get(&api, "/users/:id", met_handler_anything)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -183,14 +184,14 @@ test_metrics_middleware_group_and_route_levels :: proc(t: ^testing.T) {
 	expect_ok(t, &res, 200, "ok")
 	res = core_get(rs.port, "/api/metrics")
 	testing.expect_value(t, res.status, 200)
-	stop(&rs)
+	ono.stop(&rs)
 	body := string(res.body[:res.body_len])
 	testing.expect(t, met_contains(body, `http_requests_total{method="GET",route="/api/users/:id",status="200"} 1`), "group level metrics")
 
-	route_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&route_app)
-	get(&route_app, "/r/metrics", met_handler_anything, middleware.Metrics{path = "/r/metrics"})
-	rs2, serr2 := start(&route_app, "127.0.0.1", 0, 1)
+	route_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&route_app)
+	ono.get(&route_app, "/r/metrics", met_handler_anything, middleware.Metrics{path = "/r/metrics"})
+	rs2, serr2 := ono.start(&route_app, "127.0.0.1", 0, 1)
 	testing.expect_value(t, serr2, loop.Error.None)
 	if serr2 != .None {
 		return
@@ -199,7 +200,7 @@ test_metrics_middleware_group_and_route_levels :: proc(t: ^testing.T) {
 	testing.expect_value(t, res.status, 200)
 	res_body := string(res.body[:res.body_len])
 	testing.expect(t, met_contains(res_body, "# HELP http_requests_total"), "route level metrics endpoint")
-	stop(&rs2)
+	ono.stop(&rs2)
 }
 
 @(private)
@@ -222,11 +223,11 @@ met_client_run :: proc(data: rawptr) {
 
 @(test)
 test_metrics_middleware_two_loops_exact :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Metrics{})
-	get(&app, "/x", met_handler_anything)
-	rs, serr := start(&app, "127.0.0.1", 0, 2)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Metrics{})
+	ono.get(&app, "/x", met_handler_anything)
+	rs, serr := ono.start(&app, "127.0.0.1", 0, 2)
 	testing.expect_value(t, serr, loop.Error.None)
 	if serr != .None {
 		return
@@ -248,7 +249,7 @@ test_metrics_middleware_two_loops_exact :: proc(t: ^testing.T) {
 	}
 	res := core_get(rs.port, "/metrics")
 	testing.expect_value(t, res.status, 200)
-	stop(&rs)
+	ono.stop(&rs)
 	body := string(res.body[:res.body_len])
 	testing.expect(t, met_contains(body, `http_requests_total{method="GET",route="/x",status="200"} 200`), "exact total over loops")
 	testing.expect(t, met_contains(body, `http_request_duration_seconds_count{route="/x"} 200`), "exact histogram over loops")

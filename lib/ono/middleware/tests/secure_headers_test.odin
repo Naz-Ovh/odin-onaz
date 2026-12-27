@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import secure_headers_core "onaz:ono/middleware/secure_headers"
 import "core:strings"
@@ -8,40 +9,40 @@ import "core:testing"
 // Tests of the security headers middleware.
 
 @(private)
-sh_own_headers :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "X-Frame-Options", "DENY")
-	_ = header(c, "referrer-policy", "origin")
-	return text(200, "own")
+sh_own_headers :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "X-Frame-Options", "DENY")
+	_ = ono.header(c, "referrer-policy", "origin")
+	return ono.text(200, "own")
 }
 
 @(private)
-sh_own_csp :: proc(c: ^Ctx(Test_State)) -> Res {
-	_ = header(c, "Content-Security-Policy", "default-src 'none'")
-	return text(200, "csp")
+sh_own_csp :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	_ = ono.header(c, "Content-Security-Policy", "default-src 'none'")
+	return ono.text(200, "csp")
 }
 
 @(private)
-sh_nonce_body :: proc(c: ^Ctx(Test_State)) -> Res {
-	return text(200, secure_headers_core.nonce(c))
+sh_nonce_body :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	return ono.text(200, secure_headers_core.nonce(c))
 }
 
 @(private)
-sh_fail :: proc(c: ^Ctx(Test_State)) -> Res {
-	return Http_Error{status = 500, message = "boom"}
+sh_fail :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	return ono.Http_Error{status = 500, message = "boom"}
 }
 
 @(private)
-sh_stream :: proc(c: ^Ctx(Test_State)) -> Res {
-	if !stream_begin(c, 200, "text/plain") {
-		return Http_Error{status = 500, message = "stream"}
+sh_stream :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
+	if !ono.stream_begin(c, 200, "text/plain") {
+		return ono.Http_Error{status = 500, message = "stream"}
 	}
-	_, _ = write_str(c, "hi")
-	_ = end(c)
-	return streamed()
+	_, _ = ono.write_str(c, "hi")
+	_ = ono.end(c)
+	return ono.streamed()
 }
 
 @(private)
-sh_skip_plain :: proc(r: ^Request) -> bool {
+sh_skip_plain :: proc(r: ^ono.Request) -> bool {
 	return r.path == "/plain"
 }
 
@@ -82,15 +83,15 @@ sh_defaults_ok :: proc(t: ^testing.T, res: ^Test_Response) {
 
 @(test)
 test_secure_headers_defaults :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{})
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{})
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_defaults_ok(t, &res)
@@ -115,15 +116,15 @@ test_secure_headers_settings :: proc(t: ^testing.T) {
 		x_permitted_cross_domain_policies = false,
 		x_xss_protection                  = false,
 	}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, cfg)
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, cfg)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_header(t, &res, "Cross-Origin-Embedder-Policy", "require-corp")
@@ -147,15 +148,15 @@ test_secure_headers_settings :: proc(t: ^testing.T) {
 		x_frame_options             = true,
 		x_xss_protection            = true,
 	}
-	app2 := app_init(Test_State, Test_State{})
-	defer app_destroy(&app2)
-	use(&app2, all_on)
-	get(&app2, "/x", core_ok)
+	app2 := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app2)
+	ono.use(&app2, all_on)
+	ono.get(&app2, "/x", core_ok)
 	rs2, ok2 := core_start(t, &app2)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = core_get(rs2.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_header(t, &res, "Cross-Origin-Opener-Policy", "same-origin")
@@ -181,15 +182,15 @@ test_secure_headers_all_off_is_idle :: proc(t: ^testing.T) {
 		x_permitted_cross_domain_policies = false,
 		x_xss_protection                  = false,
 	}
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, cfg)
-	get(&app, "/x", core_ok)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, cfg)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_absent(t, &res, "X-Frame-Options")
@@ -199,9 +200,9 @@ test_secure_headers_all_off_is_idle :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_csp_static_and_report_only :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{
 		content_security_policy = secure_headers_core.Csp{
 			default_src = []string{"'self'"},
 			img_src = []string{"*", "data:"},
@@ -217,12 +218,12 @@ test_secure_headers_csp_static_and_report_only :: proc(t: ^testing.T) {
 			default_src = []string{"'none'"},
 		},
 	})
-	get(&app, "/x", core_ok)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_header(t, &res, "Content-Security-Policy",
@@ -234,9 +235,9 @@ test_secure_headers_csp_static_and_report_only :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_permissions_and_reporting :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{
 		permissions_policy = []secure_headers_core.Permission{
 			{name = "camera"},
 			{name = "microphone", allow = []string{"self"}},
@@ -248,12 +249,12 @@ test_secure_headers_permissions_and_reporting :: proc(t: ^testing.T) {
 			{name = "csp-endpoint", url = "https://app.example/csp"},
 		},
 	})
-	get(&app, "/x", core_ok)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/x")
 	expect_ok(t, &res, 200, "ok")
 	sh_header(t, &res, "Permissions-Policy",
@@ -281,9 +282,9 @@ sh_nonce_ok :: proc(nonce: string) -> bool {
 
 @(test)
 test_secure_headers_nonce_per_request :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{
 		content_security_policy = secure_headers_core.Csp{
 			default_src = []string{"'self'"},
 			script_src = []string{"'self'", secure_headers_core.CSP_NONCE},
@@ -293,13 +294,13 @@ test_secure_headers_nonce_per_request :: proc(t: ^testing.T) {
 			script_src = []string{secure_headers_core.CSP_NONCE},
 		},
 	})
-	get(&app, "/nonce", sh_nonce_body)
-	get(&app, "/x", core_ok)
+	ono.get(&app, "/nonce", sh_nonce_body)
+	ono.get(&app, "/x", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	seen: [24][secure_headers_core.NONCE_B64_BYTES]u8
 	count := 0
 	for _ in 0 ..< 24 {
@@ -339,17 +340,17 @@ test_secure_headers_nonce_per_request :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_nonce_unused_is_empty :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{
 		content_security_policy = secure_headers_core.Csp{default_src = []string{"'self'"}},
 	})
-	get(&app, "/nonce", sh_nonce_body)
+	ono.get(&app, "/nonce", sh_nonce_body)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/nonce")
 	expect_ok(t, &res, 200, "")
 	testing.expect_value(t, string(res.body[:res.body_len]), "")
@@ -358,18 +359,18 @@ test_secure_headers_nonce_unused_is_empty :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_handler_header_wins :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{
 		content_security_policy = secure_headers_core.Csp{script_src = []string{secure_headers_core.CSP_NONCE}},
 	})
-	get(&app, "/own", sh_own_headers)
-	get(&app, "/csp", sh_own_csp)
+	ono.get(&app, "/own", sh_own_headers)
+	ono.get(&app, "/csp", sh_own_csp)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/own")
 	expect_ok(t, &res, 200, "own")
 	sh_header(t, &res, "X-Frame-Options", "DENY")
@@ -382,18 +383,18 @@ test_secure_headers_handler_header_wins :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_answers_and_skip :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{skip = sh_skip_plain})
-	get(&app, "/x", core_ok)
-	get(&app, "/plain", core_ok)
-	get(&app, "/fail", sh_fail)
-	get(&app, "/stream", sh_stream)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{skip = sh_skip_plain})
+	ono.get(&app, "/x", core_ok)
+	ono.get(&app, "/plain", core_ok)
+	ono.get(&app, "/fail", sh_fail)
+	ono.get(&app, "/stream", sh_stream)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/fail")
 	expect_ok(t, &res, 500, "boom")
 	sh_header(t, &res, "X-Frame-Options", "SAMEORIGIN")
@@ -408,25 +409,25 @@ test_secure_headers_answers_and_skip :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_app_group_and_route_levels :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Secure_Headers{})
-	api := group(&app, "/api", middleware.Secure_Headers{
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Secure_Headers{})
+	api := ono.group(&app, "/api", middleware.Secure_Headers{
 		x_frame_options = "DENY",
 		cross_origin_opener_policy = "same-origin-allow-popups",
 	})
-	sub := group(&api, "/v1", middleware.Secure_Headers{
+	sub := ono.group(&api, "/v1", middleware.Secure_Headers{
 		x_frame_options = false,
 		referrer_policy = "strict-origin",
 	})
-	get(&sub, "/x", core_ok)
-	get(&api, "/y", core_ok)
-	get(&app, "/z", core_ok)
+	ono.get(&sub, "/x", core_ok)
+	ono.get(&api, "/y", core_ok)
+	ono.get(&app, "/z", core_ok)
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/z")
 	expect_ok(t, &res, 200, "ok")
 	sh_header(t, &res, "X-Frame-Options", "SAMEORIGIN")
@@ -441,15 +442,15 @@ test_secure_headers_app_group_and_route_levels :: proc(t: ^testing.T) {
 	sh_header(t, &res, "Referrer-Policy", "strict-origin")
 	sh_header(t, &res, "X-Download-Options", "noopen")
 
-	route_app := app_init(Test_State, Test_State{})
-	defer app_destroy(&route_app)
-	get(&route_app, "/a", core_ok)
-	get(&route_app, "/b", core_ok, middleware.Secure_Headers{x_frame_options = "DENY"})
+	route_app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&route_app)
+	ono.get(&route_app, "/a", core_ok)
+	ono.get(&route_app, "/b", core_ok, middleware.Secure_Headers{x_frame_options = "DENY"})
 	rs2, ok2 := core_start(t, &route_app)
 	if !ok2 {
 		return
 	}
-	defer stop(&rs2)
+	defer ono.stop(&rs2)
 	res = core_get(rs2.port, "/a")
 	expect_ok(t, &res, 200, "ok")
 	sh_absent(t, &res, "X-Frame-Options")
@@ -460,7 +461,7 @@ test_secure_headers_app_group_and_route_levels :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_wrong_settings :: proc(t: ^testing.T) {
-	bad := [?]Middleware(Test_State){
+	bad := [?]ono.Middleware(Test_State){
 		middleware.Secure_Headers{cross_origin_embedder_policy = true},
 		middleware.Secure_Headers{content_security_policy = secure_headers_core.Csp{default_src = []string{"a\r\nb"}}},
 		middleware.Secure_Headers{content_security_policy = secure_headers_core.Csp{default_src = []string{"a;b"}}},
@@ -486,7 +487,7 @@ test_secure_headers_wrong_settings :: proc(t: ^testing.T) {
 
 @(test)
 test_secure_headers_valid_settings_start :: proc(t: ^testing.T) {
-	good := [?]Middleware(Test_State){
+	good := [?]ono.Middleware(Test_State){
 		middleware.Secure_Headers{},
 		middleware.Secure_Headers{cross_origin_embedder_policy = "require-corp"},
 		middleware.Secure_Headers{cross_origin_embedder_policy = false},
@@ -504,12 +505,12 @@ test_secure_headers_valid_settings_start :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-secure_from_setup :: proc(app: ^App(Test_State)) {
+secure_from_setup :: proc(app: ^ono.App(Test_State)) {
 	sources := [?]string{"'self'", secure_headers_core.CSP_NONCE}
 	allow := [?]string{"self"}
 	permissions := [?]secure_headers_core.Permission{{name = "camera", allow = allow[:]}}
 	endpoints := [?]secure_headers_core.Reporting_Endpoint{{name = "default", url = "https://app.example/reports"}}
-	use(app, middleware.Secure_Headers{
+	ono.use(app, middleware.Secure_Headers{
 		content_security_policy = secure_headers_core.Csp{script_src = sources[:]},
 		permissions_policy = permissions[:],
 		reporting_endpoints = endpoints[:],
@@ -518,17 +519,17 @@ secure_from_setup :: proc(app: ^App(Test_State)) {
 
 @(test)
 test_secure_headers_settings_may_live_on_the_stack :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
 	secure_from_setup(&app)
 	testing.expect(t, core_overwrite_stack() > 0)
-	get(&app, "/x", core_ok)
-	rs, err := start(&app, "127.0.0.1", 0, 1)
-	testing.expectf(t, err == .None, "start: %v (%s)", err, app_error(&app))
+	ono.get(&app, "/x", core_ok)
+	rs, err := ono.start(&app, "127.0.0.1", 0, 1)
+	testing.expectf(t, err == .None, "start: %v (%s)", err, ono.app_error(&app))
 	if err != .None {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := raw_request(rs.port, "GET /x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 	csp, _ := resp_header(&res, "Content-Security-Policy")
 	testing.expectf(t, strings.has_prefix(csp, "script-src 'self' 'nonce-"), "csp %q", csp)

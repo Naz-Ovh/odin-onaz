@@ -1,4 +1,4 @@
-package ono
+package ono_middleware_tests
 
 @(private)
 met_contains :: proc(haystack, needle: string) -> bool {

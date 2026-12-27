@@ -1,23 +1,24 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import "core:testing"
 
 @(test)
 test_ip_filter_requests :: proc(t: ^testing.T) {
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Ip_Filter{allow = []string{"127.0.0.0/8"}})
-	get(&app, "/allowed", core_ok)
-	get(&app, "/denied", core_ok, middleware.Ip_Filter{deny = []string{"127.0.0.1"}})
-	g := group(&app, "/group", middleware.Ip_Filter{allow = []string{"::1"}})
-	get(&g, "/x", core_ok)
-	get(&app, "/skip", core_ok, middleware.Ip_Filter{deny = []string{"127.0.0.1"}, skip = core_skip_path})
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Ip_Filter{allow = []string{"127.0.0.0/8"}})
+	ono.get(&app, "/allowed", core_ok)
+	ono.get(&app, "/denied", core_ok, middleware.Ip_Filter{deny = []string{"127.0.0.1"}})
+	g := ono.group(&app, "/group", middleware.Ip_Filter{allow = []string{"::1"}})
+	ono.get(&g, "/x", core_ok)
+	ono.get(&app, "/skip", core_ok, middleware.Ip_Filter{deny = []string{"127.0.0.1"}, skip = core_skip_path})
 	rs, ok := core_start(t, &app)
 	if !ok {
 		return
 	}
-	defer stop(&rs)
+	defer ono.stop(&rs)
 	res := core_get(rs.port, "/allowed")
 	expect_ok(t, &res, 200, "ok")
 	res = core_get(rs.port, "/denied")

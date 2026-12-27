@@ -1,5 +1,6 @@
-package ono
+package ono_middleware_tests
 
+import "onaz:ono"
 import "onaz:ono/middleware"
 import session_core "onaz:ono/middleware/session"
 import "core:encoding/endian"
@@ -11,17 +12,17 @@ test_session_set_after_destroy_starts_new_session :: proc(t: ^testing.T) {
 	secret: [32]u8
 	keys := [1][32]u8{secret}
 	for store in ([2]session_core.Store{.Cookie, .Memory}) {
-		app := app_init(Test_State, Test_State{})
-		use(&app, middleware.Session{
+		app := ono.app_init(Test_State, Test_State{})
+		ono.use(&app, middleware.Session{
 			store = store, secret = secret[:], lifetime_seconds = 100,
 			max_sessions = 4, max_bytes = 4096,
 		})
-		get(&app, "/set", session_test_handler)
-		get(&app, "/destroy-set", session_test_handler)
-		get(&app, "/get", session_test_handler)
+		ono.get(&app, "/set", session_test_handler)
+		ono.get(&app, "/destroy-set", session_test_handler)
+		ono.get(&app, "/get", session_test_handler)
 		rs, ok := core_start(t, &app)
 		if !ok {
-			app_destroy(&app)
+			ono.app_destroy(&app)
 			continue
 		}
 		payload: [64]u8
@@ -34,8 +35,8 @@ test_session_set_after_destroy_starts_new_session :: proc(t: ^testing.T) {
 			opened: [4096]u8
 			n, opened_ok := session_core.cookie_open("session", real_ck[eq + 1:], keys[:], session_core.now(), opened[:])
 			if !testing.expect(t, opened_ok && n >= 48, "open old memory cookie") {
-				stop(&rs)
-				app_destroy(&app)
+				ono.stop(&rs)
+				ono.app_destroy(&app)
 				continue
 			}
 			copy(payload[:32], opened[16:48])
@@ -55,8 +56,8 @@ test_session_set_after_destroy_starts_new_session :: proc(t: ^testing.T) {
 		cookie_buf: [4096]u8
 		n, sealed := session_core.cookie_seal("session", secret, old_abs, plain[:16 + payload_len], cookie_buf[8:])
 		if !testing.expect(t, sealed, "seal old cookie") {
-			stop(&rs)
-			app_destroy(&app)
+			ono.stop(&rs)
+			ono.app_destroy(&app)
 			continue
 		}
 		copy(cookie_buf[:8], "session=")
@@ -81,49 +82,49 @@ test_session_set_after_destroy_starts_new_session :: proc(t: ^testing.T) {
 			res = session_test_get(rs.port, "/get", old_ck)
 			expect_ok(t, &res, 200, "empty")
 		}
-		stop(&rs)
-		app_destroy(&app)
+		ono.stop(&rs)
+		ono.app_destroy(&app)
 	}
 }
 
 // session_reset_twice destroys the session, fills a new one and destroys that one too.
 @(private = "file")
-session_reset_twice :: proc(c: ^Ctx(Test_State)) -> Res {
+session_reset_twice :: proc(c: ^ono.Ctx(Test_State)) -> ono.Res {
 	session_core.destroy(c)
 	if !session_core.set(c, "name", "bob") {
-		return text(500, "set")
+		return ono.text(500, "set")
 	}
 	session_core.destroy(c)
-	return text(200, "out")
+	return ono.text(200, "out")
 }
 
 // A logout after a reset in the same request must also end the session that the client came with.
 @(test)
 test_session_destroy_after_reset_ends_the_old_session :: proc(t: ^testing.T) {
 	secret: [32]u8
-	app := app_init(Test_State, Test_State{})
-	defer app_destroy(&app)
-	use(&app, middleware.Session{store = .Memory, secret = secret[:]})
-	get(&app, "/set", session_test_handler)
-	get(&app, "/get", session_test_handler)
-	get(&app, "/twice", session_reset_twice)
-	client, err := test_client(&app)
+	app := ono.app_init(Test_State, Test_State{})
+	defer ono.app_destroy(&app)
+	ono.use(&app, middleware.Session{store = .Memory, secret = secret[:]})
+	ono.get(&app, "/set", session_test_handler)
+	ono.get(&app, "/get", session_test_handler)
+	ono.get(&app, "/twice", session_reset_twice)
+	client, err := ono.test_client(&app)
 	if !testing.expect(t, err == .None) {
 		return
 	}
-	defer test_end(client)
-	a := test_send(client, "GET", "/set")
-	set, found := test_header(&a, "Set-Cookie")
+	defer ono.test_end(client)
+	a := ono.test_send(client, "GET", "/set")
+	set, found := ono.test_header(&a, "Set-Cookie")
 	if !testing.expect(t, found, "no session cookie") {
 		return
 	}
 	old := strings.clone(set[:strings.index_byte(set, ';')])
 	defer delete(old)
-	cookie_header := []Header_Pair{{name = "Cookie", value = old}}
-	a = test_send(client, "GET", "/get", nil, cookie_header)
+	cookie_header := []ono.Header_Pair{{name = "Cookie", value = old}}
+	a = ono.test_send(client, "GET", "/get", nil, cookie_header)
 	testing.expect(t, string(a.body) != "empty", "the session works before the logout")
-	a = test_send(client, "GET", "/twice", nil, cookie_header)
+	a = ono.test_send(client, "GET", "/twice", nil, cookie_header)
 	testing.expect_value(t, string(a.body), "out")
-	a = test_send(client, "GET", "/get", nil, cookie_header)
+	a = ono.test_send(client, "GET", "/get", nil, cookie_header)
 	testing.expect_value(t, string(a.body), "empty")
 }

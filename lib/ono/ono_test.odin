@@ -59,6 +59,29 @@ contains_sub :: proc(haystack, needle: string) -> bool {
 	}
 	return false
 }
+@(private)
+met_contains :: proc(haystack, needle: string) -> bool {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return false
+	}
+	for i in 0 ..= len(haystack) - len(needle) {
+		if haystack[i:i + len(needle)] == needle {
+			return true
+		}
+	}
+	return false
+}
+@(private)
+met_http :: proc(port: int, method, path: string, extra := "") -> Test_Response {
+	buf: [768]u8
+	n := copy(buf[:], method)
+	n += copy(buf[n:], " ")
+	n += copy(buf[n:], path)
+	n += copy(buf[n:], " HTTP/1.1\r\nHost: x\r\n")
+	n += copy(buf[n:], extra)
+	n += copy(buf[n:], "Connection: close\r\n\r\n")
+	return raw_request(port, string(buf[:n]))
+}
 Socket_Client :: struct {
 	sock: net.TCP_Socket,
 	buf:  [8192]u8,
