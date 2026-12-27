@@ -103,6 +103,19 @@ prepare_env :: proc(root: ^App($S)) -> (env: Prepare_Env, ok: bool) {
 	return env, true
 }
 
+// clone_text copies one text, so that settings may come from the stack of the caller.
+@(private, require_results)
+clone_text :: proc(s: string, allocator: mem.Allocator) -> (string, bool) {
+	if len(s) == 0 {
+		return "", true
+	}
+	copied, err := strings.clone(s, allocator)
+	if err != nil {
+		return "", false
+	}
+	return copied, true
+}
+
 // clone_texts copies a list of texts, so that settings may come from the stack of the caller.
 @(private)
 clone_texts :: proc(list: []string, allocator: mem.Allocator) -> (copied: []string, ok: bool) {

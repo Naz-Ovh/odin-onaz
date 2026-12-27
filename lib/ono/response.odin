@@ -270,6 +270,9 @@ stream_begin :: proc(r: ^Request, status: u16, content_type := "") -> bool {
 	if r == nil || r.stream_active {
 		return false
 	}
+	if r._values != nil && !session_stream_begin(r) {
+		return false
+	}
 	h := r.raw_resp
 	if !server.response_status(h, int(status)) {
 		return false

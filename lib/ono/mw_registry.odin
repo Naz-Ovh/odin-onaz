@@ -8,6 +8,8 @@ package ono
 Middleware :: union($State: typeid) {
 	proc(c: ^Ctx(State)) -> Res,
 	Access_Log_Config,
+	Basic_Config,
+	Bearer_Config,
 	Body_Limit_Config,
 	Cache_Config,
 	Compose(State),
@@ -17,11 +19,13 @@ Middleware :: union($State: typeid) {
 	Etag_Config,
 	Idempotency_Config,
 	Ip_Filter_Config,
+	Jwt_Config,
 	Language_Config,
 	Metrics_Config,
 	Rate_Config,
 	Request_Id_Config,
 	Secure_Headers_Config,
+	Session_Config,
 	Timing_Config,
 	Zstd_Config,
 }
@@ -37,6 +41,10 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add_plain(root, out, v)
 	case Access_Log_Config:
 		return mw_add(root, out, "access_log", access_log_run, access_log_prepare(v, env))
+	case Basic_Config:
+		return mw_add(root, out, "basic", basic_run, basic_prepare(v, env))
+	case Bearer_Config:
+		return mw_add(root, out, "bearer", bearer_run, bearer_prepare(v, env))
 	case Body_Limit_Config:
 		root._body_limits = true
 		return mw_add(root, out, "body_limit", body_limit_run, body_limit_prepare(v, env))
@@ -56,6 +64,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "idempotency", idempotency_run, idempotency_prepare(v, env))
 	case Ip_Filter_Config:
 		return mw_add(root, out, "ip_filter", ip_filter_run, ip_filter_prepare(v, env))
+	case Jwt_Config:
+		return mw_add(root, out, "jwt", jwt_run, jwt_prepare(v, env))
 	case Language_Config:
 		return mw_add(root, out, "language", language_run, language_prepare(v, env))
 	case Metrics_Config:
@@ -66,6 +76,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "request_id", request_id_run, request_id_prepare(v, env))
 	case Secure_Headers_Config:
 		return mw_add(root, out, "secure_headers", secure_headers_run, secure_headers_prepare(v, env))
+	case Session_Config:
+		return mw_add(root, out, "session", session_run, session_prepare(v, env))
 	case Timing_Config:
 		return mw_add(root, out, "timing", timing_run, timing_prepare(v, env))
 	case Zstd_Config:

@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "onaz:ono"
+import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
 import tmpl "onaz:text/html_template"
 import valo "onaz:valo"
@@ -73,6 +74,13 @@ ono_mounted_ready :: proc(c: ^ono.Ctx(Mounted_State)) -> ono.Res {
 	slot, ok := slot_of(id)
 	ono.guard(ok, 404, "unknown id") or_return
 	return ono.json_raw(200, c.app.ready[slot])
+}
+
+ono_session_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	if !ono.session_set(c, "bench", "value") {
+		return ono.err(500, "session failed")
+	}
+	return ono_user_ready(c)
 }
 
 ono_user_large :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
@@ -260,6 +268,24 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 			fmt.eprintln("mounted case setup failed:", ono.app_error(&app))
 			return false
 		}
+	case .Mw_Basic:
+		ono.use(&app, ono.Basic_Config{users = []ono.Basic_User{{"bench", "bench"}}})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Bearer:
+		ono.use(&app, ono.Bearer_Config{tokens = []string{"bench"}})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Jwt:
+		key := jwt.hmac_key_prepare(transmute([]u8)string("bench"))
+		ono.use(&app, ono.Jwt_Config{key = jwt.Key(key), algorithm = .HS256})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Session:
+		secret := transmute([]u8)string("0123456789abcdef0123456789abcdef")
+		ono.use(&app, ono.Session_Config{secret = secret})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Session_Memory:
+		secret := transmute([]u8)string("0123456789abcdef0123456789abcdef")
+		ono.use(&app, ono.Session_Config{store = .Memory, secret = secret})
+		ono.get(&app, "/users/:id", ono_session_ready)
 	case .Json_Encode:
 		ono.get(&app, "/users/:id", ono_user_json)
 	case .Json_Decode:

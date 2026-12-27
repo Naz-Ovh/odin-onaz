@@ -20,6 +20,11 @@ Server_Kind :: enum {
 	Text,
 	Param_Ready,
 	Param_Mounted,
+	Mw_Basic,
+	Mw_Bearer,
+	Mw_Jwt,
+	Mw_Session,
+	Mw_Session_Memory,
 	Json_Encode,
 	Json_Decode,
 	Json_Valid,
@@ -76,6 +81,11 @@ CASES := [?]Case{
 	{"raw-param-ready", .Raw_Param_Ready, 1, ""},
 	{"param-ready", .Param_Ready, 1, "raw-param-ready"},
 	{"param-mounted", .Param_Mounted, 1, ""},
+	{"mw-basic", .Mw_Basic, 1, "param-ready"},
+	{"mw-bearer", .Mw_Bearer, 1, "param-ready"},
+	{"mw-jwt", .Mw_Jwt, 1, "param-ready"},
+	{"mw-session", .Mw_Session, 1, "param-ready"},
+	{"mw-session-memory", .Mw_Session_Memory, 1, "param-ready"},
 	{"json-encode-1loop", .Json_Encode, 1, ""},
 	{"json-encode-4loops", .Json_Encode, 4, ""},
 	{"post-json-decode", .Json_Decode, 1, ""},
@@ -177,19 +187,17 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Timing}
 	case .Cors_Timing:
 		d.checks = {.Cors, .Timing}
-	case .Zstd:
+	case .Zstd, .Mw_Compress:
 		d.checks = {.Zstd}
 	case .Static_Headers:
 		d.checks = {.Static}
 	case .Mw_Language:
 		d.checks = {.Language}
-	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Json_Encode, .Ready_Large, .Three_Mw, .Body_Limit, .Csrf, .Ip_Filter, .Rate, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency:
 	case .Mw_Secure_Headers:
 		d.checks = {.Static, .Secure}
-	case .Mw_Compress:
-		d.checks = {.Zstd}
 	case .Mw_Cache:
 		d.checks = {.Cache}
+	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency:
 	}
 	batch := strings.builder_make(allocator)
 	for i in 0 ..< SLOTS {
@@ -198,7 +206,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		case .Text, .Raw_Text:
 			d.requests[i] = "GET /health HTTP/1.1\r\nHost: bench\r\n\r\n"
 			d.bodies[i] = HEALTH_BODY
-		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Body_Limit, .Csrf, .Ip_Filter, .Rate, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Secure_Headers, .Mw_Cache:
+		case .Param_Ready, .Raw_Param_Ready, .Json_Encode, .Cors, .Body_Limit, .Csrf, .Ip_Filter, .Rate, .Timing, .Cors_Timing, .Static_Headers, .Three_Mw, .Mw_Session, .Mw_Session_Memory, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Secure_Headers, .Mw_Cache:
 			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\n\r\n", id, allocator = allocator)
 			d.bodies[i] = ready_body(i, allocator)
 		case .Mw_Language:
@@ -219,6 +227,13 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 				id, allocator = allocator,
 			)
 			d.bodies[i] = large_body(i, allocator)
+		case .Mw_Basic, .Mw_Bearer:
+			auth := "Basic YmVuY2g6YmVuY2g=" if kind == .Mw_Basic else "Bearer bench"
+			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\nAuthorization: %s\r\n\r\n", id, auth, allocator = allocator)
+			d.bodies[i] = ready_body(i, allocator)
+		case .Mw_Jwt:
+			d.requests[i] = fmt.aprintf("GET /users/%d HTTP/1.1\r\nHost: bench\r\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.1Q6nZLKSksKZJyTssGWS7ZwhKkMsRM_U0u650VMTl4o\r\n\r\n", id, allocator = allocator)
+			d.bodies[i] = ready_body(i, allocator)
 		case .Mw_Idempotency:
 			d.requests[i] = fmt.aprintf(
 				"GET /users/%d HTTP/1.1\r\nHost: bench\r\nIdempotency-Key: key-%d\r\n\r\n",

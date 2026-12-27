@@ -80,6 +80,8 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | Middleware | Settings | Effect |
 | --- | --- | --- |
 | Access log | `Access_Log_Config` | Text or JSON lines from one buffer per loop, written when full, every 4 seconds and on stop. |
+| Basic auth | `Basic_Config` | HTTP Basic login; `basic_user(r)` returns the accepted name. |
+| Bearer auth | `Bearer_Config` | Token from a header, cookie or query; 401 when missing or wrong, 400 when malformed. |
 | Body limit | `Body_Limit_Config` | Refuses a body over the limit before it is read. The innermost limit wins. |
 | `cache` | `Cache_Config` | Keeps full `GET` answers per loop; sends `Age` and `X-Cache`. |
 | `compress` | `Compress_Config` | Negotiates `zstd` or `gzip` by `Accept-Encoding`; compressor state is reused per loop. |
@@ -88,11 +90,13 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | ETag | `Etag_Config` | `ETag`, and 304 for `If-None-Match`, for GET and HEAD answers with status 200. |
 | `idempotency` | `Idempotency_Config` | Keeps the first answer of a keyed request and replays it. |
 | IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
+| JWT auth | `Jwt_Config` | Verifies a JWT with one key or a replaceable `Jwt_Keys` set; the claims are on the context. |
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
 | Rate limit | `Rate_Config` | Limits requests per key across all loops. |
 | Request ID | `Request_Id_Config` | An ID for each request, in the answer and from `request_id(r)`. |
 | Security headers | `Secure_Headers_Config` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `CSP_NONCE` and `csp_nonce` for per-request nonces. |
+| Sessions | `Session_Config` | Encrypted cookie or bounded shared memory session; `session_get`, `session_set` and the other calls. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -788,21 +792,10 @@ main :: proc() {
 
 ### Batteries
 
-Opt-in helpers in `batteries.odin` compose with the other packages:
+Opt-in helpers in `batteries.odin` compose with the other packages. JWT
+authentication is a built-in middleware; see [JWT authentication](#jwt-authentication).
 
 ```odin
-// JWT middleware: validates Authorization: Bearer <token> with zero-alloc
-// jwt.verify_into and stores claims on c.jwt_claims, c.jwt_header,
-// c.jwt_payload and c.jwt_verified.
-jwt_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
-	cfg := ono.Jwt_Config{
-		algorithm = .HS256,
-		key = ono_key,
-		verify_options = jwt.DEFAULT_VERIFY_OPTIONS,
-	}
-	return ono.jwt_auth_middleware(c, cfg)
-}
-
 // Rate limiting: builds a generic Rate_Limit_Config(State) around a
 // ratelimit.Keyed_Limiter and returns 429 with Retry-After and
 // X-RateLimit-Remaining headers when denied.
@@ -816,8 +809,6 @@ rate_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 }
 ```
 
-- `jwt_auth_middleware(c, cfg)` returns 401 Unauthorized on missing, malformed,
-  expired or tampered tokens and sets `WWW-Authenticate`.
 - `ratelimit_middleware(c, cfg)` sets `X-RateLimit-Remaining` on every
   response and `Retry-After` on 429 (seconds, rounded up). `Keyed_Limiter` is
   not internally locked; shard it per worker or guard it when sharing across
@@ -1482,12 +1473,16 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `mw_compress.odin`, `mw_compress_negotiate.odin`, `mw_compress_loop.odin` | Compression settings, negotiation, media types and the compressors of each loop. |
 | `mw_cache.odin`, `mw_cache_store.odin`, `mw_cache_response.odin` | Response cache, per-loop flat store, purge log and saved answers. |
 | `mw_idempotency.odin`, `mw_idempotency_store.odin`, `mw_idempotency_acquire.odin` | Idempotency middleware and its shared sharded flat store. |
+| `mw_basic.odin`, `mw_bearer.odin`, `auth_token.odin`, `mw_jwt.odin`, `mw_jwt_keys.odin` | Basic, bearer and JWT login middleware; shared token reading; replaceable key sets. |
+| `mw_session*.odin` | Encrypted cookie and bounded sharded memory sessions; session data and cookie helpers. |
 | `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
 | `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin`, `mw_secure_headers_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing, Zstd and security headers. |
 | `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
 | `url_rules.odin` | Redirect, rewrite, trailing-slash and method-override rules before route lookup. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
-| `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
+| `batteries.odin` | Rate limiting, multipart form and SSE helpers, bearer token parsing. |
+| `mw_basic_test.odin`, `mw_bearer_test.odin`, `mw_jwt_test.odin` | Login middleware, wrong settings, skip, rotation and stack lifetime tests. |
+| `mw_session_test.odin`, `mw_session_cookie_test.odin`, `mw_session_memory_test.odin`, `mw_session_reset_test.odin` | Session stores, cookie cipher, limits, sweep, mounted apps, multi-loop and reset-after-destroy tests. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `router_edge_test.odin`, `router_limits_test.odin`, `router_scan_test.odin` | Missing-method fallback, HEAD, slashes, wide nodes, out-of-memory, hostile paths, hash tables of 1 to 10,000 routes, byte scanning. |
 | `router_ref_test.odin`, `router_random_test.odin` | A plain reference matcher and random route tables and paths compared with it. |
@@ -1500,10 +1495,190 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `mw_compress_test.odin`, `mw_cache_test.odin`, `mw_idempotency_test.odin`, `mw_*_review_test.odin` | Settings, answer kinds, chain order, purge, limits, wrong settings, headers, mounts, sweeps and leaks for the three middlewares. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 | `mount_test.odin` | Mounted apps: two state types, order, paths, prefix values, error and fallback handlers, request values and hooks, setup errors, nested mounts. |
-| `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
 | `forms_test.odin`, `valid_test.odin` | Query, form and validation readers, limits, error JSON, all valo target types, seeded fuzz and per-request reset. |
+| `batteries_test.odin` | Loopback tests for send_file/static_dir, rate limit, multipart, SSE, njson and zero-leak tracking. |
 | `shutdown_test.odin`, `shutdown_unix_test.odin` | Graceful stop: idle, running, stalled and unfinished clients, several loops, Unix socket, repeated calls. |
 | `testing_test.odin`, `routes_test.odin` | Test client answers, cookies, streaming steps, limits, parallel threads, real-port comparison, route listing and printing. |
+
+## Authentication
+
+### Basic authentication
+
+`Basic_Config` checks HTTP Basic credentials before the handler. `basic_user(c)` returns the
+accepted name. Use HTTPS to protect credentials in transit.
+
+| Setting | Meaning |
+| --- | --- |
+| `users` | Accepted `Basic_User` values with `name` and `password`; one of `users` or `check` is required. |
+| `check` | Optional `proc(r, name, password) -> bool` that accepts credentials. |
+| `realm` | Challenge realm; quotes, backslashes, control bytes and values over 256 bytes are rejected. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	users := []ono.Basic_User{{name = "alice", password = os.get_env("ALICE_PASSWORD", context.allocator)}}
+	ono.use(&app, ono.Basic_Config{users = users, realm = "Members"})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### Bearer authentication
+
+`Bearer_Config` accepts a configured token or one approved by `check`. Missing tokens receive 401,
+malformed tokens receive 400, and incorrect tokens receive 401 with `invalid_token`.
+`Token_From` has `header`, `scheme`, `cookie` and `query`; its zero value reads
+`Authorization: Bearer`. Setting `header` without a scheme makes it an API key header.
+
+| Setting | Meaning |
+| --- | --- |
+| `tokens` | Accepted token values; an empty value is rejected at startup; one of `tokens` or `check` is required. |
+| `check` | Optional `proc(r, token) -> bool` that accepts a token. |
+| `from` | `Token_From` source; zero selects Authorization Bearer. |
+| `realm` | Optional challenge realm. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	token := os.get_env("API_TOKEN", context.allocator)
+	ono.use(&app, ono.Bearer_Config{tokens = []string{token}, from = {header = "X-Api-Key"}})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### JWT authentication
+
+`Jwt_Config` verifies tokens and puts the verified header, claims and payload on the context.
+The algorithm always comes from the configured key, never from the token; an unknown `kid` is
+refused. A key set can be replaced while requests are running. Create one `Jwt_Keys`, call
+`jwt_keys_set(&keys, json)` (the optional third argument selects the allocator), and keep it
+alive until the app stops. Keep the key objects that `Jwt_Config.key` and `Jwt_Keys` point to
+alive for as long as the app runs; the middleware copies only its text slices and HMAC secret.
+Call `jwt_keys_destroy` afterwards. Each key needs a unique, non-empty `kid`. A custom allocator
+passed to `jwt_keys_set` must stay valid and be safe across threads until that set is replaced
+or destroyed. The old direct call `jwt_auth_middleware(c, cfg)` still works.
+
+| Setting | Meaning |
+| --- | --- |
+| `keys` | Replaceable `Jwt_Keys`; each key determines the allowed algorithm. |
+| `key`, `algorithm` | Single verification key and its allowed algorithm when `keys` is nil. |
+| `verify_options` | Claim checks; zero uses the JWT defaults. |
+| `from` | `Token_From` source; zero selects Authorization Bearer. |
+| `header_name`, `scheme` | Legacy header settings; do not combine them with `from`. |
+| `optional` | Allow a missing token; an invalid token is still rejected. |
+| `check` | Optional `proc(r, claims) -> bool` that accepts verified claims. |
+| `skip` | Optional procedure that bypasses authentication. |
+
+```odin
+package main
+
+import "onaz:ono"
+import "onaz:crypto/jwt"
+
+App_State :: struct {}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	keys: ono.Jwt_Keys
+	defer ono.jwt_keys_destroy(&keys)
+	jwks_document := transmute([]u8)string(`{"keys":[]}`)
+	if ono.jwt_keys_set(&keys, jwks_document) != jwt.Error.None {
+		return
+	}
+	ono.use(&app, ono.Jwt_Config{keys = &keys})
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+### Sessions
+
+`Session_Config` stores encrypted session data in a cookie by default (`.Cookie`, at most 4 KB,
+no server memory). `.Memory` keeps a 256-bit random id in the cookie and the data in a bounded
+store shared by all loops; expired entries are swept in bounded steps and least recently used
+entries are evicted first. Supply 32-byte secrets from secure configuration. `secrets` accepts
+several keys for rotation: the first signs new cookies and all can open old ones. The cookie is
+`HttpOnly`, `Secure` and `SameSite=Lax` unless told otherwise.
+
+| Setting | Meaning |
+| --- | --- |
+| `store` | `.Cookie` or `.Memory`; zero selects `.Cookie`. |
+| `secret`, `secrets` | One key or a rotation list of up to 16 keys, each 32 bytes. |
+| `cookie_name`, `path`, `domain` | Cookie scope; defaults are `session` and `/`. |
+| `same_site`, `insecure` | SameSite defaults to `Lax`; Secure is on unless `insecure` is true. HttpOnly is always on. |
+| `lifetime_seconds`, `idle_seconds` | Absolute and idle expiry; zero lifetime defaults to one day, zero idle disables idle expiry. |
+| `max_sessions`, `max_bytes` | Memory-store limits split across shards; defaults are 1,024 entries and 1 MiB. |
+| `skip` | Optional procedure that bypasses the middleware. |
+
+```odin
+package main
+
+import "core:os"
+import "onaz:ono"
+
+App_State :: struct {}
+
+login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if !ono.session_set(c, "user", "alice") {
+		return ono.err(500, "session unavailable")
+	}
+	return ono.text(200, "ok")
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	secret := transmute([]u8)os.get_env("SESSION_SECRET", context.allocator)
+	if len(secret) != 32 {
+		return
+	}
+	ono.use(&app, ono.Session_Config{secret = secret, store = .Memory})
+	ono.get(&app, "/login", login)
+	rs, err := ono.start(&app, "127.0.0.1", 8080)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+}
+```
+
+`session_get(c, key)` returns a value and whether it exists. `session_set(c, key, value)`
+returns whether it fit, `session_remove(c, key)` deletes a key, `session_destroy(c)` expires
+the session, and `session_renew(c)` changes its identifier while keeping the data. The session
+is loaded on first use and saved only when it changed or needs a longer life; only then is a
+`Set-Cookie` sent. Change the session before starting a stream so the cookie is saved before
+the first byte. Cookie sessions are stateless: an old copied cookie remains valid until it
+expires. Concurrent read-modify-write requests for the same session can overwrite one another,
+so serialize such updates when needed.
 
 ## Verification
 

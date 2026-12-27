@@ -2,20 +2,9 @@ package ono
 
 import "core:strconv"
 import "core:time"
-import jwt "onaz:crypto/jwt"
 import "onaz:net/http/multipart"
 import "onaz:net/sse"
 import "onaz:ratelimit"
-
-// Jwt_Config configures jwt_auth_middleware. Zero header_name uses
-// "Authorization" and zero scheme uses "Bearer".
-Jwt_Config :: struct {
-	algorithm:      jwt.Algorithm,
-	key:            jwt.Key,
-	verify_options: jwt.Verify_Options,
-	header_name:    string,
-	scheme:         string,
-}
 
 // Rate_Limit_Config configures ratelimit_middleware. key_fn derives the
 // limiter key and now_ns_fn supplies monotonic nanoseconds.
@@ -24,9 +13,6 @@ Rate_Limit_Config :: struct($S: typeid) {
 	key_fn:    proc(c: ^Ctx(S)) -> string,
 	now_ns_fn: proc() -> i64,
 }
-
-@(private)
-JWT_MIN_BUFFER :: 1024
 
 // RATE_NUMBER_BYTES is the room for one number of a rate-limit header.
 @(private)
@@ -63,50 +49,6 @@ parse_bearer_token :: proc(value, scheme: string) -> (string, bool) {
 		return "", false
 	}
 	return token, true
-}
-
-@(private)
-jwt_reject :: proc(c: ^Ctx($S), scheme: string) -> Res {
-	use_scheme := scheme if len(scheme) > 0 else "Bearer"
-	_ = header(c, "WWW-Authenticate", use_scheme)
-	return Http_Error{status = 401, message = "Unauthorized"}
-}
-
-// jwt_auth_middleware verifies the configured Authorization bearer token with
-// zero-allocation jwt.verify_into and stores claims/payload on Ctx.
-jwt_auth_middleware :: proc(c: ^Ctx($S), cfg: Jwt_Config) -> Res {
-	if c == nil {
-		return nil
-	}
-	header_name := cfg.header_name if len(cfg.header_name) > 0 else "Authorization"
-	token, ok := parse_bearer_token(req_header(c, header_name), cfg.scheme)
-	if !ok {
-		return jwt_reject(c, cfg.scheme)
-	}
-	opts := cfg.verify_options
-	if opts == (jwt.Verify_Options{}) {
-		opts = jwt.DEFAULT_VERIFY_OPTIONS
-	}
-	// The claims and the payload point into this buffer, so it lives in the request arena.
-	buf, aerr := make([]u8, max(JWT_MIN_BUFFER, len(token) * 2 + 512), c.arena)
-	if aerr != nil {
-		return Http_Error{status = 500, message = "out of memory"}
-	}
-	hdr, claims, payload_json, verr := jwt.verify_into(
-		token,
-		cfg.algorithm,
-		cfg.key,
-		buf,
-		opts,
-	)
-	if verr != .None {
-		return jwt_reject(c, cfg.scheme)
-	}
-	c.jwt_header = hdr
-	c.jwt_claims = claims
-	c.jwt_payload = payload_json
-	c.jwt_verified = true
-	return next(c)
 }
 
 @(private)

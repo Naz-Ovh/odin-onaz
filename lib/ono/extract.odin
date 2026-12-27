@@ -62,8 +62,8 @@ url_decode :: proc(c: ^Request, s: string, plus_as_space := true) -> (string, bo
 }
 
 @(private)
-query_raw :: proc(c: ^Ctx($S), name: string) -> (string, bool) {
-	q := c.query
+query_raw :: proc(r: ^Request, name: string) -> (string, bool) {
+	q := r.query
 	i := 0
 	for i <= len(q) {
 		j := i
