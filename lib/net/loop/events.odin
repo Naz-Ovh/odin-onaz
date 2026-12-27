@@ -252,8 +252,14 @@ dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error 
 		if err := receive(l, s, p, fault); err != .None {
 			return err
 		}
-	} else if fault {
+	} else if fault && (!p.paused || PAUSED_FAULT_IS_FATAL) {
 		close(l, s)
 	}
 	return .None
 }
+
+// A hang-up on a paused socket keeps the bytes that wait in the kernel, so it does not close the
+// socket (see pause_read). On Windows a fault is a reset, which has dropped those bytes already,
+// and a poll that reports it again at once would spin: there the socket is closed.
+@(private = "file")
+PAUSED_FAULT_IS_FATAL :: ODIN_OS == .Windows

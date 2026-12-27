@@ -12,10 +12,12 @@ context_of :: proc(l: ^Loop, s: Socket) -> ^Context {
 }
 
 // can_rebind tells if rebind would accept s and ctx. It changes nothing.
+// A socket that is paused by pause_read is refused: the new owner would not know it is
+// not read. Call resume_read first.
 @(require_results)
 can_rebind :: proc(l: ^Loop, s: Socket, ctx: ^Context) -> bool {
 	p := lookup(l, s)
-	return p != nil && p.kind == .Open && !p.closing && valid_context(l, ctx)
+	return p != nil && p.kind == .Open && !p.closing && !p.paused && valid_context(l, ctx)
 }
 
 // rebind gives an open socket to another context. The old owner must not touch the

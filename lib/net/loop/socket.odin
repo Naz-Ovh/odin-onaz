@@ -32,7 +32,9 @@ Slot :: struct {
 	kind: Kind,
 	short, long: u8,
 	// ended: no more reads. For a listener it means paused, so it is not watched.
-	ended, closing, shut, waiting, local: bool,
+	// paused: ended was set by pause_read, not by the peer (see read_pause.odin).
+	// detached: epoll does not watch the descriptor now (a paused socket with nothing to write).
+	ended, closing, shut, waiting, local, paused, detached: bool,
 }
 
 @(private = "package")

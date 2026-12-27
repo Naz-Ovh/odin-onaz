@@ -96,9 +96,19 @@ creation, the example announces the change and uses `echo_pair` and
 - `rebind(l, s, ctx)` gives an open socket to another context (from `rebind.odin`):
   events go to `ctx`, the extension is cleared to `ctx.ext_size` bytes, deadlines are
   off, queued output stays. The old owner must not touch the extension afterwards.
+  A socket paused by `pause_read` is refused (`.Invalid`): call `resume_read` first.
   `can_rebind` checks without changing anything and `context_of` returns the
   context of a live socket. The HTTP server uses it to hand a connection to the
   WebSocket server (`response_take_over`).
+- `pause_read(l, s)` stops reading from an open socket and `resume_read(l, s)` reads
+  again (from `read_pause.odin`). Writes, deadlines and close keep working. The bytes
+  stay in the kernel, so a slow receiver slows the sender. The `on_data` call that is
+  running is not cut short. A peer that closes during the pause loses nothing: after the
+  resume the waiting bytes arrive, then `on_end`. It sets `ended`, so the backends need no
+  extra check. On Linux a paused socket with nothing to write leaves epoll (epoll reports a
+  hang-up even with no interest), so the loop sleeps; a write that must wait puts it back.
+  On Windows a reset on a paused socket closes it, as the reset has dropped the bytes.
+  `ext_capacity(l)` returns the extension bytes of each socket.
 - `on_data` receives a mutable borrow of the loop's 512 KiB receive buffer with
   32 bytes of padding on both sides. The buffer is allocated with the loop
   allocator on the first receive, independently of the cork buffer. If that
@@ -398,6 +408,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
 | rebind.odin | `rebind`, `can_rebind`, `context_of`: hand a socket to another context |
+| read_pause.odin, read_pause_test.odin | `pause_read`, `resume_read`, `ext_capacity` and their tests |
 | loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin, shared_linux_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
 | timer_test.odin, post_test.odin, post_linux_test.odin, stress_test.odin | Timers against a model, posts from many threads, and a stress test with four loops and a work pool |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |

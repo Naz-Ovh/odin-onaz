@@ -257,7 +257,7 @@ shutdown :: proc(l: ^Loop, s: Socket) -> Error {
 finish_shutdown :: proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
 	err := backend_shutdown(p.fd)
 	p.shut = true
-	if err != .None || p.ended {
+	if err != .None || (p.ended && !p.paused) {
 		close(l, s)
 	}
 	return err

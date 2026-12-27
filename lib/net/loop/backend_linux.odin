@@ -124,6 +124,9 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	if p.waiting || p.kind == .Connecting || p.kind == .Paired {
 		event.events += {.OUT}
 	}
+	if p.paused {
+		return watch_paused(l, p, &event)
+	}
 	op := linux.EPoll_Ctl_Opcode.MOD
 	if add {
 		op = .ADD
@@ -131,6 +134,32 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	if e := linux.epoll_ctl(l.backend.epoll, op, p.fd, &event); e != .NONE {
 		return watch_error(e)
 	}
+	return .None
+}
+
+// watch_paused watches a socket that pause_read stopped. epoll always reports a hang-up, even
+// with no interest, so a socket with nothing to wait for leaves epoll and its bytes stay in the
+// kernel. It is added again when it has interest: a write that waits, or the resume (the caller
+// clears `paused` after this returns).
+@(private = "file")
+watch_paused :: #force_no_inline proc(l: ^Loop, p: ^Slot, event: ^linux.EPoll_Event) -> Error {
+	if event.events == {} {
+		if !p.detached {
+			if e := linux.epoll_ctl(l.backend.epoll, .DEL, p.fd, event); e != .NONE {
+				return .System
+			}
+			p.detached = true
+		}
+		return .None
+	}
+	op := linux.EPoll_Ctl_Opcode.MOD
+	if p.detached {
+		op = .ADD
+	}
+	if e := linux.epoll_ctl(l.backend.epoll, op, p.fd, event); e != .NONE {
+		return watch_error(e)
+	}
+	p.detached = false
 	return .None
 }
 
