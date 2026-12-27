@@ -7,11 +7,15 @@ package ono
 // config of a built-in middleware (its prepare procedure checks it once, at startup).
 Middleware :: union($State: typeid) {
 	proc(c: ^Ctx(State)) -> Res,
+	Access_Log_Config,
 	Compose(State),
 	Cors_Config,
 	Csrf_Config,
+	Etag_Config,
 	Ip_Filter_Config,
 	Language_Config,
+	Metrics_Config,
+	Request_Id_Config,
 	Timing_Config,
 	Zstd_Config,
 }
@@ -25,16 +29,24 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return true
 	case proc(c: ^Ctx(S)) -> Res:
 		return mw_add_plain(root, out, v)
+	case Access_Log_Config:
+		return mw_add(root, out, "access_log", access_log_run, access_log_prepare(v, env))
 	case Compose(S):
 		return compose_add(root, v, out)
 	case Cors_Config:
 		return mw_add(root, out, "cors", cors_run, cors_prepare(v, env))
 	case Csrf_Config:
 		return mw_add(root, out, "csrf", csrf_run, csrf_prepare(v, env))
+	case Etag_Config:
+		return mw_add(root, out, "etag", etag_run, etag_prepare(v, env))
 	case Ip_Filter_Config:
 		return mw_add(root, out, "ip_filter", ip_filter_run, ip_filter_prepare(v, env))
 	case Language_Config:
 		return mw_add(root, out, "language", language_run, language_prepare(v, env))
+	case Metrics_Config:
+		return mw_add(root, out, "metrics", metrics_run, metrics_prepare(v, env))
+	case Request_Id_Config:
+		return mw_add(root, out, "request_id", request_id_run, request_id_prepare(v, env))
 	case Timing_Config:
 		return mw_add(root, out, "timing", timing_run, timing_prepare(v, env))
 	case Zstd_Config:

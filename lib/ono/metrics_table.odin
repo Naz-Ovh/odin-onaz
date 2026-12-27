@@ -34,6 +34,8 @@ METRICS_REQ_HASH_MUL :: u64(11400714819323198485)
 // they see whole values without tearing and never block the loop.
 @(private)
 Metrics_Shard :: struct {
+	next:        ^Metrics_Shard,
+	region:      []u8, // The shard's own block, or nil for the initial block and the kept total.
 	in_progress: u64,
 	req_keys:    []u64,
 	req_counts:  []u64,
@@ -57,6 +59,10 @@ Metrics_Table :: struct {
 	loops:        int,
 	block:        []u8,
 	shards:       []^Metrics_Shard,
+	kept:         ^Metrics_Shard,
+	kept_block:   []u8,
+	shard_head:   ^Metrics_Shard,
+	shard_mutex:  sync.Mutex,
 }
 
 @(private)
@@ -151,23 +157,28 @@ metrics_req_find_slot :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, key: u64) ->
 }
 
 @(private)
-metrics_req_add :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, key: u64) {
+metrics_req_add_count :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, key: u64, delta: u64) {
 	idx := metrics_key_hash(key, m.req_shift)
 	mask := m.req_cap - 1
 	for _ in 0 ..< m.req_cap {
 		k := metrics_load_u64(&s.req_keys[idx])
 		if k == key {
-			metrics_add_u64(&s.req_counts[idx], 1)
+			metrics_add_u64(&s.req_counts[idx], delta)
 			return
 		}
 		if k == 0 {
 			metrics_store_u64(&s.req_keys[idx], key)
-			metrics_store_u64(&s.req_counts[idx], 1)
+			metrics_store_u64(&s.req_counts[idx], delta)
 			return
 		}
 		idx = (idx + 1) & mask
 	}
 	// The table is fixed and cannot grow. A full table keeps the series already held.
+}
+
+@(private)
+metrics_req_add :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, key: u64) {
+	metrics_req_add_count(m, s, key, 1)
 }
 
 @(private)
@@ -257,7 +268,18 @@ metrics_clone_labels :: proc(m: ^Metrics_Table, routes: []string, name_prefix: s
 }
 
 @(private)
-metrics_alloc_shards :: proc(m: ^Metrics_Table, loops: int, allocator: mem.Allocator) -> string {
+metrics_shard_setup :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, region: []u8) {
+	off := mem.align_forward_int(size_of(Metrics_Shard), align_of(u64))
+	s.req_keys = metrics_shard_carve(region, &off, u64, m.req_cap)
+	s.req_counts = metrics_shard_carve(region, &off, u64, m.req_cap)
+	s.hist_counts = metrics_shard_carve(region, &off, u64, m.route_slots * m.bucket_count)
+	s.hist_total = metrics_shard_carve(region, &off, u64, m.route_slots)
+	s.hist_sum_ns = metrics_shard_carve(region, &off, u64, m.route_slots)
+	s.body_bytes = metrics_shard_carve(region, &off, u64, m.route_slots)
+}
+
+@(private)
+metrics_calc_req_cap :: proc(m: ^Metrics_Table) -> string {
 	need := m.route_slots * METRICS_REQ_PER_ROUTE
 	if need < METRICS_MIN_REQ_SLOTS {
 		need = METRICS_MIN_REQ_SLOTS
@@ -273,6 +295,58 @@ metrics_alloc_shards :: proc(m: ^Metrics_Table, loops: int, allocator: mem.Alloc
 	}
 	m.req_cap = req_cap
 	m.req_shift = uint(64 - log2_cap)
+	return ""
+}
+
+// metrics_table_init prepares the shared labels, buckets and kept total. It leaves loops and
+// block empty so several servers can open shards later.
+@(private)
+metrics_table_init :: proc(
+	m: ^Metrics_Table,
+	routes: []string,
+	buckets: []f64,
+	name_prefix: string,
+	allocator := context.allocator,
+) -> (problem: string) {
+	if m == nil {
+		return "metrics table is nil"
+	}
+	m^ = Metrics_Table{allocator = allocator}
+	if problem = metrics_validate(1, buckets, name_prefix); problem != "" {
+		return problem
+	}
+	if problem = metrics_clone_labels(m, routes, name_prefix, allocator); problem != "" {
+		metrics_destroy(m)
+		return problem
+	}
+	bucket_copy, berr := make([]f64, len(buckets), allocator)
+	if berr != nil {
+		metrics_destroy(m)
+		return "out of memory"
+	}
+	copy(bucket_copy, buckets)
+	m.buckets = bucket_copy
+	m.bucket_count = len(buckets)
+	if problem = metrics_calc_req_cap(m); problem != "" {
+		metrics_destroy(m)
+		return problem
+	}
+	kept_bytes := metrics_shard_bytes(m.route_slots, m.bucket_count, m.req_cap)
+	kept_block, kerr := mem.alloc_bytes(max(kept_bytes, 1), align_of(u64), allocator)
+	if kerr != nil {
+		metrics_destroy(m)
+		return "out of memory"
+	}
+	m.kept_block = kept_block
+	mem.zero_slice(kept_block)
+	kept := (^Metrics_Shard)(&kept_block[0])
+	metrics_shard_setup(m, kept, kept_block)
+	m.kept = kept
+	return ""
+}
+
+@(private)
+metrics_alloc_initial_shards :: proc(m: ^Metrics_Table, loops: int, allocator: mem.Allocator) -> string {
 	data_bytes := metrics_shard_bytes(m.route_slots, m.bucket_count, m.req_cap)
 	stride := mem.align_forward_int(data_bytes, METRICS_SHARD_ALIGN)
 	if stride <= 0 || loops > max(int) / stride {
@@ -292,14 +366,10 @@ metrics_alloc_shards :: proc(m: ^Metrics_Table, loops: int, allocator: mem.Alloc
 	for i in 0 ..< loops {
 		region := block[i * stride:(i + 1) * stride]
 		s := (^Metrics_Shard)(&region[0])
-		off := mem.align_forward_int(size_of(Metrics_Shard), align_of(u64))
-		s.req_keys = metrics_shard_carve(region, &off, u64, req_cap)
-		s.req_counts = metrics_shard_carve(region, &off, u64, req_cap)
-		s.hist_counts = metrics_shard_carve(region, &off, u64, m.route_slots * m.bucket_count)
-		s.hist_total = metrics_shard_carve(region, &off, u64, m.route_slots)
-		s.hist_sum_ns = metrics_shard_carve(region, &off, u64, m.route_slots)
-		s.body_bytes = metrics_shard_carve(region, &off, u64, m.route_slots)
+		metrics_shard_setup(m, s, region)
 		m.shards[i] = s
+		s.next = m.shard_head
+		m.shard_head = s
 	}
 	return ""
 }
@@ -319,22 +389,13 @@ metrics_init :: proc(
 		return "metrics table is nil"
 	}
 	m^ = Metrics_Table{allocator = allocator}
-	if problem = metrics_validate(loops, buckets, name_prefix); problem != "" {
+	if loops <= 0 {
+		return "loops must be positive"
+	}
+	if problem = metrics_table_init(m, routes, buckets, name_prefix, allocator); problem != "" {
 		return problem
 	}
-	if problem = metrics_clone_labels(m, routes, name_prefix, allocator); problem != "" {
-		metrics_destroy(m)
-		return problem
-	}
-	bucket_copy, berr := make([]f64, len(buckets), allocator)
-	if berr != nil {
-		metrics_destroy(m)
-		return "out of memory"
-	}
-	copy(bucket_copy, buckets)
-	m.buckets = bucket_copy
-	m.bucket_count = len(buckets)
-	if problem = metrics_alloc_shards(m, loops, allocator); problem != "" {
+	if problem = metrics_alloc_initial_shards(m, loops, allocator); problem != "" {
 		metrics_destroy(m)
 		return problem
 	}
@@ -342,33 +403,101 @@ metrics_init :: proc(
 	return ""
 }
 
-// metrics_begin records one more request in progress on the loop's shard.
+// metrics_open_shard makes one loop's shard and adds it to the table list.
 @(private)
-metrics_begin :: proc(m: ^Metrics_Table, loop: int) {
-	if m == nil || loop < 0 || loop >= len(m.shards) {
+metrics_open_shard :: proc(m: ^Metrics_Table, allocator: mem.Allocator) -> ^Metrics_Shard {
+	if m == nil || m.req_cap <= 0 {
+		return nil
+	}
+	data_bytes := metrics_shard_bytes(m.route_slots, m.bucket_count, m.req_cap)
+	size := mem.align_forward_int(data_bytes, METRICS_SHARD_ALIGN)
+	block, err := mem.alloc_bytes(size, METRICS_SHARD_ALIGN, allocator)
+	if err != nil {
+		return nil
+	}
+	mem.zero_slice(block)
+	s := (^Metrics_Shard)(&block[0])
+	s.region = block
+	metrics_shard_setup(m, s, block)
+	sync.mutex_lock(&m.shard_mutex)
+	s.next = m.shard_head
+	m.shard_head = s
+	sync.mutex_unlock(&m.shard_mutex)
+	return s
+}
+
+@(private)
+metrics_merge_shard :: proc(m: ^Metrics_Table, dst, src: ^Metrics_Shard) {
+	metrics_add_u64(&dst.in_progress, metrics_load_u64(&src.in_progress))
+	for idx in 0 ..< m.req_cap {
+		key := metrics_load_u64(&src.req_keys[idx])
+		if key == 0 {
+			continue
+		}
+		count := metrics_load_u64(&src.req_counts[idx])
+		if count > 0 {
+			metrics_req_add_count(m, dst, key, count)
+		}
+	}
+	for i in 0 ..< m.route_slots * m.bucket_count {
+		metrics_add_u64(&dst.hist_counts[i], metrics_load_u64(&src.hist_counts[i]))
+	}
+	for i in 0 ..< m.route_slots {
+		metrics_add_u64(&dst.hist_total[i], metrics_load_u64(&src.hist_total[i]))
+		metrics_add_u64(&dst.hist_sum_ns[i], metrics_load_u64(&src.hist_sum_ns[i]))
+		metrics_add_u64(&dst.body_bytes[i], metrics_load_u64(&src.body_bytes[i]))
+	}
+}
+
+// metrics_close_shard removes a loop's shard, keeps its totals in the table and frees its block.
+@(private)
+metrics_close_shard :: proc(m: ^Metrics_Table, s: ^Metrics_Shard, allocator: mem.Allocator) {
+	if m == nil || s == nil {
 		return
 	}
-	s := m.shards[loop]
+	sync.mutex_lock(&m.shard_mutex)
+	prev: ^Metrics_Shard = nil
+	cur := m.shard_head
+	for cur != nil {
+		if cur == s {
+			if prev == nil {
+				m.shard_head = cur.next
+			} else {
+				prev.next = cur.next
+			}
+			if m.kept != nil {
+				metrics_merge_shard(m, m.kept, s)
+			}
+			break
+		}
+		prev = cur
+		cur = cur.next
+	}
+	sync.mutex_unlock(&m.shard_mutex)
+	if s.region != nil {
+		_ = mem.free_bytes(s.region, allocator)
+	}
+}
+
+@(private)
+metrics_begin_shard :: proc(s: ^Metrics_Shard) {
 	if s == nil {
 		return
 	}
 	metrics_add_u64(&s.in_progress, 1)
 }
 
-// metrics_end finishes one request on the loop's shard. route -1 means no route matched.
+// metrics_end_shard finishes one request on a shard. route -1 means no route matched.
 @(private)
-metrics_end :: proc(
+metrics_end_shard :: proc(
 	m: ^Metrics_Table,
-	loop, route: int,
+	s: ^Metrics_Shard,
+	route: int,
 	method: string,
 	status: u16,
 	duration_ns, body_bytes: i64,
 ) {
-	if m == nil || loop < 0 || loop >= len(m.shards) {
-		return
-	}
-	s := m.shards[loop]
-	if s == nil {
+	if m == nil || s == nil {
 		return
 	}
 	progress := metrics_load_u64(&s.in_progress)
@@ -404,7 +533,31 @@ metrics_end :: proc(
 	}
 }
 
-// metrics_destroy releases every slice, the copied labels and the shard block.
+// metrics_begin records one more request in progress on the loop's shard.
+@(private)
+metrics_begin :: proc(m: ^Metrics_Table, loop: int) {
+	if m == nil || loop < 0 || loop >= len(m.shards) {
+		return
+	}
+	metrics_begin_shard(m.shards[loop])
+}
+
+// metrics_end finishes one request on the loop's shard. route -1 means no route matched.
+@(private)
+metrics_end :: proc(
+	m: ^Metrics_Table,
+	loop, route: int,
+	method: string,
+	status: u16,
+	duration_ns, body_bytes: i64,
+) {
+	if m == nil || loop < 0 || loop >= len(m.shards) {
+		return
+	}
+	metrics_end_shard(m, m.shards[loop], route, method, status, duration_ns, body_bytes)
+}
+
+// metrics_destroy releases every slice, the copied labels and the shard blocks.
 @(private)
 metrics_destroy :: proc(m: ^Metrics_Table) {
 	if m == nil {
@@ -413,6 +566,17 @@ metrics_destroy :: proc(m: ^Metrics_Table) {
 	alloc := m.allocator
 	if alloc.procedure == nil {
 		alloc = context.allocator
+	}
+	sync.mutex_lock(&m.shard_mutex)
+	cur := m.shard_head
+	m.shard_head = nil
+	sync.mutex_unlock(&m.shard_mutex)
+	for s := cur; s != nil; {
+		next := s.next
+		if s.region != nil {
+			_ = mem.free_bytes(s.region, alloc)
+		}
+		s = next
 	}
 	if len(m.prefix) > 0 {
 		delete(m.prefix, alloc)
@@ -425,6 +589,9 @@ metrics_destroy :: proc(m: ^Metrics_Table) {
 	}
 	if len(m.buckets) > 0 {
 		delete(m.buckets, alloc)
+	}
+	if m.kept_block != nil {
+		_ = mem.free_bytes(m.kept_block, alloc)
 	}
 	if m.block != nil {
 		_ = mem.free_bytes(m.block, alloc)

@@ -133,7 +133,7 @@ mount_route_add :: proc(
 		group_id       = m.group_id,
 		group_mw_count = m.group_mw_count,
 		mw_ids         = ids,
-		pattern        = pattern_copy,
+		label          = Route_Pattern{pattern = pattern_copy, series = -1},
 		_mount         = true,
 	}
 	if _, aerr := append(&root.routes, record); aerr != nil {

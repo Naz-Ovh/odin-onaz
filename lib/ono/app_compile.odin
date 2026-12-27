@@ -112,8 +112,8 @@ routes_compile :: proc(root: ^App($S), routes: ^[dynamic]Route_Record(S)) -> boo
 // and builds the fallback chains.
 app_compile :: proc(a: ^App($S)) {
 	root := app_root(a)
-	if root == nil {
-		return
+	if root == nil || (root._started > 0 && root.compiled) {
+		return // Another server runs this app now and reads the compiled data.
 	}
 	chains_destroy(root, root.allocator)
 	ok := mounts_prepare(root)
@@ -146,6 +146,8 @@ app_compile :: proc(a: ^App($S)) {
 		host.router.ignore_slash = root.router.ignore_slash
 		router_compile(&host.router)
 	}
+	ok = url_rules_compile(root) && ok
+	ok = loop_parts_compile(root) && ok
 	ok = openapi_compile(root) && ok
 	root.compile_failed = !ok
 	root.compiled = true

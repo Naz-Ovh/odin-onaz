@@ -12,8 +12,9 @@ PREP_BLOCK_BYTES :: 64 * 1024
 // The allocator is an arena that lives as long as the app, so a prepare procedure never frees.
 // Settings may point into the stack of the caller, so it copies each slice and text that it keeps.
 Prepare_Env :: struct {
-	allocator: mem.Allocator,
-	options:   ^App_Options,
+	allocator:  mem.Allocator,
+	options:    ^App_Options,
+	loop_parts: ^[dynamic]Loop_Part_Entry,
 }
 
 // Prepared is what a prepare procedure returns: its data, or a problem in plain words.
@@ -75,7 +76,12 @@ prepare_env :: proc(root: ^App($S)) -> (env: Prepare_Env, ok: bool) {
 		}
 		root._prep_ready = true
 	}
-	return Prepare_Env{allocator = vmem.arena_allocator(&root._prep), options = &root.options}, true
+	env = Prepare_Env{
+		allocator = vmem.arena_allocator(&root._prep),
+		options = &root.options,
+		loop_parts = &root._loop_parts,
+	}
+	return env, true
 }
 
 // clone_texts copies a list of texts, so that settings may come from the stack of the caller.
@@ -101,7 +107,7 @@ clone_texts :: proc(list: []string, allocator: mem.Allocator) -> (copied: []stri
 options_prepare :: proc(root: ^App($S)) {
 	root._env.proxy_header = DEFAULT_PROXY_HEADER
 	o := &root.options
-	if len(o.trusted_proxies) == 0 && len(o.proxy_header) == 0 && len(o.cors.allow_origins) == 0 {
+	if len(o.trusted_proxies) == 0 && len(o.proxy_header) == 0 && len(o.cors.allow_origins) == 0 && len(o.method_override) == 0 {
 		return
 	}
 	env, ok := prepare_env(root)
@@ -111,11 +117,12 @@ options_prepare :: proc(root: ^App($S)) {
 	proxies, ok_proxies := clone_texts(o.trusted_proxies, env.allocator)
 	origins, ok_origins := clone_texts(o.cors.allow_origins, env.allocator)
 	header, err := strings.clone(o.proxy_header, env.allocator)
-	if !ok_proxies || !ok_origins || err != nil {
+	override, oerr := strings.clone(o.method_override, env.allocator)
+	if !ok_proxies || !ok_origins || err != nil || oerr != nil {
 		app_note(root, "App_Options", "lists", "out of memory")
 		return
 	}
-	o.trusted_proxies, o.cors.allow_origins, o.proxy_header = proxies, origins, header
+	o.trusted_proxies, o.cors.allow_origins, o.proxy_header, o.method_override = proxies, origins, header, override
 	problem: string
 	if root._env, problem = env_prepare(root.options, env.allocator); len(problem) > 0 {
 		app_note(root, "App_Options", "trusted_proxies and proxy_header", problem)

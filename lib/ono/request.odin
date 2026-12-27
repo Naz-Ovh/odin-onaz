@@ -29,7 +29,7 @@ route_pattern :: proc(r: ^Request) -> string {
 	if r == nil || r._pattern == nil {
 		return ""
 	}
-	return r._pattern^
+	return r._pattern.pattern
 }
 
 // resp_headers returns the headers that were set so far. The slice is only good until the next header call.

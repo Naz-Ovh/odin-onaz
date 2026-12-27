@@ -117,13 +117,15 @@ Request :: struct {
 	_hooks:        ^Hook_Node, // on_answer and on_finish; nil until one is set.
 	_values:       ^Value_Node, // set_value; nil until a value is set.
 	_env:          ^Request_Env,
-	_pattern:      ^string, // The pattern of the matched route, or nil.
 	_language:     ^Language_Data, // The language middleware selection, or nil when it did not run.
 	_language_index: int, // The selected index in _language.supported.
-	_full_path:    string, // The path as the client sent it; set inside a mounted app.
+	_full_path:    string, // The path as the client sent it, before a rewrite and with the prefix of a mount.
+	_pattern:      ^Route_Pattern, // The matched route, or nil.
 	_allow:        string,
 	_stream_open:  bool,
 	_stream_state: Stream_State,
+	_loops:        ^Loop_Run, // The per-loop state of middleware; nil outside a server.
+	_request_id:   string,
 }
 
 // Stream_State is what on_finish reports for an answer that was streamed.
@@ -175,6 +177,13 @@ Mw_Item :: struct($State: typeid) {
 	entries: []Chain_Entry(State),
 }
 
+// Route_Pattern is the label of a route: its full pattern, with the prefix of its groups, and its
+// place in the list of all patterns, set at startup when a middleware asked for that list.
+Route_Pattern :: struct {
+	pattern: string,
+	series:  int,
+}
+
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
 	run:            proc(c: ^Ctx(State), data: rawptr) -> Res, // A mounted route runs this instead of handler.
@@ -183,7 +192,7 @@ Route_Record :: struct($State: typeid) {
 	group_mw_count: int,
 	mw_ids:         [dynamic]int,
 	chain:          []Chain_Entry(State),
-	pattern:        string, // The full pattern, with the prefix of its groups.
+	using label:    Route_Pattern,
 	_mount:         bool, // Made by app_compile for a mount; removed before the next compile.
 }
 
@@ -231,6 +240,14 @@ Trailing_Slash :: enum u8 {
 	Ignore,
 }
 
+// Redirect_Slash picks the canonical trailing slash that gets a redirect when the other form
+// of the path has a route and this one has none.
+Redirect_Slash :: enum u8 {
+	Off,
+	Remove,
+	Add,
+}
+
 // App_Options configures the embedded HTTP server and built-in middlewares.
 // Zero values select the package defaults.
 // trusted_proxies lists the peers whose proxy_header is believed: addresses and ranges such as
@@ -246,6 +263,8 @@ App_Options :: struct {
 	cors:                   Cors_Config,
 	zstd:                   Zstd_Config,
 	trailing_slash:         Trailing_Slash,
+	redirect_slash:         Redirect_Slash,
+	method_override:        string,
 	trusted_proxies:        []string,
 	proxy_header:           string,
 }
@@ -275,11 +294,19 @@ App :: struct($State: typeid) {
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
 	_error_len:                 int,
 	compiled:                   bool,
-	_started:                   bool, // start was called: registration is refused and noted for app_error.
+	_started:                   int, // How many servers run it: registration is refused and noted for app_error.
 	compile_failed:             bool, // A chain of app_compile could not be allocated.
 	_prep:                      vmem.Arena, // Everything that the prepare procedures made.
 	_prep_ready:                bool,
 	_env:                       Request_Env,
+	_loop_parts:                [dynamic]Loop_Part_Entry, // The per-loop parts of this app's own middleware.
+	_loop_tree:                 [dynamic]Loop_Part_Entry, // The same with all mounted apps, made by app_compile.
+	_url_rules_active:          bool,
+	_url_redirect_router:       Router,
+	_url_redirect_targets:      [dynamic]string,
+	_url_redirect_statuses:     [dynamic]u16,
+	_url_rewrite_router:        Router,
+	_url_rewrite_targets:       [dynamic]string,
 	_root:                      ^App(State),
 	prefix:                     string,
 	_group_id:                  int,

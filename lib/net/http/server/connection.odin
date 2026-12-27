@@ -58,6 +58,8 @@ Conn_State :: struct {
 	shutdown_started:  bool,
 	shutdown_pending:  bool,
 	draining:          bool, // The server drains: every request that starts here ends the connection.
+	peer_addr:         [16]u8,
+	peer_kind:         Peer_Cache_Kind,
 }
 
 @(private)
@@ -300,6 +302,7 @@ conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
 	c.server = srv
 	c.sock = s
 	c.list_index = -1
+	c.peer_kind = .Unknown
 	if !add_conn(srv, c) {
 		loop.close(l, s)
 		return

@@ -3,7 +3,7 @@ package ono
 import "core:net"
 import "core:strconv"
 import "core:mem"
-import "onaz:net/loop"
+import server "onaz:net/http/server"
 
 // DEFAULT_PROXY_HEADER is the header that names the client when App_Options.proxy_header is empty.
 DEFAULT_PROXY_HEADER :: "X-Forwarded-For"
@@ -238,7 +238,7 @@ client_address :: proc(r: ^Request) -> (net.Address, bool) {
 	if r == nil || r.raw_server == nil || r._env == nil {
 		return nil, false
 	}
-	peer, unix, err := loop.peer_address(&r.raw_server.lp, r.raw_resp.sock)
+	peer, unix, err := server.response_peer_address(r.raw_resp)
 	if err != .None {
 		return nil, false
 	}

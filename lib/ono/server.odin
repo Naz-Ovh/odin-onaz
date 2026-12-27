@@ -36,6 +36,7 @@ Loop_Worker :: struct($State: typeid) {
 	ended:        ^sync.Sema,
 	ready:        int,
 	running:      int,
+	loop_run:     Loop_Run,
 	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
 }
 
@@ -97,6 +98,18 @@ dispatch_request :: proc (
 	// The big arrays of the context (params, headers) are not cleared: only what was written is read.
 	ctx: Ctx(S) = ---
 	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	method := method
+	path := path
+	client_path := path
+	if root._url_rules_active {
+		begun := url_rules_begin(root, method, path, query, headers, w.arena_alloc)
+		method = begun.method
+		path = begun.path
+		if begun.redirect != nil {
+			url_redirect_dispatch(w, req, begun.redirect, method, path, client_path, query, headers, body_data)
+			return
+		}
+	}
 	routes := &root.routes
 	host_view := 0
 	mres: Router_Result
@@ -107,12 +120,12 @@ dispatch_request :: proc (
 	}
 	chain: []Chain_Entry(S) = nil
 	allow := ""
-	pattern: ^string = nil
+	pattern: ^Route_Pattern = nil
 	switch mres.status {
 	case .Found:
 		if mres.route_index >= 0 && mres.route_index < len(routes) {
 			chain = routes[mres.route_index].chain
-			pattern = &routes[mres.route_index].pattern
+			pattern = &routes[mres.route_index].label
 		} else {
 			chain = root.not_found_chain
 		}
@@ -131,16 +144,15 @@ dispatch_request :: proc (
 				chain = group_chain
 			}
 		}
+		if root.options.redirect_slash != .Off {
+			if red := url_rules_slash_redirect(root, method, path, query, headers, w.arena_alloc); red != nil {
+				url_redirect_dispatch(w, req, red, method, path, client_path, query, headers, body_data)
+				return
+			}
+		}
 	}
-	ctx.method, ctx.path, ctx.query = method, path, query
-	ctx.body, ctx.req_headers, ctx.param_count = body_data, headers, mres.param_count
-	ctx.arena, ctx.raw_resp, ctx.raw_server = w.arena_alloc, req.resp, req.server
-	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
-	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, pattern
-	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, allow, false, {}
-	ctx._full_path, ctx._url_prefix = "", ""
-	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, chain, 0, nil
-	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
+	ctx_begin(&ctx, w, req, method, path, client_path, query, headers, body_data)
+	ctx.param_count, ctx._pattern, ctx._allow, ctx._chain = mres.param_count, pattern, allow, chain
 	res := next(&ctx)
 	if e, is_err := res.(Http_Error); is_err && root.error_handler != nil {
 		res = root.error_handler(&ctx, e)
@@ -150,6 +162,28 @@ dispatch_request :: proc (
 		return
 	}
 	flush_with_hooks(&ctx, &res)
+}
+
+// ctx_begin sets every field of a new context that is read before a handler or middleware writes it.
+@(private)
+ctx_begin :: #force_inline proc(
+	ctx: ^Ctx($S),
+	w: ^Loop_Worker(S),
+	req: ^server.Request,
+	method, path, client_path, query: string,
+	headers: []parse.Header,
+	body: []u8,
+) {
+	root := w.app
+	ctx.method, ctx.path, ctx._full_path, ctx.query = method, path, client_path, query
+	ctx.body, ctx.req_headers, ctx.param_count = body, headers, 0
+	ctx.arena, ctx.raw_resp, ctx.raw_server = w.arena_alloc, req.resp, req.server
+	ctx.stream_active, ctx.resp_hdr_len, ctx._more_headers = false, 0, nil
+	ctx._hooks, ctx._values, ctx._env, ctx._pattern = nil, nil, &root._env, nil
+	ctx._language, ctx._allow, ctx._stream_open, ctx._stream_state = nil, "", false, {}
+	ctx._loops, ctx._request_id, ctx._url_prefix = &w.loop_run, "", ""
+	ctx.app, ctx._root, ctx._chain, ctx._cursor, ctx._frame = &root.state, root, nil, 0, nil
+	ctx._sse_buf, ctx.jwt_claims, ctx.jwt_header, ctx.jwt_payload, ctx.jwt_verified = {}, {}, {}, nil, false
 }
 
 // flush_with_hooks sends the final answer between the answer hooks and the finish hooks. An Http_Error
@@ -224,6 +258,7 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 @(private)
 worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 	worker_sweep_pool(w)
+	mw_loop_run_sweep(&w.loop_run)
 	if !w.dispatched && w.arena.curr_block != nil && w.arena.curr_block.committed > ARENA_KEEP_BYTES {
 		vmem.arena_destroy(&w.arena)
 		// A failed init leaves an empty arena, which takes a block at its next checked allocation.
@@ -235,14 +270,21 @@ worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 
 @(private)
 worker_run :: proc(w: ^Loop_Worker($S)) {
+	if !mw_loop_run_init(&w.loop_run, w.app._loop_tree[:], w.allocator) {
+		w.err = .Allocation
+		sync.atomic_store(&w.ready, 1)
+		return
+	}
 	perr: mem.Allocator_Error
 	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
 	if perr != nil {
+		mw_loop_run_destroy(&w.loop_run)
 		w.err = .Allocation
 		sync.atomic_store(&w.ready, 1)
 		return
 	}
 	if aerr := vmem.arena_init_growing(&w.arena); aerr != .None {
+		mw_loop_run_destroy(&w.loop_run)
 		w.err = .Allocation
 		sync.atomic_store(&w.ready, 1)
 		return
@@ -315,6 +357,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		if w.server.initialized {
 			server.server_destroy(&w.server)
 		}
+		mw_loop_run_destroy(&w.loop_run)
 		worker_cleanup_pool(w)
 		if w.arena_ready {
 			vmem.arena_destroy(&w.arena)
@@ -337,6 +380,7 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 	if w.server.initialized {
 		server.server_destroy(&w.server)
 	}
+	mw_loop_run_destroy(&w.loop_run)
 	worker_cleanup_pool(w)
 	if w.arena_ready {
 		vmem.arena_destroy(&w.arena)
@@ -522,7 +566,7 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	if allocator.procedure == nil {
 		allocator = context.allocator
 	}
-	mount_mark_started(root, true)
+	mount_mark_started(root, 1)
 	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
@@ -584,7 +628,7 @@ stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
 		free(rs.unix, rs.allocator)
 	}
 	if rs.app != nil {
-		mount_mark_started(rs.app, false)
+		mount_mark_started(rs.app, -1)
 	}
 	delete(rs.workers, rs.allocator)
 	delete(rs.threads, rs.allocator)

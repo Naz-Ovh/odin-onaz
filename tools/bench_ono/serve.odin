@@ -122,6 +122,11 @@ pass_through :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
 	return ono.next(c)
 }
 
+// discard_log is the access log output in the mw-access-log case: measuring, not printing.
+discard_log :: proc(lines: []u8) {
+	_ = lines
+}
+
 // STATIC_HEADER_LINES are the six fixed headers of the static-headers case.
 STATIC_HEADER_LINES :: [6][2]string{
 	{"X-Content-Type-Options", "nosniff"},
@@ -276,6 +281,18 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 		ono.get(&app, "/page", ono_render_page)
 	case .Mw_Language:
 		ono.use(&app, ono.Language_Config{supported = language_supported[:]})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Request_Id:
+		ono.use(&app, ono.Request_Id_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Access_Log:
+		ono.use(&app, ono.Access_Log_Config{output = discard_log})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Metrics:
+		ono.use(&app, ono.Metrics_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Etag:
+		ono.use(&app, ono.Etag_Config{})
 		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false

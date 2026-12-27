@@ -23,7 +23,9 @@ Mount_Record :: struct($State: typeid) {
 	fallback_run:   proc(c: ^Ctx(State), data: rawptr) -> Res,
 	compile:        proc(root: ^App(State), m: ^Mount_Record(State), alloc: mem.Allocator) -> bool,
 	reaches:        proc(sub_raw, target: rawptr) -> bool,
-	mark_started:   proc(sub_raw: rawptr, started: bool),
+	mark_started:   proc(sub_raw: rawptr, change: int),
+	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
+	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
 	arena:          vmem.Arena, // The bridge data of this mount; freed at the next compile and app_destroy.
 	arena_ready:    bool,
 }
@@ -81,7 +83,7 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 		app_note(root, "mount", prefix, "the inner app is nil")
 		return false
 	}
-	if sub_root._started {
+	if sub_root._started > 0 {
 		app_note(root, "mount", prefix, "the inner app is already started")
 		return false
 	}
@@ -154,14 +156,14 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 		}
 		return false
 	}
-	m.mark_started = proc(sub_raw: rawptr, started: bool) {
-		s := (^App(T))(sub_raw)
-		s._started = started
-		for &inner in s.mounts {
-			if inner.mark_started != nil {
-				inner.mark_started(inner.sub_addr, started)
-			}
-		}
+	m.mark_started = proc(sub_raw: rawptr, change: int) {
+		mount_mark_started((^App(T))(sub_raw), change)
+	}
+	m.loop_tree = proc(sub_raw: rawptr) -> []Loop_Part_Entry {
+		return (^App(T))(sub_raw)._loop_tree[:]
+	}
+	m.label_parts = proc(sub_raw: rawptr, patterns: []string) -> string {
+		return loop_parts_label((^App(T))(sub_raw), patterns)
 	}
 	if _, err := append(&root.mounts, m); err != nil {
 		app_note(root, "mount", prefix_copy, "out of memory")
@@ -250,13 +252,13 @@ mount_prefix_check :: proc(root: ^App($S), prefix: string) -> (segs: int, ok: bo
 	return segs, true
 }
 
-// mount_mark_started marks the app and all mounted inner apps as started or stopped.
+// mount_mark_started counts one server more (1) or less (-1) for the app and all mounted inner apps.
 @(private)
-mount_mark_started :: proc(root: ^App($S), started: bool) {
-	root._started = started
+mount_mark_started :: proc(root: ^App($S), change: int) {
+	root._started += change
 	for &m in root.mounts {
 		if m.mark_started != nil {
-			m.mark_started(m.sub_addr, started)
+			m.mark_started(m.sub_addr, change)
 		}
 	}
 }

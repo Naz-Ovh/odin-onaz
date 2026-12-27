@@ -80,9 +80,13 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | Middleware | Settings | Effect |
 | --- | --- | --- |
 | `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
+| Access log | `Access_Log_Config` | Text or JSON lines from one buffer per loop, written when full, every 4 seconds and on stop. |
 | CSRF | `Csrf_Config` | Refuses a browser request with an unsafe method from a foreign site with 403. |
+| ETag | `Etag_Config` | `ETag`, and 304 for `If-None-Match`, for GET and HEAD answers with status 200. |
 | IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
+| Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
+| Request ID | `Request_Id_Config` | An ID for each request, in the answer and from `request_id(r)`. |
 | `timing` | `Timing_Config` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `zstd` | `Zstd_Config` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -288,6 +292,78 @@ Deny entries take precedence over allow entries.
 
 ```odin
 ono.use(&app, ono.Ip_Filter_Config{allow = []string{"192.0.2.0/24", "2001:db8::/32"}})
+```
+
+### Request ID
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `header` | `"X-Request-Id"` | Request and response header name. |
+| `trust_incoming` | `false` | Accept an incoming ID of 1 to 128 bytes of `[A-Za-z0-9._-]`. |
+| `generate` | nil | `proc(r: ^Request, buf: []u8) -> string`; nil uses 32 lower-case hex digits. |
+| `skip` | nil | Leave the request untouched when it returns true. |
+
+```odin
+ono.use(&app, ono.Request_Id_Config{trust_incoming = true})
+// in a handler: id := ono.request_id(c)
+```
+
+### Access log
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `format` | `.Text` | `.Text` key=value lines, or `.Json` objects. |
+| `fields` | seven common fields | Bit set of `.Time`, `.Method`, `.Path`, `.Query`, `.Status`, `.Bytes`, `.Duration`, `.Address`, `.User_Agent`, `.Referer`, `.Request_Id`, `.Route`. |
+| `only_slow_ms` | 0 | Keep requests at least this many milliseconds; 0 keeps all. |
+| `only_failed` | `false` | Keep requests with status 400 or more. |
+| `output` | standard output | `proc(lines: []u8)` called with complete lines. |
+| `skip` | nil | Leave the request unlogged when it returns true. |
+
+```odin
+ono.use(&app, ono.Access_Log_Config{
+	format = .Json,
+	fields = ono.ACCESS_LOG_DEFAULT_FIELDS,
+	only_failed = true,
+	output = my_log_writer,
+})
+```
+
+Each loop has its own fixed buffer. Full buffers are written in one call; what waits
+is written at the loop's 4 s sweep and when the server stops. The path is the one the
+client asked for, also after a rewrite.
+
+### Metrics
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `path` | `"/metrics"` | GET path that serves the Prometheus text 0.0.4 output. |
+| `name_prefix` | `""` | Prefix for every metric name. |
+| `buckets` | standard ladder | Increasing histogram upper bounds in seconds. |
+| `allow` | loopback and Unix | Addresses or networks that may read the endpoint; `"unix"` allows Unix sockets. |
+| `skip` | nil | Leave the request uncounted when it returns true. |
+
+```odin
+ono.use(&app, ono.Metrics_Config{name_prefix = "app_"})
+// scrape GET /metrics from a local client
+```
+
+Each loop counts in its own shard; scraping sums all loops of all running servers of
+the app, and a stopped server keeps its totals in a kept total. Labels use the route
+pattern, so a path parameter never grows the number of series.
+
+### ETag
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `weak` | `false` | Write `W/"..."` tags instead of strong tags. |
+| `hash` | XXH3-64 | `proc(data: []u8) -> u64` for the body tag. |
+| `max_bytes` | 1 MiB | Bodies larger than this get no tag. |
+| `skip` | nil | Leave the answer without an ETag when it returns true. |
+
+```odin
+ono.use(&app, ono.Etag_Config{})
+// GET and HEAD 200 answers get ETag and answer If-None-Match with 304.
+// A HEAD answer with an empty body gets no tag.
 ```
 
 ### Modular routes
@@ -670,6 +746,8 @@ main :: proc() {
 - `stop(&rs)` signals every loop, joins worker threads, and releases loop
   arenas, pooled pending requests, servers and slices. It cuts every
   connection at once; `shutdown` (below) lets running requests finish first.
+  One app may run several servers at once, such as TCP and Unix. Each loop owns
+  its middleware state, and the metrics page adds up all of them.
 - `listen` is the blocking convenience wrapper. It returns when any loop ends,
   stops the others, and gives `.None` after a normal stop or the error of the
   loop that failed. `server_error(&rs)` reports the first loop error of a
@@ -728,6 +806,24 @@ ono.get(&app, "/users/:id", show_user, name = "user")     // A name for url_for.
 - A registration that cannot work (bad pattern or rule, nil handler, a name used twice,
   more than 24 custom methods, more than `MAX_PARAMS` values with a host) is kept for
   `app_error(&app)`, and `start` returns `.Invalid`.
+
+### URL rules
+
+URL rules run before the route lookup, so they are not middleware. They use the same
+router patterns and captures as routes; a redirect keeps the query and its target is
+always a local path without backslashes or line breaks. Redirect status is 301, 302,
+303, 307 or 308. A target placeholder must name a parameter of the pattern, and a
+rewrite target has no query. Redirects still run global middleware.
+
+```odin
+ono.redirect_rule(&app, "/old/:id", "/new/:id", 301)
+ono.rewrite_rule(&app, "/v1/*", "/api/v1/*")
+
+app := ono.app_init(App_State, App_State{}, ono.App_Options{
+	redirect_slash = .Remove, // 301 for GET/HEAD, 308 for other methods
+	method_override = "X-HTTP-Method-Override", // POST to PUT, PATCH or DELETE only
+})
+```
 
 ### Graceful stop
 
@@ -908,10 +1004,13 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | The old `cors_middleware`, `timing_middleware` and `zstd_middleware` procedures. |
 | `mw_registry.odin`, `mw_prepare.odin`, `mw_compose.odin` | The `Middleware` union and its one `switch`; prepare once at startup; `every`, `except` and `some`. |
-| `mw_cors.odin`, `mw_csrf.odin`, `mw_ip_filter.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
+| `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
+| `mw_access_log.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_metrics.odin`, `mw_request_id.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
 | `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
 | `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing and Zstd. |
 | `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
+| `url_rules.odin` | Redirect, rewrite, trailing-slash and method-override rules before route lookup. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
 | `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |

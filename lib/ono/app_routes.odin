@@ -165,7 +165,7 @@ route_add :: proc (
 	if cerr != nil {
 		app_note_pattern(root, "route", label, final_pattern, .Out_Of_Memory)
 	}
-	record.pattern = pattern_copy
+	record.label = Route_Pattern{pattern = pattern_copy, series = -1}
 	mw_register_all(root, &record.mw_ids, mws)
 	append(routes, record)
 	root.compiled = false

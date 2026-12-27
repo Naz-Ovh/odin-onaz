@@ -20,7 +20,7 @@ app_writable :: proc(root: ^App($S), what, subject: string) -> bool {
 	if root == nil {
 		return false
 	}
-	if root._started {
+	if root._started > 0 {
 		app_note(root, what, subject, "the app is already started")
 		return false
 	}
@@ -41,6 +41,11 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a.mw_items = make([dynamic]Mw_Item(State), 0, 4, allocator)
 	a.global_ids = make([dynamic]int, 0, 4, allocator)
 	a.mounts = make([dynamic]Mount_Record(State), 0, 0, allocator)
+	a._loop_parts = make([dynamic]Loop_Part_Entry, 0, 0, allocator)
+	a._loop_tree = make([dynamic]Loop_Part_Entry, 0, 0, allocator)
+	a._url_redirect_targets = make([dynamic]string, 0, 0, allocator)
+	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
+	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
 	options_prepare(&a)
 	return a
 }
@@ -86,6 +91,9 @@ app_destroy :: proc(a: ^App($State)) {
 		delete(named.pattern, alloc)
 	}
 	delete(a.named)
+	delete(a._loop_parts)
+	delete(a._loop_tree)
+	url_rules_destroy(a, alloc)
 	router_destroy(&a.router)
 	a^ = {}
 }
