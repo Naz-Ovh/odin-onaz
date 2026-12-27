@@ -121,6 +121,7 @@ span_str :: proc(blob: []u8, sp: Span) -> string {
 	return string(blob[sp.off:sp.off + sp.len])
 }
 
+// Internal: starts the document head blob and name spans of h in alloc.
 head_init :: proc(h: ^Doc_Head, alloc: mem.Allocator) {
 	h.blob = make([dynamic]u8, 0, 0, alloc)
 	h.names = make([dynamic]Span, 0, 0, alloc)
@@ -141,6 +142,7 @@ put_chr :: proc(out: ^[dynamic]u8, c: u8, ok: ^bool) {
 	}
 }
 
+// Internal: frees the document head blob and name spans of h.
 head_destroy :: proc(h: ^Doc_Head) {
 	delete(h.blob)
 	delete(h.names)

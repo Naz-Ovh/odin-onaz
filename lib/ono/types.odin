@@ -12,6 +12,7 @@ import server "onaz:net/http/server"
 import "onaz:net/loop"
 import work_pool "onaz:task/work_pool"
 import ono_upload "onaz:ono/upload"
+// Empty is the state type of an app that keeps no state.
 Empty :: struct {}
 
 Http_Error :: ono_request.Http_Error
@@ -140,6 +141,7 @@ Mw_Item :: struct($State: typeid) {
 // place in the list of all patterns, set at startup when a middleware asked for that list.
 Route_Pattern :: ono_request.Route_Pattern
 
+// Internal: one registered route, with its handler, middleware ids and compiled chain.
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
 	blocking:       bool, // The handler runs on a blocking thread.
@@ -157,6 +159,7 @@ Route_Record :: struct($State: typeid) {
 	_body_plan:     Body_Limit_Plan, // Body limit of its chain and mounted inner routes.
 }
 
+// Internal: one route group, with its prefix and middleware ids.
 Group_Record :: struct($State: typeid) {
 	prefix: string,
 	mw_ids: [dynamic]int,
@@ -215,31 +218,30 @@ Redirect_Slash :: enum u8 {
 	Add,
 }
 
-// App_Options configures the embedded HTTP server and built-in middlewares.
-// Zero values select the package defaults.
-// trusted_proxies lists the peers whose proxy_header is believed: addresses and ranges such as
-// `10.0.0.0/8` or `::1`, and `unix` for a Unix socket peer. proxy_header is X-Forwarded-For by default.
+// App_Options configures the embedded HTTP server and the built-in cors and zstd constants.
+// Zero values select the package defaults. The lists are copied at app_init, so they may be
+// on the stack of the caller. A wrong value is noted for app_error; start then returns .Invalid.
 App_Options :: struct {
-	capacity:               int,
-	max_backpressure:       int,
-	max_head_bytes:         int,
-	max_body_bytes:         u64,
-	max_pending_bytes:      int,
-	idle_timeout_seconds:   int,
-	header_timeout_seconds: int,
-	body_timeout_seconds:   int,
-	late_timeout_seconds:   int,
-	max_late:               int,
+	capacity:               int, // Connections per loop. 0 = 4096.
+	max_backpressure:       int, // Unsent bytes held per connection, in bytes. 0 = 32 KiB.
+	max_head_bytes:         int, // Largest request head, in bytes. 0 = 16 KiB.
+	max_body_bytes:         u64, // Largest request body, in bytes. 0 = 16 MiB.
+	max_pending_bytes:      int, // Body bytes held for one connection, in bytes. 0 = 64 KiB.
+	idle_timeout_seconds:   int, // Idle connection time, in seconds. 0 = 30; a negative value turns it off.
+	header_timeout_seconds: int, // Time for a request head, in seconds. 0 = 10; a negative value turns it off.
+	body_timeout_seconds:   int, // Time without body bytes, in seconds. 0 = 60; a negative value turns it off.
+	late_timeout_seconds:   int, // Time a late answer may wait, in seconds. 0 = 30.
+	max_late:               int, // Waiting late answers per loop. 0 = 10,000.
 	blocking_threads:       int, // Most blocking handler threads. 0 uses the pool default.
 	blocking_waiting:       int, // Most blocking requests waiting for a thread. 0 uses the pool default.
-	max_file_uploads:       int, // Most post_files uploads running at once. 0 uses 1024.
-	cors:                   middleware.Cors,
-	zstd:                   middleware.Zstd,
-	trailing_slash:         Trailing_Slash,
-	redirect_slash:         Redirect_Slash,
-	method_override:        string,
-	trusted_proxies:        []string,
-	proxy_header:           string,
+	max_file_uploads:       int, // Most post_files uploads running at once. 0 = 1024.
+	cors:                   middleware.Cors, // Settings for middleware.cors. Empty allows every origin.
+	zstd:                   middleware.Zstd, // Settings for middleware.zstd. Empty compresses from 256 bytes.
+	trailing_slash:         Trailing_Slash, // Strict (0) keeps /users and /users/ apart. Ignore answers both.
+	redirect_slash:         Redirect_Slash, // Off (0) never redirects for a slash. Remove or Add picks the canonical form.
+	method_override:        string, // Header name that re-reads a POST as PUT, PATCH or DELETE. Empty turns it off.
+	trusted_proxies:        []string, // Peers whose proxy_header is believed: addresses, networks like 10.0.0.0/8, or "unix". Empty trusts none.
+	proxy_header:           string, // Header with the forwarded address. Empty is "X-Forwarded-For".
 }
 
 // Block_Pool_State is where the lazy blocking pool of an app is in its start.

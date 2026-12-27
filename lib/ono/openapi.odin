@@ -16,6 +16,8 @@ Openapi_Info :: oa_core.Openapi_Info
 // openapi serves the OpenAPI 3.1 document at path with GET. The document is built once when the app
 // starts (app_compile), kept in memory and sent with an ETag, so it costs other requests nothing.
 // It is made from the routes and from the text given to `describe`. mws run before the document is sent.
+// Fails: false for a nil app, a bad or parameterized path, a second call, bad info, or after start.
+// Memory: path and info texts are copied into the app. See: describe, openapi_json
 openapi :: proc(a: ^App($S), path: string, info: Openapi_Info, mws: ..Middleware(S)) -> bool {
 	root := app_root(a)
 	if root == nil || a._bad {
@@ -174,6 +176,7 @@ openapi_answer :: proc(c: ^Ctx($S)) -> Res {
 // is joined with the prefix as for the route. A problem (an unknown method or pattern, a route
 // described twice, an id used twice, a param that the pattern has not) is noted for app_error.
 // All text and rules are copied, so the rules may live on the stack. A route that does not exist is found at start.
+// Fails: false for a nil app, a host view, or after start. See: openapi, Route_Doc
 describe :: proc(a: ^App($S), method, pattern: string, doc: Route_Doc) -> bool {
 	root := app_root(a)
 	if root == nil || a._bad {

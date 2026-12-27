@@ -44,8 +44,10 @@ value_find :: proc "contextless" (head: ^Value_Node, id: typeid) -> (data: rawpt
 	return nil, false
 }
 
-// set_value stores a copy of value for this request. It returns false if a value of this type is
-// already set (the first one stays) or if the request arena has no memory.
+// set_value stores a copy of value for this request, under its type. One value per type.
+// Fails: false for a nil request, a value of the type already set (the first stays), or no arena memory.
+// Memory: the copy lives in the request arena until the answer is sent. value itself is copied.
+// See: value
 set_value :: proc(r: ^Request, value: $T) -> bool {
 	if r == nil {
 		return false
@@ -59,7 +61,9 @@ set_value :: proc(r: ^Request, value: $T) -> bool {
 	return ok
 }
 
-// value returns the value of type T that set_value stored for this request, or false if there is none.
+// value returns the value of type T that set_value stored for this request, or false if none.
+// Memory: a copy of the stored value. It lives until the answer is sent.
+// See: set_value
 value :: proc(r: ^Request, $T: typeid) -> (result: T, ok: bool) {
 	if r == nil {
 		return {}, false

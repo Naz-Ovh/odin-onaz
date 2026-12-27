@@ -44,6 +44,7 @@ Shard :: struct {
 	body_bytes:  []u64, // route_slots
 }
 
+// Internal: the shared metrics table: per-route counters, shards and kept totals of stopped servers.
 Table :: struct {
 	allocator:    mem.Allocator,
 	prefix:       string,
@@ -196,6 +197,7 @@ shard_bytes :: proc(slots, bucket_count, req_cap: int) -> int {
 	return off
 }
 
+// Internal: checks loops, buckets and the name prefix. "" means valid, else the problem text.
 validate :: proc(loops: int, buckets: []f64, name_prefix: string) -> string {
 	if loops <= 0 {
 		return "loops must be positive"
@@ -473,6 +475,7 @@ close_shard :: proc(m: ^Table, s: ^Shard, allocator: mem.Allocator) {
 	}
 }
 
+// Internal: counts one request as in progress on s.
 begin_shard :: #force_inline proc(s: ^Shard) {
 	if s == nil {
 		return

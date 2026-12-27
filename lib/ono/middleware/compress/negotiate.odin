@@ -6,6 +6,7 @@ import "core:strings"
 // Accept-Encoding negotiation for the compression middleware. It reads q values, `*`, and the
 // server order of the configured encodings for ties.
 
+// Internal: the parsed Accept-Encoding offers and their quality values.
 Accept :: struct {
 	has_zstd:  bool,
 	has_gzip:  bool,

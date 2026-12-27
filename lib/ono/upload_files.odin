@@ -4,25 +4,24 @@ import "base:runtime"
 import "core:strings"
 import ono_upload "onaz:ono/upload"
 
-// Save_Options chooses where post_files puts files and which uploads it refuses.
+// Save_Options chooses where post_files puts files and which uploads it refuses. They are copied at registration.
 Save_Options :: struct {
-	folder:          string, // Folder that must already exist.
-	max_file_bytes:  u64, // Per file limit. Zero uses the default in the README.
-	max_total_bytes: u64, // All files together. Zero uses the default in the README.
-	max_files:       int, // Most files per request. Zero uses the default in the README.
-	types:           []string, // Allowed content types, also "image/*". Empty allows all.
-	name:            proc(r: ^Request, given: string, buf: []u8) -> string, // Final file name. Nil gives a random name.
+	folder:          string, // Folder for the files. It must exist when the route is registered. Required.
+	max_file_bytes:  u64, // Largest single file, in bytes. 0 = 100 MiB. Over the limit: 413.
+	max_total_bytes: u64, // All files of one request together, in bytes. 0 = 100 MiB. Over: 413.
+	max_files:       int, // Most files per request. 0 = 100. Over: 413.
+	types:           []string, // Allowed content types, such as "text/plain" or "image/*". Empty allows all. Wrong type: 415.
+	name:            proc(r: ^Request, given: string, buf: []u8) -> string, // Final file name from request and given name. Nil gives a random 32-hex-digit name.
 }
 
 // Saved_File describes one file that post_files saved for its handler.
-// given_name is the file name exactly as the client sent it: untrusted text
-// that must never be used as a path. Use path for the saved file instead.
+// Memory: the texts live until the answer is sent; path names a file that stays on disk.
 Saved_File :: struct {
-	field:        string,
-	given_name:   string,
-	path:         string,
-	content_type: string,
-	bytes:        u64,
+	field:        string, // Form field the file arrived under.
+	given_name:   string, // Client-sent file name exactly. Untrusted: never use it as a path. Use path.
+	path:         string, // Path of the saved file under Save_Options.folder. Use this one.
+	content_type: string, // Part Content-Type as sent. Empty when the part had none.
+	bytes:        u64, // File size in bytes.
 }
 
 // FILES_DEFAULT_FILE_BYTES is the per file limit when Save_Options leaves it zero.
@@ -76,7 +75,11 @@ files_options_check :: proc(root: ^App($S)) {
 	}
 }
 
-// post_files registers a POST route that streams multipart files straight to disk.
+// post_files registers a POST route that streams multipart files to disk on the app pool, then calls handler with
+// the saved files. A file appears under its final name only when complete; an existing final name answers 409.
+// Fails: false for a nil app or handler, an empty, missing or non-folder folder, bad settings, or after start.
+// At request time: 503 pool full, 413 over a limit, 415 wrong type, 400 broken body, 500 disk or bad name.
+// Memory: opts are copied at registration. On refusal or cut files are removed on the pool; stop waits for it. See: Save_Options
 post_files :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S), files: []Saved_File) -> Res, opts: Save_Options, mws: ..Middleware(S)) -> bool {
 	root := app_root(a)
 	if root == nil {

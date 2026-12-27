@@ -215,8 +215,11 @@ upload_on_body :: proc(slot: ^Late_Slot, data: []u8, last: bool, $S: typeid) {
 	}
 }
 
-// upload_pause stops body reads and returns a token that another thread can resume.
-// In end, where the body is complete, it pauses logically without stopping reads.
+// upload_pause stops body reads in a piece callback and returns a Late token for upload_resume.
+// In end (body complete) it pauses logically: return later(), and end runs again after the resume.
+// Fails: false for a nil context, outside an upload callback, or when the pause cannot be taken.
+// Memory: the request and arena stay alive while paused. A worker thread must use its own copies.
+// Thread: call it in a callback, on the request loop, and return promptly. See: upload_resume
 @(require_results)
 upload_pause :: proc(c: ^Ctx($S)) -> (Late(S), bool) {
 	if c == nil || c._loops == nil || c._loops.late_loop == nil {
@@ -249,7 +252,11 @@ upload_pause :: proc(c: ^Ctx($S)) -> (Late(S), bool) {
 	return late, true
 }
 
-// upload_resume posts the resume to the request loop and may be called from any thread.
+// upload_resume resumes a paused upload on its request loop: drain runs, then reads (or end) continue.
+// Fails: false for a stale token, a stopped server, or an upload that is not paused. The token dies with the request.
+// Thread: any thread. Limits keep running while paused; a disconnect is seen when reads resume or a limit ends it.
+// Use: ono.upload_resume(token)
+// See: upload_pause, Late
 @(require_results)
 upload_resume :: proc(late: Late($S)) -> bool {
 	ll := late.loop

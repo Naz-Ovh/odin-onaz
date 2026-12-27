@@ -64,6 +64,7 @@ has_fields :: proc(fields: Fields) -> bool {
 	return false
 }
 
+// Internal: prepares Access_Log: checks format and limits, fills defaults, registers the per-loop buffer.
 prepare :: proc(cfg: Config, env: ^Prepare_Env) -> Prepared {
 	if cfg.format != .Text && cfg.format != .Json {
 		return Prepared{problem = "the format must be Text or Json"}
@@ -123,6 +124,7 @@ destroy :: proc(data, state: rawptr, allocator: mem.Allocator) {
 	free(s, allocator)
 }
 
+// Internal: the chain step of Access_Log. It times the request and logs it in a finish hook.
 run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Res {
 	d := (^Data)(data)
 	if d.skip != nil && d.skip(c) {

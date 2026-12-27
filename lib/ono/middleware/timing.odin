@@ -1,11 +1,12 @@
 package middleware
 
-// Timing configures the middleware.
+// Timing configures the timing middleware. The zero value sends X-Response-Time-Us (microseconds)
+// and Server-Timing; the time covers the rest of the chain and the error handler.
 Timing :: struct {
-	skip:             Skip,
-	no_response_time: bool, // Do not send X-Response-Time-Us.
-	no_server_timing: bool, // Do not send Server-Timing.
-	metric:           string, // The name in Server-Timing; "total" when empty.
+	skip:             Skip, // Skips timing for a request when true. Nil never skips.
+	no_response_time: bool, // Do not send X-Response-Time-Us when true.
+	no_server_timing: bool, // Do not send Server-Timing when true.
+	metric:           string, // Server-Timing metric name. Empty = "total". Over 32 bytes or a bad character: app_error.
 }
 
 
@@ -17,11 +18,6 @@ import "onaz:net/loop"
 @(private)
 TIMING_METRIC_BYTES :: 32
 
-// Timing configures the timing middleware. The zero value sends both headers:
-// `X-Response-Time-Us` (microseconds) and `Server-Timing: total;dur=<milliseconds>`.
-// The time covers the rest of the chain, the handler, and the error handler.
-
-// timing is the timing middleware with both headers on, as it was before Timing.
 
 // Timing_Data is the prepared state of the timing middleware.
 @(private)

@@ -6,17 +6,17 @@ import "onaz:net/http/upstream"
 // setup error. Targets are `http://host:port`, `http://[::1]:80` or `unix:/path`; `https` is
 // refused at startup. The zero timeout and limit fields take the upstream client defaults.
 Config :: struct {
-	targets:                []string,
-	strip_prefix:           string,
-	add_prefix:             string,
-	host:                   string, // empty: the host of the target; "keep": what the client sent
-	connect_timeout_ms:     int,
-	answer_timeout_seconds: int,
-	max_idle:               int,
-	max_connections:        int,
-	on_request:             proc(r: ^Request, up: ^Proxy_Request),
-	on_response:            proc(r: ^Request, down: ^Proxy_Response),
-	skip:                   Skip,
+	targets:                []string, // Targets: "http://host:port", "http://[::1]:80" or "unix:/path". Required, 1 to 65535.
+	strip_prefix:           string, // Path prefix removed before sending, at a segment boundary. Empty removes nothing.
+	add_prefix:             string, // Path prefix put in front of the encoded path. Empty adds nothing.
+	host:                   string, // Outgoing Host. Empty = the target host; "keep" = the client Host; other text is that Host.
+	connect_timeout_ms:     int, // Milliseconds from start until the request is on a connection. 0 = the upstream default (5000). Negative turns it off.
+	answer_timeout_seconds: int, // Longest silence while the target owes bytes, in seconds. 0 = 30. Negative turns it off.
+	max_idle:               int, // Kept (idle) connections per target and loop. 0 = 16 (upstream default).
+	max_connections:        int, // Open connections per target and loop. 0 = 256 (upstream default).
+	on_request:             proc(r: ^Request, up: ^Proxy_Request), // May change method, path (with query) and headers before sending. Nil changes nothing.
+	on_response:            proc(r: ^Request, down: ^Proxy_Response), // May change status and headers before they reach the client. Nil changes nothing.
+	skip:                   Skip, // Passes the request to the next handler when true. Nil never skips.
 }
 
 // Proxy_Request is what on_request sees: the outgoing method, path with query, and headers.

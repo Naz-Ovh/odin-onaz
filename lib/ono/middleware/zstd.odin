@@ -1,23 +1,19 @@
 package middleware
 
-// Zstd configures the middleware.
+// Zstd configures the response compression middleware. The zero value compresses a Body of at
+// least 256 bytes, at the zstd default level, for a client that accepts zstd.
 Zstd :: struct {
-	skip:        Skip,
-	min_bytes:   int,
-	level:       int,
-	app_options: bool,
+	skip:        Skip, // Skips compression for a request when true. Nil never skips.
+	min_bytes:   int, // Smallest body to compress, in bytes. 0 = 256.
+	level:       int, // zstd level. 0 = the zstd package default level.
+	app_options: bool, // Internal setting of the zstd constant: take the settings from App_Options.zstd.
 }
 
 
 import compress "onaz:compress/zstd"
 
+// ZSTD_MIN_BYTES is the smallest body Zstd compresses when min_bytes is 0.
 ZSTD_MIN_BYTES :: 256
-
-// Zstd configures the response compression. The zero value compresses a Body of at least
-// ZSTD_MIN_BYTES bytes with compress.DEFAULT_LEVEL, for a client that accepts zstd.
-// app_options takes the settings from App_Options.zstd instead; the constant `zstd` is that.
-
-// zstd is the compression middleware with the settings of App_Options.zstd, as it was before Zstd.
 
 // Zstd_Data is the prepared state of the compression middleware.
 @(private)

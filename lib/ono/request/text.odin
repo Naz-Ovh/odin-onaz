@@ -1,5 +1,6 @@
 package request
 
+// Internal: tells whether a and b are equal ASCII texts, ignoring case.
 eq_ci_ascii :: proc(a, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
@@ -20,6 +21,7 @@ eq_ci_ascii :: proc(a, b: string) -> bool {
 	return true
 }
 
+// Internal: s without leading and trailing spaces and tabs.
 trim_ows :: proc(s: string) -> string {
 	start := 0
 	end := len(s)

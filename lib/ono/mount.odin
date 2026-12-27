@@ -61,12 +61,17 @@ Mount_Fallback_Data :: struct {
 @(private)
 MOUNT_ARENA_BLOCK :: 64 * 1024
 
-// full_path returns the path as the client sent it, before the prefix of a mounted app was removed.
+// full_path returns the path as the client sent it, with any mount prefix. Inside a mounted app,
+// path is the inner path and full_path keeps the prefix.
+// Memory: points into the request head; valid until the request ends.
+// See: route_pattern, path
 full_path :: ono_request.full_path
 
-// mount puts sub under prefix in a. The middleware runs after the outer app's and before the
-// inner app's. It refuses a bad prefix, a second mount at the same place, a loop and a started
-// app, noting the reason for app_error, and returns false.
+// mount puts sub under prefix in a. Middleware order: outer app, then these mws, then the inner app, then the route.
+// The inner app keeps its state, handlers and 404/405 answers.
+// Fails: false for a nil app, a host view, a started inner app, a bad prefix, a second mount at the place, itself, a cycle.
+// Memory: the caller owns sub. Keep it alive while a exists; destroy a before sub. Reason: app_error.
+// Use: if !ono.mount(&app, "/blog", &blog) { return }. See: app_error, group
 mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) -> bool {
 	root := app_root(a)
 	if root == nil {

@@ -5,8 +5,10 @@ import "core:mem"
 import "core:strings"
 import "onaz:ono/middleware"
 
-// app_error returns the first problem found while routes, groups or hosts were registered, in plain
-// words, or an empty string when all is well. start returns .Invalid while there is one.
+// app_error returns the first problem found while registering routes, groups, hosts or
+// middleware settings, in plain words, or "" when all is well. start returns .Invalid while
+// there is one, and a refused call returns its false or bad view.
+// Memory: points into the app buffer; valid until app_destroy. See: start, listen
 app_error :: proc(a: ^App($S)) -> string {
 	root := app_root(a)
 	if root == nil {
@@ -235,8 +237,10 @@ proxy_route_add :: proc(
 	return ok
 }
 
-// all registers handler for every method, also methods that no other route names, such as PURGE.
-// On one path the route of the exact method wins over it. A non-empty name is for url_for.
+// all registers a route for every method, also methods no other route names, such as PURGE. On one path the exact
+// method route wins over it. The handler form takes a handler; the proxy form takes a middleware.Proxy last.
+// Fails: a bad pattern, nil handler, a name used twice, or a call after start is noted for app_error.
+// Memory: pattern and name are copied into the app; settings structs are copied at once. See: on, get
 all :: proc{all_route, all_proxy}
 
 @(private)
@@ -249,8 +253,11 @@ all_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: ..Mi
 	_ = proxy_route_add(a, "", true, pattern, cfg, mws, name)
 }
 
-// on registers handler for each method of methods on each of patterns. A method is any HTTP token,
-// such as "GET" or "PURGE". Only the first route gets the name.
+// on registers a route for each method of methods on each pattern of patterns. A method is any
+// HTTP token, such as "GET" or "PURGE". The handler form takes a handler; the proxy form takes
+// a middleware.Proxy as its last step. Only the first route gets the name.
+// Fails: empty methods or patterns, and each refused route, are noted for app_error.
+// Memory: patterns and name are copied into the app. See: all, get, app_error
 on :: proc{on_route, on_proxy}
 
 @(private)
@@ -283,12 +290,30 @@ on_proxy :: proc(a: ^App($S), methods: []string, patterns: []string, cfg: middle
 	}
 }
 
+// get registers a GET route. The handler form takes a handler; the proxy form takes a
+// middleware.Proxy as its last step. Extra middleware run before the handler, in order.
+// Fails: a bad pattern, nil handler, a name used twice, or a call after start is noted for
+// app_error and not registered. Settings structs are copied at once.
+// Memory: pattern and name are copied into the app. See: post, on, all, group
 get :: proc{get_route, get_proxy}
+
+// post registers a POST route, as get does for GET.
 post :: proc{post_route, post_proxy}
+
+// put registers a PUT route, as get does for GET.
 put :: proc{put_route, put_proxy}
+
+// patch registers a PATCH route, as get does for GET.
 patch :: proc{patch_route, patch_proxy}
+
+// del registers a DELETE route, as get does for GET.
 del :: proc{del_route, del_proxy}
+
+// head registers a HEAD route, as get does for GET.
 head :: proc{head_route, head_proxy}
+
+// options registers an OPTIONS route, as get does for GET. A plain OPTIONS reaches it;
+// a preflight is answered by Cors when that middleware runs first.
 options :: proc{options_route, options_proxy}
 
 @(private)
@@ -361,38 +386,46 @@ options_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: 
 	_ = proxy_route_add(a, "OPTIONS", false, pattern, cfg, mws, name)
 }
 
-// get_blocking registers a GET route whose handler runs on a blocking thread. Its arguments are
-// the same as get.
+// get_blocking registers a GET route whose handler runs on a blocking thread. Arguments as get.
+// Fails: as get. The loop answers 503 when no blocking slot is free, with Retry-After: 1.
+// Thread: the handler runs on a pool thread. Read the request first, then work on copies.
+// See: blocking, post_blocking, cancelled
 get_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "GET", false, pattern, handler, mws, name, blocking = true)
 }
 
-// post_blocking registers a POST route whose handler runs on a blocking thread.
+// post_blocking registers a POST route whose handler runs on a blocking thread, as get_blocking.
+// Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 post_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "POST", false, pattern, handler, mws, name, blocking = true)
 }
 
-// put_blocking registers a PUT route whose handler runs on a blocking thread.
+// put_blocking registers a PUT route whose handler runs on a blocking thread, as get_blocking.
+// Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 put_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PUT", false, pattern, handler, mws, name, blocking = true)
 }
 
-// patch_blocking registers a PATCH route whose handler runs on a blocking thread.
+// patch_blocking registers a PATCH route whose handler runs on a blocking thread, as get_blocking.
+// Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 patch_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "PATCH", false, pattern, handler, mws, name, blocking = true)
 }
 
-// delete_blocking registers a DELETE route whose handler runs on a blocking thread.
+// delete_blocking registers a DELETE route whose handler runs on a blocking thread, as get_blocking.
+// Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking, del_blocking
 delete_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
 }
 
-// del_blocking is delete_blocking with the name of del.
+// del_blocking is delete_blocking with the name of del. See: delete_blocking, get_blocking
 del_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
 }
 
-// on_blocking registers handler for each method of methods on each pattern on a blocking thread.
+// on_blocking registers handler for each method on each pattern on a blocking thread, as on.
+// Fails: empty methods or patterns, and each refused route, are noted for app_error.
+// See: on, get_blocking
 on_blocking :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
 	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
 		app_note(root, "route", "on_blocking", "it needs at least one method and one pattern")

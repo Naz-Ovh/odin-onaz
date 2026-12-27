@@ -6,11 +6,13 @@ import "core:mem"
 // that receives complete lines. Text lines are logfmt-style key=value pairs; JSON lines are one
 // valid JSON object per line.
 
+// Format chooses the access log line form: Text key=value lines, or Json objects.
 Format :: enum u8 {
 	Text,
 	Json,
 }
 
+// Field is one fact a log line may carry, named in Config.fields.
 Field :: enum u8 {
 	Time,
 	Method,
@@ -26,8 +28,10 @@ Field :: enum u8 {
 	Route,
 }
 
+// Fields is the set of Field values a log line carries. Empty means DEFAULT_FIELDS.
 Fields :: bit_set[Field; u16]
 
+// Internal: the facts of one logged request, ready to format.
 Record :: struct {
 	time_unix_ns: i64,
 	duration_ns:  i64,
@@ -43,6 +47,7 @@ Record :: struct {
 	route:        string,
 }
 
+// Internal: one loop's fixed log line buffer, written through output when full or at a sweep.
 Buffer :: struct {
 	buf:         []u8,
 	len:         int,

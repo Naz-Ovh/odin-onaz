@@ -2,19 +2,23 @@ package middleware
 
 import "core:strings"
 
-// Body_Limit configures the maximum body size.
+// Body_Limit refuses a request whose body is over max_bytes, before the body is read. The
+// innermost limit wins, also across a mounted app. Put it outside some().
+// Fails: 413 with message for an oversized body. Settings are copied at registration.
 Body_Limit :: struct {
-	max_bytes: u64,
-	message:   string,
-	skip:      Skip,
+	max_bytes: u64, // Largest accepted body in bytes. 0 permits only an empty body.
+	message:   string, // Refusal text. Empty = "Payload Too Large".
+	skip:      Skip, // Skips this limit for a request when true (read at head time). Nil never skips.
 }
 
+// Internal: the prepared Body_Limit of one registration.
 Body_Limit_Data :: struct {
 	max_bytes: u64,
 	message:   string,
 	skip:      Skip,
 }
 
+// Internal: prepares a Body_Limit: copies the message into app memory.
 body_limit_prepare :: proc(cfg: Body_Limit, env: ^Prepare_Env) -> Prepared {
 	d, p := prepared_new(env, Body_Limit_Data)
 	if d == nil {
@@ -29,6 +33,7 @@ body_limit_prepare :: proc(cfg: Body_Limit, env: ^Prepare_Env) -> Prepared {
 	return p
 }
 
+// Internal: the chain step of a Body_Limit. The limit itself is enforced before the body arrives.
 body_limit_run ::  #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Res {
 	_ = data
 	return next(c)

@@ -4,7 +4,9 @@ import "base:runtime"
 import "core:strings"
 import server "onaz:net/http/server"
 
-// arena returns the arena of the request. It is reset after the answer is sent.
+// arena returns the allocator of the request. Everything made in it is freed after the answer.
+// Memory: valid until the request ends. Copy a text to keep it past the handler.
+// See: set_value, url_decode
 arena :: proc(r: ^Request) -> runtime.Allocator {
 	if r == nil {
 		return {}
@@ -57,8 +59,11 @@ resp_header_append :: proc(r: ^Request, h: Resp_Header) -> bool {
 	return true
 }
 
-// header sets or replaces a response header by case-insensitive name. The value is checked for line
-// breaks when the answer is sent. It returns false for an empty name or when the arena has no memory.
+// header sets or replaces a response header by case-insensitive name. Value line breaks are
+// checked again when the answer is sent.
+// Fails: false for a nil request, an empty name, or when the arena has no memory.
+// Memory: name and value are not copied; they must live until the answer is sent.
+// See: header_static, add_vary, resp_headers
 header :: proc(r: ^Request, name, value: string) -> bool {
 	if r == nil || len(name) == 0 {
 		return false
@@ -73,8 +78,11 @@ header :: proc(r: ^Request, name, value: string) -> bool {
 	return resp_header_append(r, Resp_Header{name = name, value = value})
 }
 
-// header_static sets or replaces a response header that was prepared at startup. It is the fastest way
-// to send a fixed header. A later header call with the same name replaces it.
+// header_static sets or replaces a response header from a header_static result. The bytes were
+// checked at startup and go out as one prepared line. A later header call replaces it.
+// Fails: false for a nil request, an empty Static_Header, or when the arena has no memory.
+// Memory: h is not copied. It must live, in its allocator, until the answer is sent.
+// See: static_header, header_static_list, header
 header_static :: proc(r: ^Request, h: Static_Header) -> bool {
 	if r == nil || len(h.line) == 0 {
 		return false
@@ -204,6 +212,7 @@ has_resp_header :: proc(r: ^Request, name: string) -> bool {
 	return false
 }
 
+// Internal: tells whether a comma list holds token (or "*"), ignoring case and spaces.
 header_list_contains :: proc(list, token: string) -> bool {
 	i := 0
 	for i < len(list) {
@@ -246,7 +255,10 @@ add_vary :: proc(r: ^Request, token: string) {
 	_ = resp_header_append(r, Resp_Header{name = "Vary", value = token})
 }
 
-// full_path returns the original path before a mount.
+// full_path returns the path as the client sent it, with any mount prefix. Inside a mounted
+// app, path is the inner path and full_path keeps the prefix.
+// Memory: points into the request head; valid until the request ends.
+// See: route_pattern
 full_path :: proc(r: ^Request) -> string {
 	if r == nil {
 		return ""

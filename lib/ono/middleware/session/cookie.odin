@@ -8,6 +8,7 @@ import "core:encoding/endian"
 // COOKIE_LIMIT bounds the encoded name and value, including their separator.
 COOKIE_LIMIT :: 4096
 
+// Internal: sealed-cookie bytes beyond the data: the 8-byte expiry, the nonce and the tag.
 COOKIE_OVERHEAD :: 8 + chacha20poly1305.XIV_SIZE + chacha20poly1305.TAG_SIZE
 
 // cookie_seal encrypts data and authenticates its expiry and cookie name.

@@ -100,7 +100,9 @@ route_meta_of :: proc(a: ^App($S), route_index: int) -> Route_Meta {
 }
 
 // routes lists every route of the app and of its mounted apps, with host routes included.
-// The slice is allocated with allocator; its strings belong to the app and live as long as it does.
+// Fails: nil for a nil app, no routes, or when allocator has no memory.
+// Memory: the slice is allocated with allocator (caller frees it); its strings belong to the app.
+// See: url_for, route_pattern
 routes :: proc(a: ^App($S), allocator := context.allocator) -> []Route_Info {
 	root := app_root(a)
 	if root == nil {

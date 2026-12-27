@@ -9,8 +9,10 @@ import zstdpkg "onaz:compress/zstd"
 
 // Encoding is one content coding that the compression middleware can send.
 
+// Internal: the smallest body compressed when Config.min_bytes is 0, in bytes.
 MIN_BYTES :: 256
 
+// Internal: the media types compressed when Config.types is empty.
 DEFAULT_TYPES := [?]string{
 	"text/*",
 	"application/json",

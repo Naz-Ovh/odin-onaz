@@ -3,25 +3,30 @@ package middleware
 import "core:sync"
 import jwt "onaz:crypto/jwt"
 
+// Jwt_Keys is a replaceable JWKS key set for Jwt, chosen by the token kid. The caller fills it
+// with the jwt package and swaps its contents under its lock; Jwt only reads it.
+// Memory: owned by the caller for the life of the app. See: Jwt, jwt.Jwks
 Jwt_Keys :: struct {
-	_lock: sync.RW_Mutex,
-	_set:  jwt.Jwks,
+	_lock: sync.RW_Mutex, // Internal: guards _set while Jwt reads it.
+	_set:  jwt.Jwks, // Internal: the key set. Fill it with the jwt package before use.
 }
 
+// Jwt configures JWT verification and puts the claims on the context (Ctx.jwt_claims).
+// Fails: 401 with a WWW-Authenticate challenge for a missing, malformed, unverifiable or
+// rejected token; 500 when the arena has no memory. A key that does not match the algorithm,
+// or mixed token sources, is an app_error at start.
 Jwt :: struct {
-	algorithm:      jwt.Algorithm,
-	key:            jwt.Key,
-	verify_options: jwt.Verify_Options,
-	header_name:    string,
-	scheme:         string,
-	keys:           ^Jwt_Keys,
-	from:           Token_From,
-	optional:       bool,
-	check:          proc(r: ^Request, claims: jwt.Claims) -> bool,
-	skip:           Skip,
+	algorithm:      jwt.Algorithm, // Verification algorithm. Must match key (or the keys set, per kid).
+	key:            jwt.Key, // The one verification key. Ignored when keys is set.
+	verify_options: jwt.Verify_Options, // Issuer, audience and subject checks. Zero value = the jwt defaults.
+	header_name:    string, // Legacy token header. Use from instead. Empty with from empty means Authorization.
+	scheme:         string, // Legacy scheme prefix. Use from instead.
+	keys:           ^Jwt_Keys, // Replaceable JWKS set selected by kid. Nil uses key and algorithm.
+	from:           Token_From, // Token source. Zero value reads Authorization: Bearer.
+	optional:       bool, // Passes a request with no token on. A bad token still answers 401.
+	check:          proc(r: ^Request, claims: jwt.Claims) -> bool, // Also requires this on the verified claims. Nil accepts any verified token.
+	skip:           Skip, // Skips verification when true. Nil never skips.
 }
-
-// Jwt configures JWT verification. The old header_name and scheme fields remain supported.
 
 @(private)
 Jwt_Data :: struct {
@@ -36,6 +41,7 @@ Jwt_Data :: struct {
 	challenge:      Static_Header,
 }
 
+// JWT_MIN_BUFFER is the smallest arena buffer a token verification starts with, in bytes.
 JWT_MIN_BUFFER :: 1024
 
 // jwt_prepare validates the configured source once and copies the settings it keeps.

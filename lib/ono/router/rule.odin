@@ -124,6 +124,7 @@ rx_set :: proc(p: ^Rx_Parser, s: Byte_Set) -> int {
 	return rx_new(p, Rx_Node{kind = .Set, set = len(p.sets) - 1})
 }
 
+// Internal: tells whether c is an ASCII letter or digit.
 is_alnum :: proc "contextless" (c: u8) -> bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }

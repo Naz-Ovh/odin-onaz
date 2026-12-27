@@ -3,6 +3,7 @@ package request
 import "core:mem"
 import prep "onaz:ono/middleware/prepare"
 
+// Internal: the per-loop middleware state of a server loop.
 Loop_Run :: struct {
 	states:      []rawptr,
 	parts:       []prep.Loop_Part_Entry,
@@ -13,6 +14,7 @@ Loop_Run :: struct {
 	answer_hold: proc(r: ^Request) -> (hold: Answer_Hold, ok: bool),
 }
 
+// Internal: the loop state at slot for this request's loop, made on first use, or nil.
 loop_state :: proc(r: ^Request, slot: int) -> rawptr {
 	if r == nil || r._loops == nil || slot < 0 || slot >= len(r._loops.states) {
 		return nil
@@ -55,6 +57,7 @@ held_request :: proc(hold: Answer_Hold) -> ^Request {
 	return iface.held_request(hold.loop, hold)
 }
 
+// Internal: makes the loop state at slot with the run allocator, or nil when there is none.
 loop_state_make :: #force_no_inline proc(run: ^Loop_Run, slot: int) -> rawptr {
 	for entry in run.parts {
 		if entry.slot == slot && entry.part.make != nil {

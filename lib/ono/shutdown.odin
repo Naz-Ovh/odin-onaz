@@ -10,12 +10,11 @@ import "onaz:net/loop"
 @(private)
 SHUTDOWN_MAX_SECONDS :: 365 * 24 * 60 * 60
 
-// shutdown ends the server gently. The loops take no new client, close the connections that have
-// no request in progress, and finish the running requests. After at most seconds, what is left is
-// closed and its requests hear on_aborted. It joins the threads and releases everything as stop
-// does, and returns true when every loop ended before the limit.
-// Live streams end at once. Upgraded connections stay open until the limit. Call it from the thread that owns rs.
-// A second call, or a call after the loops ended by themselves, does nothing more.
+// shutdown ends rs gently: loops take no new client, idle connections close, running requests finish. After at
+// most seconds (clamped at 0 below), what is left is cut and hears on_aborted. Live streams end at once.
+// Fails: none. Returns true when every loop ended before the limit. Nil or stopped rs gives true.
+// Thread: call it from the thread that owns rs. A second call does nothing more.
+// See: stop, start, listen
 shutdown :: proc(rs: ^Running_Server($State), seconds := 10) -> bool {
 	if rs == nil || !rs.started {
 		return true

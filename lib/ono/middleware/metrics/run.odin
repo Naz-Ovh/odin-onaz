@@ -56,6 +56,7 @@ path_valid :: proc(path: string) -> bool {
 	return true
 }
 
+// Internal: prepares Metrics: checks path, buckets, prefix and allow list, copies them into app memory.
 prepare :: proc(cfg: Config, env: ^Prepare_Env) -> Prepared {
 	path := cfg.path if len(cfg.path) > 0 else DEFAULT_PATH
 	if !path_valid(path) {
@@ -189,6 +190,7 @@ serve :: proc(c: ^Request, d: ^Data) -> Res {
 	return Body{status = 200, content_type = "text/plain; version=0.0.4; charset=utf-8", data = out[:]}
 }
 
+// Internal: the chain step of Metrics. It serves the scrape path itself and counts the rest.
 run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Res {
 	d := (^Data)(data)
 	if d.skip != nil && d.skip(c) {

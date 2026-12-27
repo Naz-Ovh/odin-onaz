@@ -4,15 +4,15 @@ package middleware
 import "onaz:ono/request"
 import "core:strings"
 
-// Csrf configures origin checks.
+// Csrf refuses a browser request with an unsafe method from a foreign site. GET, HEAD and OPTIONS
+// pass, as does a request with no Origin and no Sec-Fetch-Site. Origin "null" is refused.
+// Fails: 403 with message. A trusted origin that is not http(s)://host[:port] is an app_error.
 Csrf :: struct {
-	trusted_origins: []string,
-	check:           proc(r: ^Request, origin: string) -> bool,
-	message:         string,
-	skip:            Skip,
+	trusted_origins: []string, // Extra allowed origins, each http://host[:port] or https://host[:port].
+	check:           proc(r: ^Request, origin: string) -> bool, // Also allows an origin it approves. Nil uses the list only.
+	message:         string, // Refusal text. Empty = "Forbidden".
+	skip:            Skip, // Skips the check when true. Nil never skips.
 }
-
-// Csrf controls checks on browser requests with unsafe methods.
 
 // Csrf_Origin is one trusted origin, split once at registration.
 @(private)

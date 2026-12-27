@@ -38,19 +38,22 @@ Live_When_Full :: enum u8 {
 	Close,
 }
 
-// Live_Options configures one stream. The zero value selects the defaults.
+// Live_Options configures one stream opened by live_open. The zero value selects the defaults.
+// Memory: data is passed to on_close; the caller keeps it alive until the stream closes.
 Live_Options :: struct {
-	heartbeat_seconds: int, // Event streams only; 0 means 15, -1 turns it off.
-	max_waiting_bytes: int, // 0 means 64 KB.
-	when_full:         Live_When_Full,
-	max_seconds:       int, // 0 means no limit.
-	on_close:          proc(live: Live_Id, data: rawptr), // Runs once, on the loop of the stream.
-	data:              rawptr,
+	heartbeat_seconds: int, // Event streams only, in seconds. 0 = 15; a negative value turns heartbeats off.
+	max_waiting_bytes: int, // Unsent bytes a slow client may leave waiting, in bytes. 0 = 64 KiB.
+	when_full:         Live_When_Full, // Refuse (0): new writes fail with .Full. Close: a full buffer ends the stream.
+	max_seconds:       int, // Stream lifetime in seconds. 0 means no limit.
+	on_close:          proc(live: Live_Id, data: rawptr), // Runs once when the stream ends, on its loop thread.
+	data:              rawptr, // Passed to on_close. The caller owns it.
 }
 
-// live_open keeps the stream that stream_begin or sse_begin started open after the handler has
-// returned; the handler then returns streamed(). Call it in the handler. ok is false for HEAD,
-// for a server that is stopping, and in the test client; return streamed() then too.
+// live_open keeps a stream from stream_begin or sse_begin open after the handler returns. Then return streamed().
+// Fails: false for a nil context, no open stream, a HEAD request, a stopping server, or in the test client.
+// Memory: the returned Live handle stays safe after the client leaves. Writes continue with live_write/live_event.
+// Thread: call it in the handler, on the request loop. Use: live, ok := ono.live_open(c)
+// See: live_write, live_event, live_end, sse_begin, stream_begin
 @(require_results)
 live_open :: proc(c: ^Ctx($S), opts := Live_Options{}) -> (live: Live(S), ok: bool) {
 	if c == nil {
@@ -84,8 +87,11 @@ live_open_request :: proc(r: ^Request, opts: Live_Options) -> (Live_Id, bool) {
 	return id, ok
 }
 
-// live_write sends bytes from any thread. What cannot leave at once is copied. From another thread,
-// .Sent means the loop of the stream took the bytes; if they no longer fit there, when_full decides.
+// live_write sends data on an open stream. Bytes that cannot leave at once are copied for the loop.
+// Fails: .Full when the waiting room is full and when_full is Refuse (or on allocation failure);
+// .Closed when the stream ended. An empty write reports the stream state.
+// Memory: data is copied when it must wait; on the loop thread idle it is sent in place.
+// Thread: any thread. See: live_event, live_open, Live_Result
 live_write :: proc(live: Live($S), data: []u8) -> Live_Result {
 	ll := live.loop
 	if ll == nil {
@@ -107,8 +113,11 @@ live_write :: proc(live: Live($S), data: []u8) -> Live_Result {
 	return live_post_msg(ll, live.id, msg)
 }
 
-// live_event sends one server-sent event from any thread. An event that the encoder refuses (a line
-// break in event or id, a CR in data) is not sent and gives .Full.
+// live_event sends one server-sent event on an open stream.
+// Fails: .Full when the waiting room is full (Refuse), allocation fails, or the encoder refuses the
+// event (a line break in event or id, a CR in data); .Closed when the stream ended.
+// Memory: ev texts are copied when the event must wait. Thread: any thread.
+// See: live_write, live_open, sse_send
 live_event :: proc(live: Live($S), ev: sse.Event) -> Live_Result {
 	ll := live.loop
 	if ll == nil {
@@ -127,8 +136,8 @@ live_event :: proc(live: Live($S), ev: sse.Event) -> Live_Result {
 	return live_post_msg(ll, live.id, msg)
 }
 
-// live_end ends the stream after what is already waiting, from any thread. It returns false when
-// the stream has ended before. A client that does not read the rest is dropped after 30 seconds.
+// live_end ends an open stream after its waiting bytes. A client that does not read is dropped after 30 seconds.
+// Fails: false when the stream has already ended. Thread: any thread. See: live_open, live_write
 live_end :: proc(live: Live($S)) -> bool {
 	return live_end_id(live.id)
 }

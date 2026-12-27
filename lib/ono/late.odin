@@ -10,7 +10,9 @@ DEFAULT_LATE_TIMEOUT_SECONDS :: 30
 // DEFAULT_MAX_LATE is the number of waiting late answers per loop when App_Options leaves it 0.
 DEFAULT_MAX_LATE :: 10_000
 
-// Late names one waiting answer. It may be copied and used from any thread while the app lives.
+// Late names one waiting answer from defer_reply. Copy it freely; late_run and late_gone take it by value.
+// Memory: it points into app-owned loop slots and stays safe while the app lives. After stop it is inert.
+// Thread: may be copied and used from any thread. See: defer_reply, late_run, late_gone, later
 Late :: struct($State: typeid) {
 	loop:       ^Late_Loop,
 	slot:       u32,
@@ -18,12 +20,18 @@ Late :: struct($State: typeid) {
 }
 
 // later is what a handler returns after defer_reply: the answer will come through late_run or the time limit.
+// Returning it without a reservation answers 500 ("deferred reply not prepared").
+// Use: return ono.later()
+// See: defer_reply, Later
 later :: proc() -> Res {
 	return Later{}
 }
 
-// defer_reply reserves a late answer for this request. timeout_seconds 0 takes
-// App_Options.late_timeout_seconds; a negative value or a full loop returns false.
+// defer_reply reserves a late answer for this request and returns its Late. Call it first, then read from the
+// request again. timeout_seconds 0 takes App_Options.late_timeout_seconds (default 30); Timeout can only shorten it.
+// Fails: false for a nil context, a negative timeout, no live slot, a full loop (max_late), or outside the chain.
+// Memory: head, body and arena move into a loop slot. Thread-owned copies must be your own.
+// Thread: request loop, in the chain. Use: late, ok := ono.defer_reply(c, 5). See: later, late_run, late_ctx
 defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bool) {
 	if c == nil || c._loops == nil || (cast(^Late_Loop)c._loops.late_loop) == nil || timeout_seconds < 0 {
 		return {}, false
@@ -255,8 +263,11 @@ late_timeout_cut :: proc(slot: ^Late_Slot, status: u16) {
 	late_hooks_finish(slot, status, r._stream_state.bytes)
 }
 
-// late_run runs run once on the loop of the request with the moved context. Its result is the
-// answer. It posts and never runs inside the caller, also when called on the loop thread.
+// late_run runs run once on the request loop with the moved Ctx; its result is the answer. run may call next(c) to
+// continue the chain from the defer_reply point. It always posts, never runs inline, also on the loop thread itself.
+// Fails: false for a nil run or loop, a stopped loop, a stale or already-claimed Late, or an upload slot.
+// Memory: data is not copied; it must live until run starts. Thread: any thread.
+// Use: if !ono.late_run(late, run_it, job) { /* answer it yourself */ }. See: defer_reply, late_run_after
 late_run :: proc(late: Late($S), run: proc(c: ^Ctx(S), data: rawptr) -> Res, data: rawptr = nil) -> bool {
 	if late.loop == nil || run == nil {
 		return false
@@ -292,7 +303,10 @@ late_run :: proc(late: Late($S), run: proc(c: ^Ctx(S), data: rawptr) -> Res, dat
 	return true
 }
 
-// late_run_after runs run once on the loop after milliseconds. Loop thread only.
+// late_run_after is late_run delayed by milliseconds, timed inside the slot. The timer stops when the request ends.
+// Fails: false for a nil run, a negative or too-large delay, a stopped loop, or a stale or claimed Late.
+// Memory: data is not copied; it must live until run starts.
+// Thread: loop thread only (the timer lives in the slot). See: late_run, defer_reply, late_gone
 late_run_after :: proc(late: Late($S), milliseconds: int, run: proc(c: ^Ctx(S), data: rawptr) -> Res, data: rawptr = nil) -> bool {
 	if late.loop == nil || run == nil || milliseconds < 0 || i64(milliseconds) > loop.MAX_TIMER_MS {
 		return false
@@ -461,7 +475,8 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	}
 }
 
-// late_gone tells from any thread if nobody waits for this answer any more.
+// late_gone tells whether nobody waits for this answer any more (ended, cancelled, aborted, or stopped).
+// Thread: any thread. See: defer_reply, late_run, late_ctx
 late_gone :: proc(late: Late($S)) -> bool {
 	if late.loop == nil {
 		return true
@@ -479,7 +494,9 @@ late_gone :: proc(late: Late($S)) -> bool {
 	return slot.cancelled || slot.aborted || slot.state == .Free
 }
 
-// late_ctx returns the moved context on the loop, or nil when the request has ended.
+// late_ctx returns the moved Ctx of a waiting late answer, or nil when the request ended or has not landed.
+// Memory: owned by the loop slot; valid while the answer waits. Do not keep it past the answer.
+// Thread: use the result only on the request loop. See: defer_reply, late_run, late_gone
 late_ctx :: proc(late: Late($S)) -> ^Ctx(S) {
 	if late.loop == nil {
 		return nil

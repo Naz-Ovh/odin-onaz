@@ -159,8 +159,11 @@ launch_workers :: proc(
 	return rs, .None
 }
 
-// start launches loop_count worker loops and returns once every loop is ready.
-// host is an IPv4 or IPv6 address or "localhost"; "::" also serves IPv4 clients.
+// start compiles the app and launches its loops, returning once every loop is ready. host is an IPv4 or IPv6 literal
+// (brackets optional), "localhost", or empty for any IPv4. Port 0 picks a free port (rs.port). loops <= 0 means 1 loop.
+// Fails: .Invalid for a nil app, a bad host or port, or app_error set; .System for a probe or ready timeout.
+// Memory: rs owns its workers and threads in the app allocator. Free it with stop or shutdown.
+// Thread: the thread that will own rs. Use: rs, err := ono.start(&app, "127.0.0.1", 8080); defer ono.stop(&rs)
 start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_Server(State), loop.Error) {
 	rs: Running_Server(State)
 	if a == nil {
@@ -194,8 +197,10 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	return launch_workers(root, ep, nil, count, reuse, allocator)
 }
 
-// server_error reports the first error with which a loop of the running server ended, looking at
-// the loops in order, and .None while all is well. Call it from the thread that owns rs.
+// server_error returns the first error with which a loop ended, in loop order, or .None.
+// Fails: none. A nil or stopped server gives .None.
+// Thread: call it from the thread that owns rs.
+// See: start, stop, shutdown
 @(require_results)
 server_error :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	if rs == nil || !rs.started {
@@ -209,8 +214,10 @@ server_error :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	return .None
 }
 
-// stop signals every running loop and joins its worker thread. It cuts every connection at once;
-// shutdown lets the running requests finish first.
+// stop ends every loop at once, cuts all connections, joins the threads and frees rs. Running requests hear
+// on_aborted. A nil or never-started rs does nothing; a second stop on the freed handle does nothing.
+// Thread: call it from the thread that owns rs. Use: defer ono.stop(&rs)
+// See: shutdown, start, listen
 stop :: proc(rs: ^Running_Server($State)) {
 	_ = stop_and_report(rs)
 }
@@ -267,9 +274,11 @@ stop_and_report :: proc(rs: ^Running_Server($State)) -> loop.Error {
 	return err
 }
 
-// listen blocks after starting the server; stop has no handle from here, so
-// it is a convenience for a long-lived foreground process. It returns .None after a
-// normal stop, or the error with which a loop ended.
+// listen starts the server as start does, then blocks until a loop ends, then stops the rest.
+// Use it for a foreground program whose main would return right after start. There is no
+// handle to stop from here; end the process (or a loop ending) to stop.
+// Fails: the start error, or the error with which a loop ended. .None after a clean end.
+// Thread: blocks the calling thread. See: start, stop, shutdown, listen_unix
 listen :: proc(a: ^App($State), host: string, port: int, loops := 0) -> loop.Error {
 	rs, err := start(a, host, port, loops)
 	if err != .None {

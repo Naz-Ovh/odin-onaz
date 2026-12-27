@@ -274,11 +274,11 @@ Stash :: struct {
 	pos: int,
 }
 
-// Store is the disk side of one multipart upload: the loop thread feeds it and short keeper jobs do disk work only while steps are queued.
-// Loop only: parser, parser_done, fill_buf, fill_used, pairs, cur_text, cur_text_name, stashes, cur_kind, cur_file, cur_bytes, total_bytes, text_total. Job only: file handle writes. Fixed after new_store: cfg, alloc, pool, tracker, resume/release procs and data, test_hook.
-// Under mu only: queue, q_head, bufs busy/len/file, work while job_active, processing, paused, end_paused, dead, free_idle, exiting, started, err; tracker links are under the tracker mutex.
-// files is appended by the loop under mu; field, given, content_type and random_name then never change and bytes is loop-written under mu, while handle, linked, finished, final_name, final_path and temp_path change only under mu on the job.
-// Buffer data is loop-written before its step is queued and job-read after it is taken, ordered by mu on the queue.
+// Internal: the disk side of one multipart upload. The loop thread feeds it; keeper jobs do disk work while steps queue.
+// Loop only: parser state, fill buffers, pairs, stashes, current file and byte counts. Job only: file handle writes.
+// Fixed after new_store: cfg, alloc, pool, tracker, resume/release procs and data, test_hook.
+// Under mu only: queue, buffers, work flags and error; tracker links sit under the tracker mutex.
+// files is appended by the loop under mu; buffer data is loop-written before queuing and job-read after, ordered by mu.
 Store :: struct {
 	cfg:           Config,
 	alloc:         runtime.Allocator,

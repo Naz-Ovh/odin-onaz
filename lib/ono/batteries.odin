@@ -7,18 +7,18 @@ import "onaz:net/http/multipart"
 import "onaz:net/sse"
 import "onaz:ratelimit"
 
-// Rate_Limit_Config configures ratelimit_middleware. key_fn derives the
-// limiter key and now_ns_fn supplies monotonic nanoseconds.
+// Rate_Limit_Config configures ratelimit_middleware, for a limiter the caller owns.
 Rate_Limit_Config :: struct($S: typeid) {
-	limiter:   ^ratelimit.Keyed_Limiter,
-	key_fn:    proc(c: ^Ctx(S)) -> string,
-	now_ns_fn: proc() -> i64,
+	limiter:   ^ratelimit.Keyed_Limiter, // The keyed limiter. Nil answers 500.
+	key_fn:    proc(c: ^Ctx(S)) -> string, // Derives the key. Nil uses the empty key for every request.
+	now_ns_fn: proc() -> i64, // Monotonic nanoseconds. Nil uses the wall clock reading in default_now_ns.
 }
 
 // RATE_NUMBER_BYTES is the room for one number of a rate-limit header.
 @(private)
 RATE_NUMBER_BYTES :: 24
 
+// Internal: s without leading and trailing spaces and tabs.
 @(private)
 trim_ows :: proc(s: string) -> string {
 	start := 0
@@ -49,8 +49,10 @@ keyed_allow :: proc(limiter: ^ratelimit.Keyed_Limiter, key: string, now_ns: i64)
 	return ratelimit.keyed_allow(limiter, key, now_ns)
 }
 
-// ratelimit_middleware applies cfg.limiter to the request key and returns 429
-// with Retry-After and X-RateLimit-Remaining headers when denied.
+// ratelimit_middleware is a plain middleware procedure that applies cfg.limiter to the request key.
+// Fails: 429 with Retry-After and X-RateLimit-Remaining when denied; 500 when the limiter is nil
+// or the arena has no memory. It sets X-RateLimit-Remaining before next.
+// Memory: the key text from key_fn is used at once. See: middleware.Rate for the built-in form.
 ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res {
 	if c == nil {
 		return nil
@@ -91,8 +93,10 @@ ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res {
 	return next(c)
 }
 
-// multipart_form parses the request body as multipart/form-data using the
-// Content-Type boundary and the request arena. Destroy the form when finished.
+// multipart_form parses the request body as multipart/form-data, in the request arena.
+// Fails: .Invalid_Boundary for a nil context or a missing or bad boundary; other multipart errors pass through.
+// Memory: the form lives in the request arena until the request ends; nothing to destroy separately.
+// See: form_value, valid_form
 multipart_form :: proc(
 	c: ^Ctx($S),
 	limits := multipart.Limits{},
@@ -129,7 +133,10 @@ sse_write_buf :: proc(c: ^Ctx($S)) -> bool {
 	return werr == .None
 }
 
-// sse_begin starts a text/event-stream response with no-cache caching headers.
+// sse_begin starts a text/event-stream answer (200, no-cache) for sse_send and sse_comment.
+// Fails: false for a nil context, a stream already active, or when the engine refuses the head.
+// Thread: request loop only. Then send events and return streamed(), or keep it with live_open.
+// See: sse_send, sse_comment, stream_begin, live_open
 sse_begin :: proc(c: ^Ctx($S)) -> bool {
 	if c == nil || c.stream_active {
 		return false
@@ -143,7 +150,9 @@ sse_begin :: proc(c: ^Ctx($S)) -> bool {
 	return true
 }
 
-// sse_send encodes ev with onaz:net/sse and writes it to the open stream.
+// sse_send encodes ev as one server-sent event and writes it to the open stream.
+// Fails: false for a nil context, no open stream, a refused event encoding, or a write error.
+// Thread: request loop only. From any thread use live_event. See: sse_begin, live_event
 sse_send :: proc(c: ^Ctx($S), ev: sse.Event) -> bool {
 	if c == nil || !c.stream_active {
 		return false
@@ -157,7 +166,9 @@ sse_send :: proc(c: ^Ctx($S), ev: sse.Event) -> bool {
 	return sse_write_buf(c)
 }
 
-// sse_comment writes a keep-alive comment line to the open stream.
+// sse_comment writes one keep-alive comment line to the open stream.
+// Fails: false for a nil context, no open stream, a refused comment, or a write error.
+// Thread: request loop only. See: sse_begin, sse_send
 sse_comment :: proc(c: ^Ctx($S), text: string) -> bool {
 	if c == nil || !c.stream_active {
 		return false

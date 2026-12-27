@@ -3,10 +3,16 @@ package idempotency
 import rstore "onaz:ono/middleware/redis_store"
 
 
+// Internal: the key header name when Config.header is empty.
 DEFAULT_HEADER :: "Idempotency-Key"
+
+// Internal: the kept-answer lifetime when Config.lifetime_seconds is 0, in seconds.
 DEFAULT_LIFETIME_SECONDS :: 86400
+
+// Internal: the store size when Config.max_bytes is 0, in bytes.
 DEFAULT_MAX_BYTES :: 4 * 1024 * 1024
 
+// Internal: the longest idempotency key that is watched, in bytes.
 MAX_KEY_BYTES :: 1024
 
 // Config configures the idempotency middleware. The zero value watches POST requests

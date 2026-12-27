@@ -3,20 +3,20 @@ package middleware
 
 import "core:hash/xxhash"
 
-// Etag configures response tags.
+// Etag configures the ETag middleware for GET and HEAD answers with status 200. The zero
+// value makes strong tags from XXH3-64 for bodies up to 1 MiB, and answers If-None-Match with 304.
+// Fails: a HEAD answer with an empty body gets no tag. A negative max_bytes is an app_error.
 Etag :: struct {
-	weak:      bool,
-	hash:      proc(data: []u8) -> u64,
-	max_bytes: int,
-	skip:      Skip,
+	weak:      bool, // Write W/"..." weak tags when true.
+	hash:      proc(data: []u8) -> u64, // Body hash for the tag. Nil uses XXH3-64.
+	max_bytes: int, // Largest body that gets a tag, in bytes. 0 = 1 MiB.
+	skip:      Skip, // Leaves the answer without an ETag when true. Nil never skips.
 }
 
 // ETAG_DEFAULT_MAX_BYTES is the largest body that gets an ETag when max_bytes is zero.
 @(private)
 ETAG_DEFAULT_MAX_BYTES :: 1024 * 1024
 
-// Etag configures the ETag middleware. The zero value makes strong quoted tags with
-// XXH3-64 for GET and HEAD answers of 200 up to 1 MiB. weak writes W/"..." tags.
 
 @(private)
 Etag_Data :: struct {
@@ -42,6 +42,7 @@ etag_default_hash :: proc(data: []u8) -> u64 {
 	return xxhash.XXH3_64_default(data)
 }
 
+// Internal: prepares an Etag: checks max_bytes and fills the defaults.
 etag_prepare :: proc(cfg: Etag, env: ^Prepare_Env) -> Prepared {
 	if cfg.max_bytes < 0 {
 		return Prepared{problem = "max_bytes must not be negative"}
@@ -114,6 +115,7 @@ etag_if_none_match :: proc(value, etag: string) -> bool {
 	return false
 }
 
+// Internal: the chain step of Etag. The tag is made in an answer hook on the final answer.
 etag_run :: #force_inline proc(c: ^$C, data: rawptr, $next: proc(c: ^C) -> Res) -> Res {
 	d := (^Etag_Data)(data)
 	if d.skip != nil && d.skip(c) {

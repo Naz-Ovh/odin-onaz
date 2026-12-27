@@ -7,7 +7,11 @@ import jwt "onaz:crypto/jwt"
 
 // Jwt_Keys owns a replaceable set of verification keys. Do not copy it after use.
 
-// jwt_keys_set replaces the set. A custom allocator must remain valid and be safe across threads.
+// jwt_keys_set replaces the key set of k with the JWKS document json. Every key needs a unique, non-empty kid.
+// Fails: the jwt error for a nil set, a document over 1 MiB, a bad or duplicate kid, or no memory.
+// Memory: the parsed set is owned by k until the next set or jwt_keys_destroy; the old set is destroyed at the swap.
+// Thread: any thread. A custom allocator must stay valid and thread-safe. Use: middleware.jwt_keys_set(&keys, jwks_json) or_return
+// See: Jwt_Keys, jwt_keys_destroy
 @(require_results)
 jwt_keys_set :: proc(k: ^Jwt_Keys, json: []u8, allocator: runtime.Allocator = {}) -> jwt.Error {
 	if k == nil || len(json) > 1024 * 1024 {
@@ -43,7 +47,8 @@ jwt_keys_set :: proc(k: ^Jwt_Keys, json: []u8, allocator: runtime.Allocator = {}
 	return .None
 }
 
-// jwt_keys_destroy releases the set after the application has stopped using it.
+// jwt_keys_destroy releases the key set of k. Stop using k (and any Jwt that reads it) first.
+// Fails: none. A nil set does nothing. See: jwt_keys_set, Jwt_Keys
 jwt_keys_destroy :: proc(k: ^Jwt_Keys) {
 	if k == nil {
 		return

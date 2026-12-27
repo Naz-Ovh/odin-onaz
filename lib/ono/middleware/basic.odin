@@ -6,21 +6,22 @@ import "core:crypto/sha2"
 import "core:encoding/base64"
 import "core:strings"
 
+// Basic_User is one accepted login of Basic. The texts are copied at registration.
 Basic_User :: struct {
-	name:     string,
-	password: string,
+	name:     string, // Accepted user name.
+	password: string, // Its password, in clear only in this settings value.
 }
 
+// Basic configures HTTP Basic login. Pass it to use, group or a route call.
+// Fails: requests without valid credentials answer 401 with a WWW-Authenticate challenge.
+// Settings are checked once at registration; a wrong setting becomes an app_error at start.
+// See: basic_user, Bearer
 Basic :: struct {
-	users: []Basic_User,
-	realm: string,
-	check: proc(r: ^Request, name, password: string) -> bool,
-	skip:  Skip,
+	users: []Basic_User, // Accepted logins. Empty needs check.
+	realm: string, // Challenge realm, quoted. Empty sends an empty realm. Wrong characters or over 256 bytes: app_error.
+	check: proc(r: ^Request, name, password: string) -> bool, // Also accepts a login it approves. Nil uses users only.
+	skip:  Skip, // Passes the request on when true. Nil never skips.
 }
-
-// Basic_User holds one name and password accepted by Basic.
-
-// Basic checks HTTP Basic credentials against users or check.
 
 @(private)
 Basic_Digest :: struct {

@@ -3,19 +3,25 @@ package ono_compress
 import "onaz:ono/request"
 import prep "onaz:ono/middleware/prepare"
 
+// Skip decides for one request whether a middleware does nothing. True passes the request on.
 Skip :: request.Skip
 
+// Encoding is one content coding the compression middleware can send.
 Encoding :: enum u8 {
 	Zstd,
 	Gzip,
 }
 
+// Config configures compression. The zero value compresses by body type from 256 bytes,
+// zstd preferred over gzip, negotiated by Accept-Encoding. See compress.Config in the README table.
+// Fails: a level outside 0 to 10, a negative min_bytes, a repeated or unknown encoding, or a bad
+// type pattern becomes an app_error at start.
 Config :: struct {
-	skip:      Skip,
-	encodings: []Encoding,
-	level:     int,
-	min_bytes: int,
-	types:     []string,
+	skip:      Skip, // Passes the request on uncompressed when true. Nil never skips.
+	encodings: []Encoding, // Server preference order. Empty = Zstd, then Gzip.
+	level:     int, // Compression level 1 to 10. 0 = zstd 3 for zstd and the gzip default for gzip.
+	min_bytes: int, // Smallest body to compress, in bytes. 0 = 256.
+	types:     []string, // Media types to compress, with an optional *: "text/*", "application/*+json". Empty = the default text list.
 }
 
 eq_ci_ascii :: request.eq_ci_ascii

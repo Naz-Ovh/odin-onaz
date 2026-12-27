@@ -14,6 +14,7 @@ recycle_empty_locked :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	shard.free_head = handle
 }
 
+// Internal: copies a saved answer into a loop replay buffer, or arena when it does not fit there.
 clone_saved :: proc(s: Saved_Response, loop: ^Loop, arena: mem.Allocator) -> (Saved_Response, bool) {
 	if loop != nil {
 		if cloned, ok := saved_response_clone_inline(s, loop.bytes[:], loop.headers[:]); ok {

@@ -8,7 +8,9 @@ Nonce :: struct {
 	phrase: string,
 }
 
-// nonce returns the nonce prepared for the request.
+// nonce returns the base64 nonce made for this request, for templates such as
+// <script nonce="...">. It is "" when no CSP of Secure_Headers uses CSP_NONCE.
+// Memory: valid until the request ends. See: CSP_NONCE, Config
 nonce :: proc(r: ^request.Request) -> string {
 	if r == nil {
 		return ""

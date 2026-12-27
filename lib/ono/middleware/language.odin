@@ -4,34 +4,31 @@ package middleware
 import "core:strings"
 import i18n "onaz:i18n"
 
+// Language_Source is one place Language looks for a language tag, in the order of Config.from.
 Language_Source :: enum u8 {
-	Path,
-	Query,
-	Cookie,
-	Header,
+	Path, // A route parameter (path_param).
+	Query, // A query value (query_name).
+	Cookie, // A cookie value (cookie_name).
+	Header, // The Accept-Language header, negotiated.
 }
 
+// Language configures language selection. It sets Content-Language to the chosen supported tag
+// and Vary: Accept-Language when the header could decide. Read the pick with language(c).
+// Fails: empty, duplicate or invalid supported tags, an unknown source, or a bad cookie name
+// become an app_error at start. See: language, language_index
 Language :: struct {
-	supported:   []string, // "en", "pt-BR", … the first one is the fallback
-	from:        []Language_Source, // .Path, .Query, .Cookie, .Header; default: Query, Cookie, Header
-	path_param:  string, // Route parameter name for .Path; "lang" when empty
-	query_name:  string, // Query key for .Query; "lang" when empty
-	cookie_name: string, // Cookie name for .Cookie and remember; "lang" when empty
-	remember:    bool, // Keep a language from path or query in the cookie
-	skip:        Skip,
+	supported:   []string, // Tags in order, such as "en" and "pt-BR". Required. The first is the fallback.
+	from:        []Language_Source, // Places to look, in order. Empty = Query, Cookie, Header.
+	path_param:  string, // Route parameter name for .Path. Empty = "lang".
+	query_name:  string, // Query key for .Query. Empty = "lang".
+	cookie_name: string, // Cookie name for .Cookie and remember. Empty = "lang".
+	remember:    bool, // Keep a language picked from path or query in the cookie.
+	skip:        Skip, // Does nothing for the request when true. Nil never skips.
 }
 
 @(private)
 DEFAULT_LANGUAGE_NAME :: "lang"
 
-// Language_Source is one place where the middleware looks for a language.
-
-// Language configures the language middleware. supported lists the language tags in
-// order; the first one is the fallback. The default source order is Query, Cookie, Header.
-// A tag from path or query is kept in the cookie when remember is true. Empty, duplicate or
-// invalid supported tags are an app_error.
-
-// Language_Data is the prepared state of the language middleware.
 
 // Language_Pick is the result of looking through the configured sources for one request.
 @(private)

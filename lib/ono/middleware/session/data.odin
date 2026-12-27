@@ -32,7 +32,10 @@ data_valid :: proc(data: []u8) -> bool {
 	return true
 }
 
-// get returns a session value, loading the session on first use.
+// get returns the session value for key, loading the session on first use, and whether it exists.
+// Fails: false for a nil request, a destroyed session, no session middleware, or a blocking handler that ended.
+// Memory: the value is copied into the request arena when the handler may outlive the request head.
+// See: set, remove, destroy, renew
 @(require_results)
 get :: proc(r: ^Request, key: string) -> (string, bool) {
 	if r == nil { return "", false }
@@ -63,7 +66,10 @@ get :: proc(r: ^Request, key: string) -> (string, bool) {
 	return "", false
 }
 
-// set stores a key and value if they fit in the configured limit.
+// set stores key and val in the session, replacing any old value. It is saved when the answer goes out.
+// Fails: false for a nil request, an empty or over-64KiB key or value, a full session, a stream already
+// started, or when the session cannot load. Setting after destroy starts a fresh session.
+// Memory: key and val are copied into the session buffer. See: get, remove, destroy, renew
 @(require_results)
 set :: proc(r: ^Request, key, val: string) -> bool {
 	if r == nil { return false }
@@ -121,7 +127,8 @@ set :: proc(r: ^Request, key, val: string) -> bool {
 	return true
 }
 
-// remove removes a key when it exists.
+// remove deletes key from the session when it exists. It does nothing after a stream started.
+// See: get, set, destroy
 remove :: proc(r: ^Request, key: string) {
 	if r == nil { return }
 	block, locked := block_lock(r)
@@ -148,7 +155,8 @@ remove :: proc(r: ^Request, key: string) {
 	}
 }
 
-// destroy clears the session and expires its cookie.
+// destroy clears the session data and expires its cookie when the answer goes out.
+// See: remove, renew, set (set after destroy starts a fresh session)
 destroy :: proc(r: ^Request) {
 	if r == nil { return }
 	block, locked := block_lock(r)
@@ -165,7 +173,8 @@ destroy :: proc(r: ^Request) {
 	s.length, s.destroyed, s.dirty = 0, true, true
 }
 
-// renew replaces the identifier on the next save while retaining data.
+// renew gives the session a fresh identifier on the next save, keeping its data.
+// See: destroy, set
 renew :: proc(r: ^Request) {
 	if r == nil { return }
 	block, locked := block_lock(r)

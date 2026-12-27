@@ -8,13 +8,12 @@ DEFAULT_MAX_ERRORS :: 32
 // Invalid_Handler builds the answer for invalid input. It takes ^Request so it works with every Ctx state.
 Invalid_Handler :: #type proc(c: ^Request, issues: []valo.Issue) -> Res
 
-// Valid_Options configures valid_json, valid_form, valid_query and valid_params.
-// The zero value is safe: default valo options, up to 32 errors and the problem+json answer.
-// It may live on the stack of the handler; the answer does not point into it.
+// Valid_Options configures valid_json, valid_form, valid_query and valid_params. The zero value is safe.
+// Memory: it may live on the handler stack; the answer does not point into it.
 Valid_Options :: struct {
-	options:    valo.Options,
-	on_invalid: Invalid_Handler,
-	max_errors: int,
+	options:    valo.Options, // valo rules. Zero value selects the valo defaults.
+	on_invalid: Invalid_Handler, // Builds the answer for invalid input. Nil sends problem+json.
+	max_errors: int, // Most issues in the answer. 0 = 32 (DEFAULT_MAX_ERRORS).
 }
 
 // valid_max_errors resolves the error limit of a Valid_Options value.
@@ -110,9 +109,11 @@ fields_fixed_scratch :: proc(fields: []valo.Field) -> int {
 	return total
 }
 
-// valid_json checks the request body as JSON against fields and fills the bound targets.
-// It returns nil when the input is good, else 400 for bad JSON, 415 for a wrong content type or 422 for broken rules.
-// Strings in targets point into the body or the request arena and live until the request ends.
+// valid_json checks the JSON body against fields and fills the bound targets. Nil means valid.
+// Fails: 415 for a non-JSON Content-Type, 400 for a nil context or bad JSON, 422 for broken rules, 500 on arena failure.
+// Memory: strings in targets point into the body or request arena until the request ends. Built by on_invalid/problem+json.
+// Use: ono.valid_json(c, fields) or_return
+// See: valid_form, valid_query, valid_params, bind_json
 valid_json :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) -> Res {
 	if c == nil {
 		return Http_Error{status = 400, message = "no request"}
@@ -176,8 +177,10 @@ valid_kv_pairs :: proc(c: ^Ctx($S), pairs: []valo.Pair, fields: []valo.Field, op
 	return valid_report_answer(c, report.ok, report.issues, opts, max_errors)
 }
 
-// valid_form checks an urlencoded or multipart form against fields and fills the bound targets.
-// Text strings in targets point into the body or the request arena and live until the request ends.
+// valid_form checks a urlencoded or multipart form against fields and fills the bound targets.
+// Fails: the form parse status (400, 413 or 415) for a bad form, 400 for a nil context, 422 for
+// broken rules. Memory: target texts live in the body or arena until the request ends.
+// Use: ono.valid_form(c, fields) or_return. See: valid_json, form_value
 valid_form :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) -> Res {
 	if c == nil {
 		return Http_Error{status = 400, message = "no request"}
@@ -193,8 +196,10 @@ valid_form :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) -
 	return valid_kv_pairs(c, s.pairs, fields, opts)
 }
 
-// valid_query checks decoded query pairs against fields and fills the bound targets.
-// Text strings in targets point into the query text or the request arena and live until the request ends.
+// valid_query checks the decoded query pairs against fields and fills the bound targets.
+// Fails: 400 for a nil context, over MAX_QUERY_PAIRS pairs, or a name over MAX_FIELD_NAME; 422
+// for broken rules. Memory: target texts live in the query or arena until the request ends.
+// Use: ono.valid_query(c, fields) or_return. See: valid_json, query
 valid_query :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) -> Res {
 	if c == nil {
 		return Http_Error{status = 400, message = "no request"}
@@ -233,8 +238,10 @@ valid_query :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) 
 	return valid_kv_pairs(c, pairs[:], fields, opts)
 }
 
-// valid_params checks decoded route parameters against fields and fills the bound targets.
-// Text strings in targets point into the path text or the request arena and live until the request ends.
+// valid_params checks the decoded route parameters against fields and fills the bound targets.
+// Fails: 400 for a nil context, a bad parameter encoding, or a name over MAX_FIELD_NAME; 422 for
+// broken rules. Memory: target texts live in the path or arena until the request ends.
+// Use: ono.valid_params(c, fields) or_return. See: valid_json, param
 valid_params :: proc(c: ^Ctx($S), fields: []valo.Field, opts := Valid_Options{}) -> Res {
 	if c == nil {
 		return Http_Error{status = 400, message = "no request"}

@@ -5,15 +5,14 @@ import "core:net"
 import "core:sort"
 import "core:strings"
 
-// Ip_Filter configures address filtering.
+// Ip_Filter allows or refuses requests by client address (client_address). Deny wins over allow.
+// Fails: 403 with message for a missing, denied or unlisted address. A bad entry is an app_error.
 Ip_Filter :: struct {
-	allow:   []string,
-	deny:    []string,
-	message: string,
-	skip:    Skip,
+	allow:   []string, // Addresses, CIDR networks or inclusive a-b ranges to allow. Empty allows all not denied.
+	deny:    []string, // Addresses, networks or ranges to refuse. Checked first.
+	message: string, // Refusal text. Empty = "Forbidden".
+	skip:    Skip, // Skips the filter when true. Nil never skips.
 }
-
-// Ip_Filter controls access by client address or CIDR network.
 
 @(private)
 Ip_Interval :: struct {

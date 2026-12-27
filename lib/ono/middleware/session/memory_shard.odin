@@ -20,6 +20,7 @@ MEMORY_SWEEP_PER_SHARD :: 4
 MEMORY_ARENA_BLOCK :: 64 * 1024
 
 when ODIN_DEBUG {
+	// Internal: the allocator type of the memory store in debug builds.
 	Session_Tracking :: mem.Tracking_Allocator
 } else {
 	Session_Tracking :: struct {}

@@ -29,7 +29,11 @@ app_writable :: proc(root: ^App($S), what, subject: string) -> bool {
 	return true
 }
 
-// app_init creates an App owning state, its router and its setup allocations.
+// app_init creates an App that owns state, its router and its setup allocations in allocator. The option lists
+// are copied, so opts may live on the stack. A wrong option is noted for app_error; there is no error return.
+// Memory: free with app_destroy(&app). The app keeps no copy of state beyond the value given.
+// Use: app := ono.app_init(App_State, App_State{name = "onaz"}); defer ono.app_destroy(&app)
+// See: app_destroy, App_Options, start
 app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator := context.allocator) -> App(State) {
 	a: App(State)
 	a.allocator = allocator
@@ -60,7 +64,10 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	return a
 }
 
-// app_destroy releases every route, group, compiled chain and router entry.
+// app_destroy releases every route, group, compiled chain and router entry of the app. It waits for running
+// post_files cleanup jobs. On a group view it only clears the view. A nil app does nothing.
+// Memory: frees the app allocator memory it owns; the user State value is not freed by itself. Stop a server first.
+// Use: defer ono.app_destroy(&app). See: app_init, stop, shutdown
 app_destroy :: proc(a: ^App($State)) {
 	if a == nil {
 		return
@@ -120,8 +127,11 @@ app_destroy :: proc(a: ^App($State)) {
 	a^ = {}
 }
 
-// use appends global middleware on root apps or group-scoped middleware on group views. Each of mws is
-// a procedure or the config of a built-in middleware, such as `middleware.Cors{...}`, `timing` or `zstd`.
+// use adds middleware to a root app (all routes) or a group view (its routes only, from now on).
+// Each value is a procedure or a built-in settings struct, such as middleware.Cors{...}.
+// Fails: a nil app, a wrong setting, or a call after start is noted for app_error; start
+// then returns .Invalid. Settings are checked and copied at once, so they may be on the stack.
+// Memory: prepared in the app until app_destroy. See: group, group_use, route, every, some
 use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	root := app_root(a)
 	if root == nil {
@@ -143,7 +153,10 @@ use :: proc(a: ^App($S), mws: ..Middleware(S)) {
 	root.compiled = false
 }
 
-// on_error installs the handler called when a handler returns an Http_Error.
+// on_error installs the handler called when a handler returns an Http_Error. Its answer is
+// final: on_answer hooks run after it. Without one, the error is sent as plain text.
+// Fails: a nil app or a call after start is noted for app_error and installs nothing.
+// See: on_not_found, err, Http_Error
 on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res) {
 	root := app_root(a)
 	if root == nil {
@@ -158,7 +171,10 @@ on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res) {
 	}
 }
 
-// on_not_found installs the handler called when no route matches the path.
+// on_not_found installs the handler called when no route matches the path (404). Group
+// middleware of the longest matching prefix still runs around it.
+// Fails: a nil app or a call after start is noted for app_error and installs nothing.
+// See: on_error
 on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res) {
 	root := app_root(a)
 	if root == nil {
@@ -171,9 +187,11 @@ on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res) {
 	root.compiled = false
 }
 
-// group creates a prefixed route group view. Odin lacks generic type aliases,
-// so the view has type App(State) with _root pointing at the owning App.
-// A group of a host view keeps the host.
+// group creates a view whose routes get prefix in front, plus the given middleware. Odin has no generic type
+// aliases, so the view is an App(State) whose _root points at the owning app. A group of a group joins prefixes.
+// Fails: a nil app returns an empty view; after start a bad view whose routes are refused. Noted for app_error.
+// Memory: prefix is copied into the app; the view owns nothing. Settings structs are copied at once.
+// See: group_use, route, use
 group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S) {
 	root := app_root(a)
 	if root == nil {
@@ -233,12 +251,14 @@ group :: proc(a: ^App($S), prefix: string, mws: ..Middleware(S)) -> App(S) {
 	return view
 }
 
-// group_use appends middleware to a group for routes compiled after the call.
+// group_use adds middleware to a group view. Routes registered after the call get it;
+// earlier routes of the group do not. On a root app it is use.
+// Fails: as use. See: use, group, route
 group_use :: proc(g: ^App($S), mws: ..Middleware(S)) {
 	use(g, ..mws)
 }
 
-// route_void creates a route group view and invokes setup with it.
+// Internal: one form of route. Creates the group view and calls setup(r) once.
 route_void :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S))) {
 	if a == nil || setup == nil {
 		return
@@ -247,7 +267,7 @@ route_void :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S))) {
 	setup(&r)
 }
 
-// route_arg creates a route group view and invokes setup with it and data.
+// Internal: one form of route. Creates the group view and calls setup(r, data) once.
 route_arg :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data: $D), data: D) {
 	if a == nil || setup == nil {
 		return
@@ -256,7 +276,7 @@ route_arg :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data: $D)
 	setup(&r, data)
 }
 
-// route_ret creates a route group view and returns setup's result.
+// Internal: one form of route. Creates the group view, calls setup(r) and returns its result.
 route_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S)) -> $R) -> R {
 	if a == nil || setup == nil {
 		return {}
@@ -265,7 +285,7 @@ route_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S)) -> $R) ->
 	return setup(&r)
 }
 
-// route_arg_ret creates a route group view and passes data and setup's result through.
+// Internal: one form of route. Creates the group view, calls setup(r, data), returns its result.
 route_arg_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data: $D) -> $R, data: D) -> R {
 	if a == nil || setup == nil {
 		return {}
@@ -274,7 +294,11 @@ route_arg_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data:
 	return setup(&r, data)
 }
 
-// route is a modular route group wrapper around group().
+// route creates a group for prefix and calls setup with its view, so routes and scoped middleware live in their
+// own procedure. setup may take one data value and may return a value, which route then returns.
+// Fails: a nil app or setup does nothing (return forms give the zero value). After start: app_error via group.
+// Memory: the group and its settings live in the app until app_destroy. See: group, use, get
+// Use: ono.route(&app, "/api", user_routes)
 route :: proc{
 	route_void,
 	route_arg,

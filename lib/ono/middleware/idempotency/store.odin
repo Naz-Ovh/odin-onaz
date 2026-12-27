@@ -12,17 +12,22 @@ import rstore "onaz:ono/middleware/redis_store"
 // done list). The operations below are the clean place a Redis store would replace: acquire,
 // complete, drop, sweep and destroy. The rest of the middleware only calls them.
 
+// Internal: shards of the shared memory store, each with its own lock.
 SHARDS :: 16
 
+// Internal: hash buckets per shard.
 BUCKETS :: 256
 
+// Internal: entries one sweep may free.
 SWEEP_BUDGET :: 8
 
+// Internal: whether a store entry still runs or is complete.
 State :: enum u8 {
 	In_Progress,
 	Done,
 }
 
+// Internal: one in-flight or completed keyed request in the memory store.
 Entry :: struct {
 	live:        bool,
 	state:       State,
@@ -39,6 +44,7 @@ Entry :: struct {
 	size:        int, // Bytes reserved against max_bytes.
 }
 
+// Internal: one locked part of the memory store, with its buckets and done list.
 Shard :: struct {
 	mu:        sync.Mutex,
 	buckets:   []u32,
@@ -47,6 +53,7 @@ Shard :: struct {
 	done_tail: u32, // Newest completed entry.
 }
 
+// Internal: the shared memory store of the idempotency middleware.
 Store :: struct {
 	allocator:        mem.Allocator,
 	hash_seed:        u64,
@@ -69,6 +76,7 @@ Loop :: struct {
 	allocator: mem.Allocator,
 }
 
+// Internal: the outcome of acquiring a key in the store.
 Acquire_Kind :: enum u8 {
 	New,
 	Replay,
@@ -78,6 +86,7 @@ Acquire_Kind :: enum u8 {
 	Error,
 }
 
+// Internal: the result of acquire: its kind, shard, entry handle and replayed answer.
 Acquire :: struct {
 	kind:  Acquire_Kind,
 	shard: int,
@@ -85,6 +94,7 @@ Acquire :: struct {
 	saved: Saved_Response,
 }
 
+// Internal: the entry of a u32 handle (0 is none, handles start at 1).
 entry_at :: #force_inline proc(store: ^Store, handle: u32) -> ^Entry {
 	return &store.entries[int(handle) - 1]
 }
@@ -142,6 +152,7 @@ loop_destroy :: proc(data, state: rawptr, allocator: mem.Allocator) {
 	free(st, allocator)
 }
 
+// Internal: mixes two hashes into one.
 mix :: proc(a, b: u64) -> u64 {
 	return (a ~ b) * 0x9e3779b97f4a7c15
 }
@@ -165,6 +176,7 @@ fp_put :: #force_inline proc(seed: u64, text: string) -> u64 {
 	return x
 }
 
+// Internal: the first Authorization and Cookie header values of r, or "" each.
 private_headers :: proc(r: ^Request) -> (auth, cookie: string) {
 	has_auth, has_cookie := false, false
 	for h in r.req_headers {
@@ -216,6 +228,7 @@ fingerprint_parts :: proc(r: ^Request, seed: u64, auth, cookie: string, include_
 	return mix(h, seed)
 }
 
+// Internal: the fingerprint of r, with private headers when include_private holds.
 fingerprint :: proc(r: ^Request, seed: u64, include_private: bool) -> u64 {
 	auth, cookie := "", ""
 	if include_private {
@@ -257,6 +270,7 @@ store_prepare :: proc(store: ^Store, lifetime_seconds, max_bytes: int, env: ^Pre
 	return ""
 }
 
+// Internal: frees the owned texts and saved answer of entry. The caller holds its shard lock.
 free_entry_fields :: proc(store: ^Store, entry: ^Entry) {
 	if len(entry.scope) > 0 {
 		delete(entry.scope, store.allocator)
@@ -288,6 +302,7 @@ store_destroy :: proc(store: ^Store) {
 	sync.atomic_store_explicit(&store.bytes_used, 0, .Relaxed)
 }
 
+// Internal: reserves bytes against the store limit without evicting. False when they do not fit.
 try_reserve :: proc(store: ^Store, bytes: int) -> bool {
 	if bytes <= 0 || bytes > store.max_bytes {
 		return false
@@ -312,6 +327,7 @@ try_reserve :: proc(store: ^Store, bytes: int) -> bool {
 	}
 }
 
+// Internal: gives reserved bytes back to the store limit.
 release_bytes :: proc(store: ^Store, bytes: int) {
 	if bytes <= 0 {
 		return
@@ -376,10 +392,12 @@ evict_one :: proc(store: ^Store) -> bool {
 	return false
 }
 
+// Internal: the bucket of hash in shard.
 bucket_index :: proc(shard: ^Shard, hash: u64) -> int {
 	return int((hash >> 32) & u64(len(shard.buckets) - 1))
 }
 
+// Internal: the live handle for scope and key in shard, or 0. The caller holds the shard lock.
 find_locked :: proc(store: ^Store, shard: ^Shard, hash: u64, scope, key: string) -> u32 {
 	idx := bucket_index(shard, hash)
 	cur := shard.buckets[idx]
@@ -393,6 +411,7 @@ find_locked :: proc(store: ^Store, shard: ^Shard, hash: u64, scope, key: string)
 	return 0
 }
 
+// Internal: unlinks handle from the done list of shard. The caller holds the shard lock.
 done_remove :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	entry := entry_at(store, handle)
 	if entry.prev_done != 0 {
@@ -408,6 +427,7 @@ done_remove :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	entry.prev_done, entry.next_done = 0, 0
 }
 
+// Internal: links handle at the tail (newest) of the done list. The caller holds the shard lock.
 done_push_tail :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	entry := entry_at(store, handle)
 	entry.prev_done = shard.done_tail
@@ -420,6 +440,7 @@ done_push_tail :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	shard.done_tail = handle
 }
 
+// Internal: removes handle from its shard and frees its fields. The caller holds the shard lock.
 remove_locked :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	entry := entry_at(store, handle)
 	if !entry.live {
@@ -449,6 +470,7 @@ remove_locked :: proc(store: ^Store, shard: ^Shard, handle: u32) {
 	shard.free_head = handle
 }
 
+// Internal: tells whether a completed entry is past the store lifetime at now.
 expired :: proc(store: ^Store, entry: ^Entry, now: time.Tick) -> bool {
 	if entry.state != .Done {
 		return false
@@ -462,12 +484,14 @@ expired :: proc(store: ^Store, entry: ^Entry, now: time.Tick) -> bool {
 	return time.tick_diff(entry.done_at, now) >= time.Duration(store.lifetime_seconds) * time.Second
 }
 
+// Internal: locks every shard of the store, in order.
 lock_all :: proc(store: ^Store) {
 	for i in 0 ..< store.shard_count {
 		sync.mutex_lock(&store.shards[i].mu)
 	}
 }
 
+// Internal: unlocks every shard of the store, in reverse order.
 unlock_all :: proc(store: ^Store) {
 	for i := store.shard_count - 1; i >= 0; i -= 1 {
 		sync.mutex_unlock(&store.shards[i].mu)

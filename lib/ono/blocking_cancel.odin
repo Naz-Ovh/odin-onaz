@@ -14,8 +14,9 @@ blocking_run_cancel_callbacks :: proc(slot: ^Late_Slot, head: ^Cancel_Node) {
 	}
 }
 
-// cancelled reports from inside a blocking handler that the client is gone or the time limit
-// passed. It is false outside a blocking handler.
+// cancelled tells a blocking handler that the client left, the time limit passed, or the server stops.
+// Fails: none. It is false outside a blocking handler.
+// Thread: call it from the blocking handler thread, in a work loop. See: on_cancel, blocking
 cancelled :: proc(r: ^Request) -> bool {
 	if r == nil || r._block == nil {
 		return false
@@ -25,8 +26,10 @@ cancelled :: proc(r: ^Request) -> bool {
 	return sync.atomic_load_explicit(&block.cancel_flag, .Acquire) != 0
 }
 
-// on_cancel registers run to be called on the loop when the blocking request is cancelled.
-// It returns false outside a blocking handler, when cancelled already, or with no memory.
+// on_cancel registers run to run on the loop thread when this blocking request is cancelled.
+// Fails: false outside a blocking handler, when already cancelled, or when the arena has no memory.
+// Memory: data must stay valid until run runs (the handler arena). Thread: register from the handler.
+// See: cancelled, blocking
 on_cancel :: proc(r: ^Request, run: proc(r: ^Request, data: rawptr), data: rawptr = nil) -> bool {
 	if r == nil || run == nil || r._block == nil {
 		return false

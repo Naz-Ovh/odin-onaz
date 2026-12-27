@@ -46,4 +46,6 @@ client_address :: request.client_address
 
 Request :: request.Request
 Res :: request.Res
+
+// Skip decides for one request whether a middleware does nothing. True passes the request on.
 Skip :: request.Skip

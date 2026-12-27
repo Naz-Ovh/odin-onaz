@@ -13,8 +13,10 @@ MAX_CUSTOM_METHODS :: 24
 @(private)
 MAX_METHOD_NAME :: 24
 
+// Internal: the method bit of the first custom method. Bits below it are the standard seven.
 FIRST_CUSTOM_BIT :: len(Router_Method)
 
+// Internal: the method bit of a route that answers every method.
 ALL_BIT :: 31
 
 @(private)

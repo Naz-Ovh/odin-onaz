@@ -10,7 +10,11 @@ Compose :: struct($State: typeid) {
 	broken:  bool, // A part could not be prepared; the app that made it has the reason.
 }
 
-// every runs all parts in order, as if they were written one after the other.
+// every combines mws into one Middleware value that runs them in order, as if written out.
+// Fails: a nil app returns nil; a part that cannot be prepared makes a broken value, noted
+// for app_error when it is registered. Memory: prepared once in the app; store it until app_destroy.
+// Use: ono.use(&app, ono.every(&app, a, b))
+// See: except, some, use
 every :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
 	root := app_root(a)
 	if root == nil {
@@ -24,7 +28,11 @@ every :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
 	return compose_made(&list, compose_parts(root, mws, &env, &list))
 }
 
-// except runs the parts unless skip says true for the request; then none of them runs.
+// except combines mws into one Middleware value that runs them unless skip(r) is true, then none runs.
+// Fails: a nil app returns nil; a nil skip or an unpreparable part makes a broken value, noted
+// for app_error when registered. Memory: prepared once in the app until app_destroy.
+// Use: ono.use(&app, ono.except(&app, is_health, auth))
+// See: every, some, Skip
 except :: proc(a: ^App($S), skip: Skip, mws: ..Middleware(S)) -> Middleware(S) {
 	root := app_root(a)
 	if root == nil {
@@ -49,9 +57,11 @@ except :: proc(a: ^App($S), skip: Skip, mws: ..Middleware(S)) -> Middleware(S) {
 	return compose_made(&list, ok)
 }
 
-// some tries the parts in order. A part lets the request pass when it calls next. The first one that
-// does wins, and the rest of the chain runs from there. When none does, the answer of the last part is
-// the answer. Headers that a failed part set are dropped.
+// some tries the parts in order. A part passes when it calls next; the first that does wins and the rest of the
+// chain runs from there. When none does, the last part's answer is the answer. Body limits cannot be alternatives.
+// Fails: a nil app returns nil; no parts, a body limit part, or a bad part makes a broken value (app_error).
+// Memory: prepared once in the app until app_destroy. Use: ono.use(&app, ono.some(&app, basic_auth, bearer_auth))
+// See: every, except
 some :: proc(a: ^App($S), mws: ..Middleware(S)) -> Middleware(S) {
 	root := app_root(a)
 	if root == nil {

@@ -6,26 +6,41 @@ import server "onaz:net/http/server"
 import route_core "onaz:ono/router"
 import "onaz:valo"
 
+// Internal: response headers a request holds inline. More go to the request arena.
 INLINE_RESP_HEADERS :: 16
+
+// Internal: the most parameters one route may capture.
 MAX_PARAMS :: route_core.MAX_PARAMS
+
+// Internal: one captured route parameter, with its raw (still encoded) value.
 Param :: route_core.Param
 
+// Http_Error is an answer with a status and a message. A handler returns it, or or_return
+// gives it back. Without an error handler the framework sends it as plain text.
+// Use: return ono.err(400, "bad id") or id := ono.param(c, "id") or_return
 Http_Error :: struct {
-	status:  u16,
-	message: string,
+	status:  u16, // HTTP status of the answer. 0 becomes 500 when no error handler takes it.
+	message: string, // Answer text. Empty becomes "Error" on that path.
 }
 
+// Body is a complete answer: status, content type, bytes and an optional Location.
 Body :: struct {
-	status:       u16,
-	content_type: string,
-	data:         []u8,
-	location:     string,
+	status:       u16, // HTTP status. 0 becomes 200 when the answer is sent.
+	content_type: string, // Content-Type header. Empty leaves it out.
+	data:         []u8, // Body bytes. Not copied; must live until the answer is sent.
+	location:     string, // Location header. Empty leaves it out.
 }
 
+// Streamed marks an answer that stream_begin, sse_begin or live_open keeps sending.
 Streamed :: struct {}
 
+// Later marks an answer that defer_reply or a blocking handler sends later.
 Later :: struct {}
 
+// Res is the one return type of a handler or middleware. nil means success (go on, or a
+// 204 when nothing answered). or_return works because the other values are the failures.
+// Use: id := ono.param(c, "id") or_return
+// See: Body, Http_Error, Streamed, Later
 Res :: union {
 	Body,
 	Streamed,
@@ -33,18 +48,26 @@ Res :: union {
 	Http_Error,
 }
 
+// Internal: one response header set on a request. line is set only for header_static.
 Resp_Header :: struct {
 	name:  string,
 	value: string,
 	line:  string,
 }
 
+// Skip decides for one request whether a middleware does nothing. True passes the request on.
 Skip :: #type proc(r: ^Request) -> bool
 
+// Answer_Hook runs with the final answer, just before it goes to the engine. It may change
+// the answer. It does not run for a stream that has already started.
+// See: Finish_Hook, on_answer, answer_hold
 Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
 
+// Finish_Hook runs after the answer went to the engine, with its status and body byte count.
+// See: Answer_Hook, on_finish
 Finish_Hook :: #type proc(r: ^Request, status: u16, body_bytes: int, data: rawptr)
 
+// Internal: moves hook texts that point into a moved request head.
 Hook_Move :: #type proc(node: ^Hook_Node, old_lo, old_hi: uintptr, new_base: uintptr)
 
 // Answer_Hold names one held answer. It may be copied and used on the loop thread while the app lives.
@@ -78,6 +101,7 @@ Answer_Run :: struct {
 	pending: bool,
 }
 
+// Internal: one answer or finish hook of a request. Lives in the request arena.
 Hook_Node :: struct {
 	next:   ^Hook_Node,
 	answer: Answer_Hook,
@@ -86,12 +110,16 @@ Hook_Node :: struct {
 	data:   rawptr,
 }
 
+// Internal: one set_value value of a request, linked by type.
 Value_Node :: struct {
 	next: ^Value_Node,
 	id:   typeid,
 	data: rawptr,
 }
 
+// Request is the state-free part of a request. Built-in middleware and skip rules use it;
+// a ^Ctx(State) converts to ^Request. Nothing in it points into itself, so a copy is as good.
+// Memory: valid while the handler runs. After defer_reply, read it again from the moved Ctx.
 Request :: struct {
 	method:        string,
 	path:          string,
@@ -126,28 +154,34 @@ Request :: struct {
 	_late_slot:    rawptr, // The late slot this request landed in, or nil.
 }
 
+// Internal: what a stream reported at its end. Set by stream_begin and sse_begin.
 Stream_State :: struct {
 	status:       u16,
 	event_stream: bool, // Set by sse_begin, for live_open.
 	bytes:        int,
 }
 
+// Internal: the matched route pattern and its series, for route_pattern.
 Route_Pattern :: struct {
 	pattern: string,
 	series:  int,
 }
 
+// Form_File is one file part of a parsed form body.
+// Memory: data points into the request body and lives until the request ends.
 Form_File :: struct {
-	name:          string,
-	content_type:  string,
-	data:          []u8,
+	name:          string, // File name the client sent. Untrusted: never use it as a path.
+	content_type:  string, // Part Content-Type. Empty when the part had none.
+	data:          []u8, // File bytes. Empty when the part had none.
 }
 
+// Internal: a Form_File with the form field it arrived under.
 Form_File_Entry :: struct {
 	field: string,
 	file:  Form_File,
 }
 
+// Internal: the parsed form of one request, in the request arena.
 Form_State :: struct {
 	pairs:  []valo.Pair,
 	files:  []Form_File_Entry,
@@ -155,12 +189,14 @@ Form_State :: struct {
 	issue:  valo.Issue,
 }
 
+// Internal: one trusted proxy address or network, for client_address.
 Trusted_Range :: struct {
 	bytes: [16]u8,
 	bits:  u8,
 	v6:    bool,
 }
 
+// Internal: the per-app request environment: late bridge, trusted proxies, proxy header.
 Request_Env :: struct {
 	late:         Late_Bridge,
 	trusted:      []Trusted_Range,

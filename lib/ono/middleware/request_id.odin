@@ -5,12 +5,13 @@ import "core:crypto"
 import "core:mem"
 import "core:strings"
 
-// Request_Id configures request IDs.
+// Request_Id configures per-request IDs: one ID in the request and answer header, read with
+// request_id(c). The zero value generates 32 lower-case hex digits under X-Request-Id.
 Request_Id :: struct {
-	header:         string,
-	trust_incoming: bool,
-	generate:       proc(r: ^Request, buf: []u8) -> string,
-	skip:           Skip,
+	header:         string, // Request and response header name. Empty = "X-Request-Id". A bad token is an app_error.
+	trust_incoming: bool, // Accept an incoming ID of 1 to 128 bytes of [A-Za-z0-9._-]. False always generates.
+	generate:       proc(r: ^Request, buf: []u8) -> string, // Makes the ID into buf (128 bytes, arena). Nil uses the built-in generator.
+	skip:           Skip, // Leaves the request untouched when true. Nil never skips.
 }
 
 // REQUEST_ID_DEFAULT_HEADER is the header name used when the config leaves it empty.
@@ -20,11 +21,7 @@ REQUEST_ID_DEFAULT_HEADER :: "X-Request-Id"
 @(private)
 REQUEST_ID_MAX_BYTES :: 128
 
-// Request_Id configures the request ID middleware. A trusted incoming ID must be 1 to 128
-// bytes of [A-Za-z0-9._-]. Otherwise a generated ID is 32 lower-case hex digits. A generator may
-// be supplied; it gets the request and a scratch buffer from the request arena.
-
-// Request_Id_State is one loop's generator. It is aligned to a cache line so two loops never share one.
+// Internal: one loop's request ID generator, aligned to a cache line.
 @(private)
 Request_Id_State :: struct #align(64) {
 	seed0:   u64,

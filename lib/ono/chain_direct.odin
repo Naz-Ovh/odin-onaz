@@ -5,8 +5,10 @@ package ono
 import jwt "onaz:crypto/jwt"
 import "onaz:ono/middleware"
 
-// cors_with applies explicit CORS settings. It prepares them for this one request, so it is slower than
-// use with a middleware.Cors, which prepares them once.
+// cors_with applies explicit CORS settings for this one request, then runs the rest of the chain.
+// Fails: 500 for invalid settings. A nil context returns nil. Settings are prepared per request, so
+// use with a middleware.Cors (prepared once) is faster. Other *_with calls below work the same way.
+// See: middleware.Cors, timing_with, zstd_with
 cors_with :: proc(c: ^Ctx($S), cfg: middleware.Cors) -> Res {
 	if c == nil {
 		return nil
@@ -23,7 +25,10 @@ cors_with :: proc(c: ^Ctx($S), cfg: middleware.Cors) -> Res {
 	return cors_run(c, p.data)
 }
 
-// jwt_auth_middleware keeps the original direct-call API.
+// jwt_auth_middleware verifies a JWT with cfg for this request, then runs the rest of the chain.
+// Fails: 401 for a missing or unverifiable token, 500 for invalid settings or no arena memory.
+// A nil context returns nil. Prefer middleware.Jwt in use, which prepares its settings once.
+// See: middleware.Jwt, Jwt_Keys
 jwt_auth_middleware :: proc(c: ^Ctx($S), cfg: middleware.Jwt) -> Res {
 	if c == nil {
 		return nil
@@ -61,7 +66,8 @@ jwt_auth_middleware :: proc(c: ^Ctx($S), cfg: middleware.Jwt) -> Res {
 	return jwt_run(c, prepared.data)
 }
 
-// timing_with applies explicit timing settings. It prepares them for this one request.
+// timing_with applies explicit timing settings for this one request. It prepares them per request.
+// Fails: 500 for invalid settings. A nil context returns nil. See: middleware.Timing, cors_with
 timing_with :: proc(c: ^Ctx($S), cfg: middleware.Timing) -> Res {
 	if c == nil {
 		return nil
@@ -75,7 +81,8 @@ timing_with :: proc(c: ^Ctx($S), cfg: middleware.Timing) -> Res {
 	return timing_run(c, p.data)
 }
 
-// zstd_with applies explicit compression settings. It prepares them for this one request.
+// zstd_with applies explicit compression settings for this one request. It prepares them per request.
+// Fails: 500 for invalid settings. A nil context returns nil. See: middleware.Zstd, cors_with
 zstd_with :: proc(c: ^Ctx($S), cfg: middleware.Zstd) -> Res {
 	if c == nil {
 		return nil

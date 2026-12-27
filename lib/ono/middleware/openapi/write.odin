@@ -13,6 +13,7 @@ Doc_Writer :: struct {
 	validation_used: bool,
 }
 
+// Internal: the problem+json media type of validation error answers in the document.
 PROBLEM_TYPE :: "application/problem+json"
 
 // key_str writes `,"name":` with the name escaped. The comma is left out for the first key.

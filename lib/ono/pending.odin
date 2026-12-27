@@ -20,6 +20,7 @@ SWEEP_MAX_FREE :: 512
 @(private)
 POOL_LIST_KEEP :: 64
 
+// Internal: one pooled slot for a request head and body that waits for its body or an answer.
 Pending_Req :: struct {
 	kind:       Req_User_Kind,
 	next_free:  ^Pending_Req,

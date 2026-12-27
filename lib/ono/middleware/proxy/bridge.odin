@@ -4,6 +4,8 @@ import "onaz:ono/request"
 import prep "onaz:ono/middleware/prepare"
 
 Request :: request.Request
+
+// Internal: decides for one request whether the proxy passes it to the next handler.
 Skip :: request.Skip
 Header_Pair :: request.Header_Pair
 Resp_Header :: request.Resp_Header

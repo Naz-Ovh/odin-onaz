@@ -3,12 +3,17 @@ package request
 import "core:strconv"
 import "core:strings"
 
+// Internal: writes value as decimal digits to b.
 append_digits :: proc(b: ^strings.Builder, value: int) {
 	buf: [32]u8
 	text := strconv.write_int(buf[:], i64(value), 10)
 	strings.write_string(b, text)
 }
 
+// set_cookie appends one Set-Cookie response header for ck. Empty attributes are left out.
+// Fails: false for a nil request, an empty name, or when the arena has no memory.
+// Memory: the header text is built in the request arena; ck itself is not kept.
+// See: Cookie, cookie
 set_cookie :: proc(r: ^Request, ck: Cookie) -> bool {
 	if r == nil || len(ck.name) == 0 {
 		return false

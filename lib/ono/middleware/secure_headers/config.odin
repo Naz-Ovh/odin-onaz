@@ -2,23 +2,31 @@ package secure_headers
 
 import "onaz:ono/request"
 
+// Skip decides for one request whether a middleware does nothing. True passes the request on.
 Skip :: request.Skip
 
+// Header_Setting is one security header value in Config. nil sends the default value, false
+// leaves the header out, true sends the default (an error where there is none), a string sends that text.
 Header_Setting :: union {
 	bool,
 	string,
 }
 
+// Permission is one feature of Permissions-Policy.
 Permission :: struct {
-	name:  string,
-	allow: []string,
+	name:  string, // Feature name, such as "camera". A bad form is an app_error.
+	allow: []string, // "self", "*" or an origin such as "https://app.example". Empty means none.
 }
 
+// Reporting_Endpoint is one named URL of Reporting-Endpoints.
 Reporting_Endpoint :: struct {
-	name: string,
-	url:  string,
+	name: string, // Endpoint name in the report_to group.
+	url:  string, // Endpoint URL.
 }
 
+// Config configures the security headers middleware. The zero value sends the modern defaults
+// (COOP, CORP, Origin-Agent-Cluster, Referrer-Policy, HSTS and the X- headers). A header the
+// handler sets itself wins over the default. Wrong settings become an app_error at start.
 Config :: struct {
 	content_security_policy:             Csp,             // not sent when empty
 	content_security_policy_report_only: Csp,             // not sent when empty
@@ -39,32 +47,35 @@ Config :: struct {
 	skip:                                Skip,
 }
 
+// Csp holds the sources of one Content-Security-Policy. Each []string field is that directive's
+// source list, sent space-joined. Empty lists are left out. CSP_NONCE in a list becomes a fresh
+// per-request nonce. A source with a line break, ";" or ",", or a bare keyword, is an app_error.
 Csp :: struct {
-	default_src:               []string,
-	script_src:                []string,
-	script_src_attr:           []string,
-	script_src_elem:           []string,
-	style_src:                 []string,
-	style_src_attr:            []string,
-	style_src_elem:            []string,
-	img_src:                   []string,
-	font_src:                  []string,
-	connect_src:               []string,
-	media_src:                 []string,
-	object_src:                []string,
-	frame_src:                 []string,
-	child_src:                 []string,
-	manifest_src:              []string,
-	worker_src:                []string,
-	base_uri:                  []string,
-	form_action:               []string,
-	frame_ancestors:           []string,
-	navigate_to:               []string,
-	sandbox:                   []string,
-	require_trusted_types_for: []string,
-	trusted_types:             []string,
-	report_uri:                string,
-	report_to:                 string,
-	upgrade_insecure_requests: bool,
-	block_all_mixed_content:   bool,
+	default_src:               []string, // default-src sources. Empty leaves the directive out.
+	script_src:                []string, // script-src sources.
+	script_src_attr:           []string, // script-src-attr sources.
+	script_src_elem:           []string, // script-src-elem sources.
+	style_src:                 []string, // style-src sources.
+	style_src_attr:            []string, // style-src-attr sources.
+	style_src_elem:            []string, // style-src-elem sources.
+	img_src:                   []string, // img-src sources.
+	font_src:                  []string, // font-src sources.
+	connect_src:               []string, // connect-src sources.
+	media_src:                 []string, // media-src sources.
+	object_src:                []string, // object-src sources.
+	frame_src:                 []string, // frame-src sources.
+	child_src:                 []string, // child-src sources.
+	manifest_src:              []string, // manifest-src sources.
+	worker_src:                []string, // worker-src sources.
+	base_uri:                  []string, // base-uri sources.
+	form_action:               []string, // form-action sources.
+	frame_ancestors:           []string, // frame-ancestors sources.
+	navigate_to:               []string, // navigate-to sources.
+	sandbox:                   []string, // sandbox tokens.
+	require_trusted_types_for: []string, // require-trusted-types-for tokens.
+	trusted_types:             []string, // trusted-types sources.
+	report_uri:                string, // report-uri value. Empty leaves it out.
+	report_to:                 string, // report-to group name. Empty leaves it out.
+	upgrade_insecure_requests: bool, // Sends upgrade-insecure-requests when true.
+	block_all_mixed_content:   bool, // Sends block-all-mixed-content when true.
 }

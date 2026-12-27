@@ -10,12 +10,19 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
+// Internal: the default cache lifetime when Config.max_age_seconds is 0, in seconds.
 DEFAULT_MAX_AGE_SECONDS :: 60
+
+// Internal: the default per-loop cache size when Config.max_bytes is 0, in bytes.
 DEFAULT_MAX_BYTES :: 4 * 1024 * 1024
+
+// Internal: the default largest kept answer when Config.max_entry_bytes is 0, in bytes.
 DEFAULT_MAX_ENTRY_BYTES :: 1024 * 1024
 
+// Internal: entries in one purge log.
 PURGE_LOG_MAX :: 16
 
+// Internal: longest purge prefix a log entry holds, in bytes.
 PURGE_PREFIX_MAX :: 256
 
 // Config configures the response cache. The zero value keeps 200 answers of GET for 60

@@ -30,11 +30,10 @@ Test_Error :: enum {
 	Out_Of_Memory,
 }
 
-// Test_Options configures a test client. timeout_ms defaults to 5000. keep_cookies sends saved
-// Set-Cookie values in later requests.
+// Test_Options configures a test client for test_client.
 Test_Options :: struct {
-	timeout_ms:   int,
-	keep_cookies: bool,
+	timeout_ms:   int, // Milliseconds one request may take. 0 or less = 5000.
+	keep_cookies: bool, // Send saved Set-Cookie values back in later requests when true.
 }
 
 // Test_Answer is one answer of test_send or test_more. Its slices stay valid until the next call.
@@ -297,9 +296,11 @@ test_client_init_arrays :: proc(t: ^Test_Client($S)) {
 	t.cookies = make([dynamic]Header_Pair, 0, 0, t.allocator)
 }
 
-// test_client creates a test client for a. It runs the same worker as a server, but joins the app
-// to the test client with a local socket pair instead of a port. The current thread owns the loop
-// until test_end.
+// test_client creates a client for app a on a local socket pair (no port), running the real parser, router,
+// middleware and answer writer on the calling thread's loop.
+// Fails: .Invalid for a nil app; .Allocation and the compile or setup loop errors otherwise.
+// Memory: the client owns its loop and buffers in allocator. Free with test_end.
+// Thread: create, use and end it on one thread. Use: t, _ := ono.test_client(&app) or_return. See: test_send
 @(require_results)
 test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.allocator) -> (^Test_Client(S), loop.Error) {
 	if a == nil {
@@ -410,7 +411,8 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 	return t, .None
 }
 
-// test_end closes the pair, joins nothing and releases the loop and all test client memory.
+// test_end closes the socket pair and releases the loop and all test client memory.
+// Fails: none. A nil client does nothing. Thread: the thread that created it. See: test_client
 test_end :: proc(t: ^Test_Client($S)) {
 	if t == nil {
 		return
@@ -424,7 +426,8 @@ test_end :: proc(t: ^Test_Client($S)) {
 	test_client_release(t)
 }
 
-// test_header returns the first header with name, ignoring case.
+// test_header returns the first answer header with name, ignoring case, and whether it exists.
+// Memory: valid until the next test_send or test_more. See: test_send, Test_Answer
 test_header :: proc(a: ^Test_Answer, name: string) -> (string, bool) {
 	if a == nil {
 		return "", false
@@ -437,8 +440,10 @@ test_header :: proc(a: ^Test_Answer, name: string) -> (string, bool) {
 	return "", false
 }
 
-// test_json unmarshals the answer body into out. Strings and slices in out are allocated with
-// context.allocator.
+// test_json unmarshals the answer body as JSON into out.
+// Fails: false for a nil answer or out, an answer error, an empty body, or invalid JSON.
+// Memory: texts and slices in out use the context allocator; the caller frees them.
+// See: test_send, bind_json
 test_json :: proc(a: ^Test_Answer, out: ^$T) -> bool {
 	if a == nil || out == nil || a.error != .None || len(a.body) == 0 {
 		return false
@@ -447,8 +452,11 @@ test_json :: proc(a: ^Test_Answer, out: ^$T) -> bool {
 	return uerr.kind == .None
 }
 
-// test_send sends one request through the real parser, router, middleware, handler and answer
-// writer without a port, and runs the loop until the answer is complete or the time limit ends.
+// test_send sends one request through the real stack without a port and runs until the answer is complete or
+// the time limit (Test_Options.timeout_ms) ends. The failure kind is Test_Answer.error.
+// Fails: .Timeout, .Closed, .Invalid (nil client), .Bad_Request, .Bad_Response, .Too_Large over 64 MiB, .Out_Of_Memory.
+// Memory: headers and body stay valid until the next test_send or test_more. Thread: the creating thread.
+// See: test_more, test_client, Test_Answer
 test_send :: proc(
 	t: ^Test_Client($S),
 	method, target: string,
@@ -499,8 +507,11 @@ test_send :: proc(
 	return t.answer
 }
 
-// test_more runs the loop again for an answer that stays open. It returns as soon as new bytes
-// arrive or the answer completes, or with .Timeout when nothing came before the limit.
+// test_more runs the loop again for an answer that stays open (a stream, SSE, or a late reply).
+// It returns as soon as new bytes arrive or the answer completes.
+// Fails: .Timeout when nothing came before the limit; .Closed when not connected or the peer ended;
+// the loop error mapped to Test_Error otherwise. Memory: as test_send, until the next call.
+// Thread: the creating thread. See: test_send, sse_begin, live_open
 test_more :: proc(t: ^Test_Client($S)) -> Test_Answer {
 	ans: Test_Answer
 	if t == nil {

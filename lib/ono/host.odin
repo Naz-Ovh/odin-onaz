@@ -214,7 +214,11 @@ host_find :: proc(root: ^App($S), host: string, values: ^[MAX_PARAMS]string) -> 
 	return -1
 }
 
-// host_view returns a view for the routes of a host. The same pattern, in any case, gives the same routes.
+// host returns a view whose routes only match the given Host pattern: dot-separated labels, exact, "*" as the first
+// label, or ":name" captures (read with param). No port. The same pattern, in any case, gives the same routes.
+// Fails: a nil app returns an empty view; a bad pattern or a call after start gives a bad view (routes refused).
+// Memory: the pattern is copied into the app. Both failures are noted for app_error.
+// See: group, mount, app_error
 host :: proc(a: ^App($S), pattern: string) -> App(S) {
 	root := app_root(a)
 	if root == nil {

@@ -24,12 +24,16 @@ import "core:strings"
 // MAX_SECURE_HEADERS is the number of fixed headers one config can send.
 MAX_SECURE_HEADERS :: 16
 
-// NONCE_BYTES is the size of one request nonce; NONCE_B64_BYTES is its base64 length.
+// NONCE_BYTES is the size of one request nonce, in bytes.
 NONCE_BYTES :: 16
+
+// NONCE_B64_BYTES is the base64 length of one nonce.
 NONCE_B64_BYTES :: 24
 
-// NONCE_PREFIX starts a nonce source in a CSP, and NONCE_PHRASE_BYTES is the length of one.
+// NONCE_PREFIX starts a nonce source in a CSP policy text.
 NONCE_PREFIX :: "'nonce-"
+
+// NONCE_PHRASE_BYTES is the byte length of one "'nonce-<base64>'" CSP source.
 NONCE_PHRASE_BYTES :: len(NONCE_PREFIX) + NONCE_B64_BYTES + 1
 
 // NONCE_POOL_BYTES is the random buffer that each loop keeps; one loop refills it as a whole.

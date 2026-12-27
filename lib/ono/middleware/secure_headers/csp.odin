@@ -10,8 +10,6 @@ CSP_NONCE :: "'nonce'"
 // CSP_NONCE_MARK stands for a nonce in a prepared CSP text. No checked source can contain it.
 CSP_NONCE_MARK :: "\x01"
 
-// Csp is one Content-Security-Policy: every directive of CSP level 3. An empty field is left out.
-// A source list holds hosts, schemes and quoted keywords; CSP_NONCE stands for the request nonce.
 
 // Csp_Template is a CSP header whose sources hold one or more nonce markers. The literal pieces
 // were checked and built once; a request only joins them with its nonce phrase.
@@ -29,6 +27,7 @@ Csp_Writer :: struct {
 	nonces: int,
 }
 
+// Internal: CSP keywords that are only valid quoted. A bare use is an app_error.
 CSP_BARE_KEYWORDS :: [?]string{
 	"self",
 	"none",

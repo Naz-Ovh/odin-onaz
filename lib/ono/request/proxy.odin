@@ -4,6 +4,7 @@ import "core:net"
 import "core:strconv"
 import server "onaz:net/http/server"
 
+// Internal: parses an IPv4 or IPv6 literal (no port, no brackets). Mapped IPv6 folds to IPv4.
 ip_parse :: proc(text: string) -> (addr: net.Address, ok: bool) {
 	if len(text) == 0 {
 		return nil, false
@@ -34,6 +35,7 @@ ip_parse :: proc(text: string) -> (addr: net.Address, ok: bool) {
 	return ip_fold(net.Address(a6)), true
 }
 
+// Internal: folds an IPv4-mapped IPv6 address to IPv4. Other addresses pass through.
 ip_fold :: proc(addr: net.Address) -> net.Address {
 	a6, is6 := addr.(net.IP6_Address)
 	if !is6 {
@@ -46,6 +48,7 @@ ip_fold :: proc(addr: net.Address) -> net.Address {
 	return addr
 }
 
+// Internal: the address bytes of addr, and whether it is IPv6.
 ip_bytes :: proc(addr: net.Address) -> (bytes: [16]u8, v6: bool) {
 	switch a in addr {
 	case net.IP4_Address:
@@ -61,6 +64,7 @@ ip_bytes :: proc(addr: net.Address) -> (bytes: [16]u8, v6: bool) {
 	return bytes, false
 }
 
+// Internal: parses "unix", an address, or a network such as 10.0.0.0/8 into a Trusted_Range.
 trusted_parse :: proc(text: string) -> (r: Trusted_Range, unix: bool, ok: bool) {
 	if text == "unix" {
 		return {}, true, true
@@ -106,6 +110,7 @@ trusted_parse :: proc(text: string) -> (r: Trusted_Range, unix: bool, ok: bool) 
 	return r, false, true
 }
 
+// Internal: parses an IPv6 literal without folding a mapped IPv4 form.
 ip_parse_unfolded :: proc(text: string) -> (addr: net.Address, v6: bool) {
 	a6, ok := net.parse_ip6_address(text)
 	if !ok {
@@ -114,11 +119,13 @@ ip_parse_unfolded :: proc(text: string) -> (addr: net.Address, v6: bool) {
 	return net.Address(a6), true
 }
 
+// Internal: tells whether addr is an IPv4-mapped IPv6 address.
 ip_is_mapped :: proc(addr: net.Address) -> bool {
 	_, is4 := ip_fold(addr).(net.IP4_Address)
 	return is4
 }
 
+// Internal: tells whether addr lies in the network r. Families must match.
 range_has :: proc(r: Trusted_Range, addr: net.Address) -> bool {
 	bytes, v6 := ip_bytes(addr)
 	return range_has_bytes(r, bytes, v6)
@@ -143,6 +150,7 @@ range_has_bytes :: proc(r: Trusted_Range, bytes: [16]u8, v6: bool) -> bool {
 	return true
 }
 
+// Internal: tells whether ch may appear in an HTTP header name token.
 header_token_char :: proc "contextless" (ch: u8) -> bool {
 	switch ch {
 	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9':
@@ -153,6 +161,7 @@ header_token_char :: proc "contextless" (ch: u8) -> bool {
 	return false
 }
 
+// Internal: tells whether addr lies in a trusted range of env.
 is_trusted :: proc(env: ^Request_Env, addr: net.Address) -> bool {
 	bytes, v6 := ip_bytes(addr)
 	for r in env.trusted {
@@ -163,6 +172,11 @@ is_trusted :: proc(env: ^Request_Env, addr: net.Address) -> bool {
 	return false
 }
 
+// client_address returns the peer address of the request. A trusted proxy peer is followed
+// through the proxy header from the right, stopping at the first untrusted address.
+// Fails: false when there is no peer (a Unix socket, a manually built request without a
+// saved blocking address). In an on_finish hook the client may already be gone; ask first.
+// See: App_Options.trusted_proxies, trusted_parse
 client_address :: proc(r: ^Request) -> (net.Address, bool) {
 	if r == nil {
 		return nil, false

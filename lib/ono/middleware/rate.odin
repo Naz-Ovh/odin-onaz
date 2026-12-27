@@ -10,18 +10,18 @@ import "core:sync"
 import "core:time"
 import "onaz:ratelimit"
 
-// Rate configures request rate limits.
+// Rate limits requests per key across all loops. The default key is the client address,
+// IPv6 grouped by /64. Fails: 429 (or on_limit) when the limit is reached, 403 when there is
+// no client address and no key, 500 when the arena has no memory for the headers.
 Rate :: struct {
-	limit:          int,
-	window_seconds: int,
-	key:            proc(r: ^Request) -> string,
-	max_keys:       int,
-	on_limit:       proc(r: ^Request) -> Res,
-	no_headers:     bool,
-	skip:           Skip,
+	limit:          int, // Requests allowed per window per key. 0 = 100.
+	window_seconds: int, // Window in seconds. 0 = 60.
+	key:            proc(r: ^Request) -> string, // Request key. Nil uses the client address.
+	max_keys:       int, // Keys remembered at once. 0 = 4096; the least recent key is dropped when full.
+	on_limit:       proc(r: ^Request) -> Res, // Answer when limited. Nil answers 429.
+	no_headers:     bool, // Sends no RateLimit or Retry-After headers when true.
+	skip:           Skip, // Skips the limiter when true. Nil never skips.
 }
-
-// Rate limits requests by key across all loops of the server.
 
 @(private)
 RATE_NUMBER_BYTES :: 24

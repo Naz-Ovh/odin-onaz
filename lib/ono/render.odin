@@ -8,8 +8,11 @@ import tmpl "onaz:text/html_template"
 @(private)
 RENDER_FIRST_BYTES :: 4096
 
-// render writes view with data into the request arena as an HTML response.
-// A failed render returns the ono 500 error.
+// render renders view with data into the request arena and answers with it as HTML.
+// Fails: 500 for a nil context, view or data, an arena failure, or a template that fails.
+// Memory: the page lives in the request arena until the answer is sent.
+// Use: return ono.render(c, c.app.view, &page)
+// See: html, text
 render :: proc(c: ^Ctx($S), view: ^tmpl.View($T), data: ^T, status: u16 = 200) -> Res {
 	if c == nil || view == nil || data == nil {
 		return err(500, "template render error")

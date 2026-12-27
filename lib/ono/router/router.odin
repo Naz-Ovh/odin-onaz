@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "core:mem"
 import "core:strings"
 
+// Internal: the seven standard methods, as method bits 0 to 6.
 Router_Method :: enum u8 {
 	Get = 0,
 	Head = 1,
@@ -14,12 +15,14 @@ Router_Method :: enum u8 {
 	Options = 6,
 }
 
+// Internal: the outcome of a router match.
 Router_Status :: enum {
 	Found,
 	Not_Found,
 	Method_Not_Allowed,
 }
 
+// Internal: the result of a router match: status, route index, parameters and Allow text.
 Router_Result :: struct {
 	status:      Router_Status,
 	route_index: int,
@@ -49,6 +52,7 @@ Router :: struct {
 	rules:        [dynamic]Rule_Def, // Every rule of a pattern, compiled when the pattern was added.
 }
 
+// Internal: the setup allocator of r, or the context allocator when r has none.
 allocator :: proc(r: ^Router) -> mem.Allocator {
 	if r != nil && r.allocator.procedure != nil {
 		return r.allocator
@@ -201,6 +205,7 @@ router_method_from_string :: proc "contextless" (method: string) -> (Router_Meth
 	return Router_Method(intrinsics.count_trailing_zeros(mask)), true
 }
 
+// Internal: the method name of m, or "" for a value outside the seven standard methods.
 method_name :: proc "contextless" (m: Router_Method) -> string {
 	switch m {
 	case .Get:

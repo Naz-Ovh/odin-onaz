@@ -3,10 +3,8 @@ package request
 import "core:crypto"
 import "core:mem"
 
-// A Saved_Response is the full answer that the response cache and the idempotency store keep:
-// status, body, content type, location and checked fixed header lines. The bytes belong to the
-// store and are copied once when the answer is made.
-
+// Internal: a full answer kept by the response cache or the idempotency store. The bytes
+// belong to the store, made by one copy in saved_response_build.
 Saved_Response :: struct {
 	status:       u16,
 	content_type: []u8,

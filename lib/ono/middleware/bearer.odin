@@ -5,16 +5,16 @@ import "core:crypto"
 import "core:mem"
 import "core:strings"
 
-// Bearer configures token authentication.
+// Bearer configures token authentication against tokens or check, taken from from (default: the
+// Authorization header with scheme Bearer). Fails: 401 when missing or wrong, 400 when malformed,
+// 500 on arena failure. A wrong setting becomes an app_error at start. See: Basic, Jwt
 Bearer :: struct {
-	tokens: []string,
-	from:   Token_From,
-	check:  proc(r: ^Request, token: string) -> bool,
-	realm:  string,
-	skip:   Skip,
+	tokens: []string, // Accepted tokens. Empty needs check. An empty token is an app_error.
+	from:   Token_From, // Where the token comes from. Zero value: Authorization header, scheme "Bearer".
+	check:  proc(r: ^Request, token: string) -> bool, // Also accepts a token it approves. Nil uses tokens only.
+	realm:  string, // Challenge realm. Empty sends no realm. Wrong characters or over 256 bytes: app_error.
+	skip:   Skip, // Passes the request on when true. Nil never skips.
 }
-
-// Bearer checks a bearer token against tokens or check.
 
 @(private)
 Bearer_Data :: struct {

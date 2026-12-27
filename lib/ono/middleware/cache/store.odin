@@ -10,8 +10,10 @@ import "core:time"
 // the request path. Entries live in one flat array with a free list; handles and links are u32
 // indices. A hash table finds entries and an LRU list picks the entries to evict.
 
+// Internal: entries one sweep may free.
 SWEEP_BUDGET :: 8
 
+// Internal: one kept answer in a loop store, linked by hash and LRU lists.
 Entry :: struct {
 	live:      bool,
 	next_free: u32,
@@ -28,6 +30,7 @@ Entry :: struct {
 	size:      int, // Bytes counted against max_bytes.
 }
 
+// Internal: one loop's response cache store.
 Store :: struct {
 	allocator:  mem.Allocator,
 	hash_seed:  u64,
@@ -44,12 +47,14 @@ Store :: struct {
 	seen_epoch: u64,
 }
 
+// Internal: a built cache key and where its path sits inside it.
 Key_Info :: struct {
 	key:      []u8,
 	path_off: int,
 	path_len: int,
 }
 
+// Internal: the entry of a u32 handle (0 is none, handles start at 1).
 entry_at :: #force_inline proc(store: ^Store, handle: u32) -> ^Entry {
 	return &store.entries[int(handle) - 1]
 }
@@ -179,6 +184,7 @@ key_build :: proc(store: ^Store, d: ^Data, r: ^Request) -> (info: Key_Info, ok: 
 	return info, true
 }
 
+// Internal: the hash bucket of hash in store (0 when there are no buckets).
 bucket_index :: proc(store: ^Store, hash: u64) -> int {
 	if len(store.buckets) == 0 {
 		return 0
@@ -186,6 +192,7 @@ bucket_index :: proc(store: ^Store, hash: u64) -> int {
 	return int(hash & u64(len(store.buckets) - 1))
 }
 
+// Internal: tells whether entry is past its ttl at now. A non-positive ttl is expired.
 entry_expired :: proc(entry: ^Entry, now: time.Tick) -> bool {
 	if entry.ttl <= 0 {
 		return true

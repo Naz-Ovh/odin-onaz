@@ -15,6 +15,7 @@ requests take no per-request heap allocation.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 
 App_State :: struct {
@@ -45,12 +46,10 @@ main :: proc() {
 	ono.get(&app, "/items/:id", echo_id)
 	ono.post(&app, "/items", body_handler)
 
-	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
-	if err != .None {
-		return
+	// listen blocks until a loop ends; port 0 binds an ephemeral port.
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
-	// rs.port exposes the bound port, including ephemeral port 0.
 }
 ```
 
@@ -167,6 +166,7 @@ cookie, so later requests keep the language.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 import "onaz:ono/middleware"
 import i18n "onaz:i18n"
@@ -270,11 +270,9 @@ main :: proc() {
 	})
 	ono.get(&app, "/products", products)
 
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -1251,11 +1249,9 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	ono.ws_room(&app, "/chat/:room", ono.Ws_Room(Chat_State){history = 50, no_echo = true},
 		ono.Ws_Options{compress = true})
-	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 4)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 4); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -1305,11 +1301,9 @@ main :: proc() {
 	app := ono.app_init(App_State, App_State{name = "onaz"})
 	defer ono.app_destroy(&app)
 	ono.get(&app, "/hello", hello)
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -1321,6 +1315,7 @@ requests while the answer waits. This complete example answers from a timer:
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 
 App_State :: struct {
@@ -1346,11 +1341,9 @@ main :: proc() {
 	app := ono.app_init(App_State, App_State{name = "onaz"})
 	defer ono.app_destroy(&app)
 	ono.get(&app, "/slow", slow)
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -1368,6 +1361,7 @@ in a blocking middleware also runs on the pool thread.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 
 Report_State :: struct {
@@ -1391,11 +1385,9 @@ main :: proc() {
 	app := ono.app_init(Report_State, Report_State{dir = "/srv/reports"})
 	defer ono.app_destroy(&app)
 	ono.get_blocking(&app, "/report/:id", report)
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -2107,6 +2099,7 @@ render returns a `500` error.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 import tmpl "onaz:text/html_template"
 
@@ -2164,11 +2157,9 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	ono.get(&app, "/products", products)
 
-	rs, serr := ono.start(&app, "127.0.0.1", 8080)
-	if serr != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -2440,6 +2431,7 @@ app starts, kept in memory and sent with an `ETag` (`304` when the client has it
 requests nothing. Details: [`docs/feature/ono-openapi.md`](../../docs/feature/ono-openapi.md).
 
 ```odin
+import "core:fmt"
 import "onaz:ono"
 import v "onaz:valo"
 
@@ -2481,11 +2473,11 @@ main :: proc() {
 	security := []ono.Security_Doc{{name = "bearer", kind = .Bearer, bearer_format = "JWT"}}
 	ono.openapi(&app, "/openapi.json", {title = "Users", version = "1.0.0", security = security})
 
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
 	// A route that does not exist, a route described twice, a repeated id or an unknown
-	// security name makes start return .Invalid; ono.app_error(&app) says why.
-	_ = rs
-	_ = err
+	// security name makes listen return .Invalid; ono.app_error(&app) says why.
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
+	}
 }
 ```
 
@@ -2592,6 +2584,7 @@ accepted name. Use HTTPS to protect credentials in transit.
 ```odin
 package main
 
+import "core:fmt"
 import "core:os"
 import "onaz:ono"
 import "onaz:ono/middleware"
@@ -2603,11 +2596,9 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	users := []middleware.Basic_User{{name = "alice", password = os.get_env("ALICE_PASSWORD", context.allocator)}}
 	ono.use(&app, middleware.Basic{users = users, realm = "Members"})
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -2629,6 +2620,7 @@ malformed tokens receive 400, and incorrect tokens receive 401 with `invalid_tok
 ```odin
 package main
 
+import "core:fmt"
 import "core:os"
 import "onaz:ono"
 import "onaz:ono/middleware"
@@ -2640,11 +2632,9 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	token := os.get_env("API_TOKEN", context.allocator)
 	ono.use(&app, middleware.Bearer{tokens = []string{token}, from = {header = "X-Api-Key"}})
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -2674,6 +2664,7 @@ or destroyed. The old direct call `ono.jwt_auth_middleware(c, cfg)` still works.
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 import "onaz:ono/middleware"
 import "onaz:crypto/jwt"
@@ -2690,11 +2681,9 @@ main :: proc() {
 		return
 	}
 	ono.use(&app, middleware.Jwt{keys = &keys})
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 
@@ -2730,6 +2719,7 @@ starts with a version byte; a value that cannot be read counts as no session.
 ```odin
 package main
 
+import "core:fmt"
 import "core:os"
 import "onaz:ono"
 import "onaz:ono/middleware"
@@ -2753,11 +2743,9 @@ main :: proc() {
 	}
 	ono.use(&app, middleware.Session{secret = secret, store = .Memory})
 	ono.get(&app, "/login", login)
-	rs, err := ono.start(&app, "127.0.0.1", 8080)
-	if err != .None {
-		return
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err)
 	}
-	defer ono.stop(&rs)
 }
 ```
 

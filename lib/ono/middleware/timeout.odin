@@ -4,12 +4,14 @@ import "core:strings"
 import "onaz:net/loop"
 import "onaz:ono/request"
 
-// Timeout limits late and blocking handlers.
+// Timeout limits late answers and blocking handlers for one request. The tightest limit wins.
+// A handler that computes on the loop itself cannot be interrupted. Put it before any blocking
+// middleware in the chain; after one it cannot limit it and is an app_error.
 Timeout :: struct {
-	seconds: int,
-	status:  u16,
-	message: string,
-	skip:    Skip,
+	seconds: int, // Limit in seconds. 0 = 30. Negative is an app_error.
+	status:  u16, // Timeout answer status, 4xx or 5xx. 0 = 504.
+	message: string, // Timeout answer text. Empty = "Gateway Timeout".
+	skip:    Skip, // Does not limit the request when true. Nil never skips.
 }
 
 // timeout_prepare checks the settings and copies the message into app memory.

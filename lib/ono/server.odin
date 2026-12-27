@@ -11,6 +11,7 @@ import "onaz:net/loop"
 @(private)
 ARENA_KEEP_BYTES :: 256 * 1024
 
+// Internal: one server loop and its worker state, owned by a Running_Server.
 Loop_Worker :: struct($State: typeid) {
 	app:          ^App(State),
 	allocator:    mem.Allocator,

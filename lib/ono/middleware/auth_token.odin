@@ -4,15 +4,14 @@ package middleware
 import "base:intrinsics"
 import "core:mem"
 
-// Token_From selects a source for a token.
+// Token_From selects the one source a Bearer or Jwt token comes from. Its zero value reads
+// the Authorization header with scheme Bearer. Choose one source; mixing forms is an app_error.
 Token_From :: struct {
-	header: string,
-	scheme: string,
-	cookie: string,
-	query:  string,
+	header: string, // Header name. Empty with cookie and query also empty means "Authorization".
+	scheme: string, // Required "<scheme> " prefix in that header. Empty means any token text. Needs header.
+	cookie: string, // Cookie name to read instead of a header.
+	query:  string, // Query key to read (decoded) instead of a header.
 }
-
-// Token_From selects one token source. Its zero value reads Authorization: Bearer.
 
 // Token_State is the outcome of reading a token from a request.
 Token_State :: enum u8 {

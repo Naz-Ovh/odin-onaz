@@ -2,12 +2,11 @@ package ono
 
 import "core:strings"
 
-// url_for builds the path of a named route (see the `name` of get, post, all and on). The values fill
-// the parameters of the pattern in order: `:name` parameters, a `*` in the middle (which takes a value
-// here, as a path needs a segment) and a trailing `*`. A value is percent-encoded. The value of a
-// trailing `*` keeps its slashes. The last optional parameters may be left out. It returns false for
-// an unknown name, an empty value for a segment, or a wrong number of values. The text is in the
-// request arena.
+// url_for builds the path of a named route (the name argument of get, post, all and on), filling the pattern
+// parameters in order. Values are percent-encoded; a trailing "*" value keeps slashes.
+// Fails: false for a nil context, an unknown name, an empty segment value, or a wrong value count.
+// Memory: the text is in the request arena. The last optional parameters may be left out.
+// Use: u, ok := ono.url_for(c, "user.show", "7"). See: get, redirect
 url_for :: proc(c: ^Ctx($S), name: string, values: ..string) -> (string, bool) {
 	if c == nil || c._root == nil {
 		return "", false

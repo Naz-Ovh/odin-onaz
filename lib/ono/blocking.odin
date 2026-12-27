@@ -6,13 +6,17 @@ import "onaz:net/loop"
 import ono_request "onaz:ono/request"
 import work_pool "onaz:task/work_pool"
 
-// Blocking_Middleware is what blocking() returns: a middleware whose handler runs on a blocking thread.
+// Blocking_Middleware is what blocking() returns: a middleware value whose handler runs on a blocking thread.
+// Memory: it is copied into the app at registration. See: blocking, get_blocking
 Blocking_Middleware :: struct($State: typeid) {
-	handler: proc(c: ^Ctx(State)) -> Res,
+	handler: proc(c: ^Ctx(State)) -> Res, // The handler. Nil makes blocking() return nil.
 }
 
-// blocking wraps handler so that it runs on a pool thread instead of the event loop. Its arguments
-// are the same as a plain handler. Use get_blocking and the other routes for a whole route.
+// blocking wraps handler as a middleware that runs it on a pool thread instead of the loop. Arguments as a handler.
+// Fails: a nil handler returns nil. A full pool answers 503 with Retry-After: 1; the time limit answers its status.
+// Memory: the handler gets a copied Ctx in its own arena; texts it keeps must be its own copies.
+// Thread: pool thread. It must not touch the loop or live request; poll cancelled(). Later/Streamed become 500.
+// Use: ono.use(&app, ono.blocking(slow_handler)). See: get_blocking, on_cancel
 blocking :: proc(handler: proc(c: ^Ctx($S)) -> Res) -> Middleware(S) {
 	if handler == nil {
 		return nil

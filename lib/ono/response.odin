@@ -6,6 +6,7 @@ import ono_request "onaz:ono/request"
 import njson "onaz:encoding/njson"
 import pb "onaz:encoding/protobuf"
 import server "onaz:net/http/server"
+// PROTO_CONTENT_TYPE is the Content-Type of proto and proto_raw answers.
 PROTO_CONTENT_TYPE :: "application/x-protobuf"
 
 @(private)
@@ -31,9 +32,17 @@ eq_ci_ascii :: proc(a, b: string) -> bool {
 
 append_digits :: ono_request.append_digits
 
-// set_cookie appends a Set-Cookie response header for ck.
+// set_cookie appends one Set-Cookie response header for ck. Empty attributes are left out.
+// Fails: false for a nil request, an empty name, or when the arena has no memory.
+// Memory: the header is built in the request arena; ck itself is not kept.
+// See: Cookie, cookie
 set_cookie :: ono_request.set_cookie
 
+// json marshals value as JSON in the request arena and answers with it.
+// Fails: 500 when the value cannot be encoded as JSON.
+// Memory: the JSON bytes live in the request arena until the answer is sent.
+// Use: return ono.json(c, 200, value)
+// See: json_raw, text, proto
 json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 	data, merr := njson.marshal(value, njson.MARSHAL_DEFAULT, c.arena)
 	if merr != .None {
@@ -42,11 +51,17 @@ json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 	return Body{status = status, content_type = "application/json", data = data}
 }
 
+// json_raw answers with already-encoded JSON text. It does not copy or check it.
+// Memory: raw is not copied; it must live until the answer is sent. Use arena text to be safe.
+// See: json, bytes
 json_raw :: proc(status: u16, raw: string) -> Res {
 	return Body{status = status, content_type = "application/json", data = transmute([]u8)raw}
 }
 
-// proto marshals value as a protobuf3 message into the request arena.
+// proto marshals value as a protobuf3 message in the request arena and answers with it.
+// Fails: 500 for a nil context or a value that cannot be encoded.
+// Memory: the wire bytes live in the request arena until the answer is sent.
+// See: proto_raw, bind_proto, json
 proto :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 	if c == nil {
 		return Http_Error{status = 500, message = "protobuf encode error"}
@@ -58,41 +73,66 @@ proto :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 	return Body{status = status, content_type = PROTO_CONTENT_TYPE, data = data}
 }
 
-// proto_raw returns pre-encoded protobuf wire bytes without copying.
+// proto_raw answers with pre-encoded protobuf wire bytes. It does not copy them.
+// Memory: raw is not copied; it must live until the answer is sent.
+// See: proto, bind_proto
 proto_raw :: proc(status: u16, raw: []u8) -> Res {
 	return Body{status = status, content_type = PROTO_CONTENT_TYPE, data = raw}
 }
 
+// text answers with s as text/plain; charset=utf-8. It does not copy s.
+// Memory: s is not copied; it must live until the answer is sent.
+// See: html, bytes, json_raw
 text :: proc(status: u16, s: string) -> Res {
 	return Body{status = status, content_type = "text/plain; charset=utf-8", data = transmute([]u8)s}
 }
 
+// html answers with s as text/html; charset=utf-8. It does not copy s.
+// Memory: s is not copied; it must live until the answer is sent.
+// See: text, render, bytes
 html :: proc(status: u16, s: string) -> Res {
 	return Body{status = status, content_type = "text/html; charset=utf-8", data = transmute([]u8)s}
 }
 
+// bytes answers with data and content_type. It does not copy data.
+// Memory: data is not copied; it must live until the answer is sent.
+// See: text, html, json_raw
 bytes :: proc(status: u16, content_type: string, data: []u8) -> Res {
 	return Body{status = status, content_type = content_type, data = data}
 }
 
+// empty answers with status and no body, no Content-Type and no Content-Length of its own.
+// See: text, redirect
 empty :: proc(status: u16) -> Res {
 	return Body{status = status}
 }
 
+// redirect answers with status and a Location header for location, and no body.
+// Memory: location is not copied; it must live until the answer is sent.
+// See: empty, url_for
 redirect :: proc(status: u16, location: string) -> Res {
 	return Body{status = status, location = location}
 }
 
+// err returns an Http_Error with status and msg. The error handler may change it.
+// Status 0 becomes 500 and an empty msg becomes "Error" when no handler takes it.
+// Memory: msg is not copied; it must live until the error handler has read it.
+// See: guard, Http_Error
 err :: proc(status: u16, msg: string) -> Res {
 	return Http_Error{status = status, message = msg}
 }
 
+// streamed marks the answer as a stream started with stream_begin, sse_begin or live_open.
+// Return it after starting the stream. With no open stream the answer is 204.
+// See: stream_begin, sse_begin, live_open, write
 streamed :: proc() -> Res {
 	return Streamed{}
 }
 
-// next invokes the remaining middleware chain and returns its Res. A middleware reads its data before
-// it calls next, because the chain moves on inside the call.
+// next runs the rest of the chain (the next middleware, then the handler) and returns its Res. A nil context, or
+// no chain left, returns nil. Code after next sees the chain answer only, not one the error handler makes later.
+// Thread: call it in a middleware or handler, on the request loop. Use: res := ono.next(c)
+// See: on_answer for the final answer, on_finish
 next :: proc(c: ^Ctx($S)) -> Res {
 	if c == nil {
 		return nil
@@ -242,8 +282,7 @@ flush_stream_end :: proc(r: ^Request) -> (status: u16, bytes: int) {
 	return flush_body(r, &empty_body), 0
 }
 
-// flush_outcome writes the final handler Res through the raw server writer. It returns the status and the
-// number of body bytes that went out, for on_finish.
+// Internal: writes the final handler Res through the raw server writer, for on_finish counts.
 flush_outcome :: proc(r: ^Request, res: Res) -> (status: u16, bytes: int) {
 	local := res
 	return flush_outcome_ptr(r, &local)
@@ -276,7 +315,11 @@ flush_outcome_ptr :: proc(r: ^Request, res: ^Res) -> (status: u16, bytes: int) {
 	return flush_stream_end(r)
 }
 
-// stream_begin starts a streamed response with status and optional media type.
+// stream_begin starts a streamed answer with status and an optional Content-Type. The head is prepared here and
+// goes out with the first write. Then write chunks and return streamed() (or end the stream in the handler).
+// Fails: false for a nil request, a stream already active, a refused session save, or a bad engine call.
+// Memory: content_type is sent with the head; it must live until then. Thread: request loop only.
+// See: write, write_str, end, streamed, sse_begin, live_open
 stream_begin :: proc(r: ^Request, status: u16, content_type := "") -> bool {
 	if r == nil || r.stream_active {
 		return false
@@ -309,7 +352,10 @@ stream_flush_head :: proc(r: ^Request) -> bool {
 	return server.response_flush_head(r.raw_resp)
 }
 
-// write sends a chunk of a streamed response.
+// write sends one chunk of an open stream and returns the bytes taken and the error.
+// Fails: (0, .Invalid) for a nil request or no open stream. Other errors come from the engine.
+// Memory: data is sent before the call returns; it need not live on.
+// Thread: request loop only. See: stream_begin, write_str, end
 write :: proc(r: ^Request, data: []u8) -> (int, server.Response_Error) {
 	if r == nil || !r.stream_active {
 		return 0, .Invalid
@@ -319,12 +365,15 @@ write :: proc(r: ^Request, data: []u8) -> (int, server.Response_Error) {
 	return n, werr
 }
 
-// write_str sends a string chunk of a streamed response.
+// write_str sends one string chunk of an open stream. It is write for a string.
+// Fails: as write. Thread: request loop only. See: write, stream_begin, end
 write_str :: proc(r: ^Request, s: string) -> (int, server.Response_Error) {
 	return write(r, transmute([]u8)s)
 }
 
-// end finishes a streamed response.
+// end finishes an open stream. After it, write fails.
+// Fails: false for a nil request, no open stream, or when the engine refuses the end.
+// Thread: request loop only. See: stream_begin, write, streamed
 end :: proc(r: ^Request) -> bool {
 	if r == nil || !r.stream_active {
 		return false

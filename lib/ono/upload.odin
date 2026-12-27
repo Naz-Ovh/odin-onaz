@@ -12,23 +12,22 @@ UPLOAD_DISCARD_BYTES :: 64 * 1024
 @(private)
 UPLOAD_RATE_GRACE_SECONDS :: 3
 
-// Upload receives a request body in pieces, then finishes or cleans up.
-// end may call upload_pause and return later(); after upload_resume, end is
-// called again with the same rules as piece. drain runs on a resume before
-// more body reads; return later() from drain to stay paused without new data.
+// Upload holds the callbacks of one streaming upload route. Each field may be nil.
+// Memory: piece data is valid only during that call; copy what you keep. end may pause (see below).
 Upload :: struct($State: typeid) {
-	begin: proc(c: ^Ctx(State)) -> Res,
-	piece: proc(c: ^Ctx(State), data: []u8) -> Res,
-	end:   proc(c: ^Ctx(State)) -> Res,
-	cut:   proc(c: ^Ctx(State)),
-	drain: proc(c: ^Ctx(State)) -> Res,
+	begin: proc(c: ^Ctx(State)) -> Res, // Runs once with the head, before any body. Return a Res to refuse (no later()).
+	piece: proc(c: ^Ctx(State), data: []u8) -> Res, // Runs per body piece. Return a Res to refuse; cut then runs.
+	end:   proc(c: ^Ctx(State)) -> Res, // Runs once when the body is complete; supplies the answer. May pause with later().
+	cut:   proc(c: ^Ctx(State)), // Runs once after begin on refusal, disconnect or a limit. Release unfinished work here.
+	drain: proc(c: ^Ctx(State)) -> Res, // Runs on a resume before more reads. Return later() to stay paused without new input.
 }
 
-// Upload_Options limits the bytes, duration and minimum rate of an upload.
+// Upload_Options limits the decoded bytes, duration and mean rate of one upload. Time and rate are
+// checked once per second. The app body limit (App_Options.max_body_bytes, Body_Limit) also applies.
 Upload_Options :: struct {
-	max_bytes:            u64,
-	max_seconds:          int,
-	min_bytes_per_second: int,
+	max_bytes:            u64, // Decoded body bytes, chunked included. 0 means no upload limit. Over: 413.
+	max_seconds:          int, // Whole upload time in seconds, paused time included. 0 means no limit. Over: the timeout answer.
+	min_bytes_per_second: int, // Mean rate in bytes per second, paused time excluded. 0 means no limit. Under: the timeout answer.
 }
 
 // Upload_State tracks whether the callbacks still own an active upload.
@@ -283,12 +282,17 @@ upload_timer_tick :: proc(l: ^loop.Loop, slot: ^Late_Slot, $S: typeid) {
 	}
 }
 
-// post_upload registers a POST upload route.
+// post_upload registers a POST route that delivers the body to u in pieces, then answers from end. Middleware runs before
+// begin; Expect: 100-continue is answered after begin accepts.
+// Fails: false for a nil app, bad pattern, negative limits, no memory, or after start (app_error). At request time:
+// 503 when no slot is free, 413 over a byte limit, the timeout answer over time or rate limits.
+// Memory: u is copied into the app. Register on the serving app, a group, a host view, or a mounted app. See: put_upload, post_files
 post_upload :: proc(a: ^App($S), pattern: string, u: Upload(S), opts := Upload_Options{}, mws: ..Middleware(S)) -> bool {
 	return upload_register(a, "POST", pattern, u, opts, mws)
 }
 
-// put_upload registers a PUT upload route.
+// put_upload registers a PUT upload route, as post_upload does for POST.
+// See: post_upload, Upload, Upload_Options
 put_upload :: proc(a: ^App($S), pattern: string, u: Upload(S), opts := Upload_Options{}, mws: ..Middleware(S)) -> bool {
 	return upload_register(a, "PUT", pattern, u, opts, mws)
 }

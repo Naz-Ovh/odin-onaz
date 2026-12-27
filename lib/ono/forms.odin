@@ -3,10 +3,16 @@ package ono
 import ono_request "onaz:ono/request"
 import "onaz:net/http/multipart"
 import "onaz:valo"
-// Limits of the query and form readers. A form over a limit is refused by valid_form with 413.
+// MAX_QUERY_PAIRS caps the pairs query, query_all and valid_query read, in pairs.
 MAX_QUERY_PAIRS :: 256
+
+// MAX_FORM_PAIRS caps the text fields of one parsed form. Over it valid_form answers 413.
 MAX_FORM_PAIRS :: 1024
+
+// MAX_FORM_PARTS caps the parts of one multipart form. Over it valid_form answers 413.
 MAX_FORM_PARTS :: 1024
+
+// MAX_FIELD_NAME caps a query, form or param name length, in bytes.
 MAX_FIELD_NAME :: 256
 
 // Form_File is one uploaded file part of a form. name is the file name the client sent.
@@ -170,8 +176,10 @@ form_state :: proc(c: ^Request) -> ^Form_State {
 	return s
 }
 
-// form_value returns the first text field of a form with that name. It works for urlencoded and multipart forms.
-// The value points into the body or the request arena and lives until the request ends.
+// form_value returns the first text field of a urlencoded or multipart form with name, and whether it exists.
+// Fails: false when the form cannot be parsed (wrong Content-Type, over a limit, malformed) or name is absent.
+// Memory: points into the body or request arena; valid until the request ends. Copy it to keep it.
+// See: form_all, form_file, valid_form
 form_value :: proc(c: ^Ctx($S), name: string) -> (string, bool) {
 	s := form_state(c)
 	if s == nil || s.status != 0 {
@@ -185,7 +193,9 @@ form_value :: proc(c: ^Ctx($S), name: string) -> (string, bool) {
 	return "", false
 }
 
-// form_all returns every text field value with that name, in order.
+// form_all returns every text field value with name, in order, or nil when none or unparsable.
+// Memory: the slice and its texts live in the request arena until the request ends.
+// See: form_value, form_file, valid_form
 form_all :: proc(c: ^Ctx($S), name: string) -> []string {
 	s := form_state(c)
 	if s == nil || s.status != 0 {
@@ -214,7 +224,9 @@ form_all :: proc(c: ^Ctx($S), name: string) -> []string {
 	return out
 }
 
-// form_file returns the first file part with that field name.
+// form_file returns the first file part under field name, and whether there is one.
+// Fails: false when the form cannot be parsed or no file part has that field.
+// Memory: Form_File.data points into the request body until the request ends. See: form_value, Form_File
 form_file :: proc(c: ^Ctx($S), name: string) -> (Form_File, bool) {
 	s := form_state(c)
 	if s == nil || s.status != 0 {

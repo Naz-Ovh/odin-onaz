@@ -4,34 +4,30 @@ package middleware
 import "core:strconv"
 import "core:strings"
 
-// Cors configures cross-origin requests.
+// Cors configures cross-origin requests. The zero value allows every origin with "*".
+// A preflight (OPTIONS with Access-Control-Request-Method) answers 204; a plain OPTIONS reaches the route.
+// Fails: a wrong setting (both origin forms, a malformed origin) becomes an app_error at start.
 Cors :: struct {
-	skip:              Skip,
-	allow_origins:     []string,
-	allow_origin_fn:   proc(r: ^Request, origin: string) -> bool,
-	allow_methods:     string,
-	allow_headers:     string,
-	expose_headers:    string,
-	allow_credentials: bool,
-	max_age:           int,
-	app_options:       bool,
+	skip:              Skip, // Skips CORS for a request when true. Nil never skips.
+	allow_origins:     []string, // Allowed origins, such as "https://app.example" or "https://*.example.com". Empty allows every origin.
+	allow_origin_fn:   proc(r: ^Request, origin: string) -> bool, // Decides instead of the list. Use only one of the two.
+	allow_methods:     string, // Preflight Access-Control-Allow-Methods. Empty = "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS".
+	allow_headers:     string, // Preflight Access-Control-Allow-Headers. Empty = "Content-Type, Authorization".
+	expose_headers:    string, // Access-Control-Expose-Headers. Empty leaves it out.
+	allow_credentials: bool, // Send Access-Control-Allow-Credentials: true. The origin is then reflected, never "*".
+	max_age:           int, // Preflight cache seconds. 0 = 86400. A negative value leaves Access-Control-Max-Age out.
+	app_options:       bool, // Internal setting of the cors constant: take the settings from App_Options.cors.
 }
 
+// CORS_ALLOW_METHODS is the default preflight method list of Cors.
 CORS_ALLOW_METHODS :: "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS"
+
+// CORS_ALLOW_HEADERS is the default preflight header list of Cors.
 CORS_ALLOW_HEADERS :: "Content-Type, Authorization"
+
+// CORS_DEFAULT_MAX_AGE is the default preflight cache time of Cors, in seconds, as text.
 CORS_DEFAULT_MAX_AGE :: "86400"
 
-// Cors configures the CORS middleware. The zero value allows every origin with `*`, and a
-// preflight gets the default methods, headers and a Max-Age of 24 hours.
-// allow_origins lists the allowed origins, such as "https://app.example", or with one wildcard label,
-// "https://*.example.com". allow_origin_fn decides instead of a list: use only one of the two.
-// A preflight (OPTIONS with Access-Control-Request-Method) is answered with 204 and only then carries
-// the method and header lists. A plain OPTIONS request reaches the route.
-// With allow_credentials the header never says `*`: the origin of the request is repeated instead.
-// A negative max_age leaves Access-Control-Max-Age out. app_options takes every setting from
-// App_Options.cors instead; the constant `cors` is that.
-
-// cors is the CORS middleware with the settings of App_Options.cors, as it was before Cors.
 
 // Cors_Mode is how a request origin is turned into the Allow-Origin header.
 @(private)

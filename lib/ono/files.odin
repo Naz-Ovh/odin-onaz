@@ -31,9 +31,11 @@ probe_regular_file :: proc(path: string, alloc: runtime.Allocator) -> (fi: os.Fi
 	return info, 0
 }
 
-// send_file streams path through the server's zero-copy sendfile path using
-// request headers for Range/If-Range/If-None-Match. It returns streamed() on
-// success or a clean 403/404 without committing a duplicate response.
+// send_file streams the regular file at path, honoring Range, If-Range and If-None-Match request headers.
+// Fails: 403 for an empty, NUL-bearing or non-regular path; 404 when missing or unreadable; 500 for a nil
+// context or in a blocking handler (no raw response there). On success it returns streamed().
+// Memory: path is read by the engine before the call returns. Thread: request loop only.
+// See: static_dir, streamed, bytes
 send_file :: proc(c: ^Ctx($S), path: string, opts := server.DEFAULT_SEND_FILE_OPTIONS) -> Res {
 	if c == nil {
 		return Http_Error{status = 500, message = "invalid context"}
@@ -126,8 +128,11 @@ static_route_pattern :: proc(prefix: string, alloc: runtime.Allocator) -> (strin
 	return pattern, true
 }
 
-// static_dir registers prefix as a wildcard route serving regular files from
-// root_dir through resolve_safe_path and send_file.
+// static_dir registers GET prefix/*path to serve regular files from root_dir (which must exist
+// at request time), resolving each path safely under it and sending it like send_file.
+// Fails: false for a nil app or group, an empty or bad prefix or root_dir, or after start.
+// Missing files answer 404; paths escaping root_dir answer 403. prefix and root_dir are copied.
+// Memory: freed with the app at app_destroy. See: send_file
 static_dir :: proc(
 	app: ^App($S),
 	prefix: string,

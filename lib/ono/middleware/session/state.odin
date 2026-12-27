@@ -5,6 +5,7 @@ import "core:mem"
 import "core:time"
 import rstore "onaz:ono/middleware/redis_store"
 
+// Internal: the prepared state of the session middleware: settings, keys and the memory store.
 Data :: struct {
 	config:    Config,
 	keys:      [][32]u8,
@@ -24,6 +25,7 @@ Redis_Action :: enum u8 {
 	Del,
 }
 
+// Internal: one session's state within one request, loaded on first use and saved by the answer hook.
 Request_State :: struct {
 	hook:          Hook_Node,
 	config:        ^Data,
@@ -53,11 +55,13 @@ Request_State :: struct {
 	resume_refused: bool,
 }
 
+// Internal: the request value holding the session states of nested session middleware.
 Head :: struct {
 	top: ^Request_State,
 	all: ^Request_State,
 }
 
+// Internal: the per-loop sweep cursors of the memory store.
 Loop_State :: struct {
 	cursors: [MEMORY_SHARDS]int,
 }
@@ -68,6 +72,7 @@ Redis_Loop_State :: struct {
 	allocator: mem.Allocator,
 }
 
+// Internal: the innermost session state of r, or nil when this request has none.
 state :: proc(r: ^Request) -> ^Request_State {
 	head, ok := value(r, ^Head)
 	if !ok || head == nil {
@@ -76,6 +81,7 @@ state :: proc(r: ^Request) -> ^Request_State {
 	return head.top
 }
 
+// Internal: saves every session of r before a stream starts. True also when r has no session.
 stream_begin :: proc(r: ^Request) -> bool {
 	head, ok := value(r, ^Head)
 	if !ok || head == nil {
@@ -89,10 +95,12 @@ stream_begin :: proc(r: ^Request) -> bool {
 	return true
 }
 
+// Internal: the current Unix time in seconds, never negative.
 now :: proc() -> u64 {
 	return u64(max(time.time_to_unix(time.now()), 0))
 }
 
+// Internal: the value of cookie name in r, and whether exactly one such cookie exists.
 cookie_value :: proc(r: ^Request, name: string) -> (string, bool) {
 	result := ""
 	count := 0
@@ -124,6 +132,7 @@ cookie_value :: proc(r: ^Request, name: string) -> (string, bool) {
 	return result, count == 1
 }
 
+// Internal: loads the session of s once into its arena buffer. False when the buffer fails.
 load :: proc(r: ^Request, s: ^Request_State) -> bool {
 	if s.loaded {
 		return s.data != nil
