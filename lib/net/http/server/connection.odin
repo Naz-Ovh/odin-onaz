@@ -8,6 +8,11 @@ Input_State :: enum u8 {
 	Body_Length,
 	Body_Chunked,
 	Wait_Response,
+	Paused_Length,
+	Paused_Chunked,
+	Held_Length,
+	Held_Chunked,
+	Discard,
 }
 
 Timer_Kind :: enum u8 {
@@ -268,7 +273,24 @@ arm_unread_body :: proc (c: ^Conn_State, unread: int) {
 		}
 	case .Body_Chunked:
 		arm_body_timer(c)
+	case .Discard:
+		discard_after_shutdown(c, unread)
 	}
+}
+
+// discard_after_shutdown bounds reads after a rejected body has been answered.
+@(private)
+discard_after_shutdown :: proc(c: ^Conn_State, count: int) {
+	x := c.extra
+	if x == nil || c.closed {
+		return
+	}
+	if u64(count) >= x.body_remaining {
+		loop.close(&c.server.lp, c.sock)
+		return
+	}
+	x.body_remaining -= u64(count)
+	arm_body_timer(c)
 }
 
 @(private)
@@ -488,6 +510,10 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 		return
 	}
 	if c.shutdown_started {
+		if x := c.extra; x != nil && x.input_state == .Discard {
+			discard_after_shutdown(c, len(data))
+			return
+		}
 		// Discarded bytes still show that the upload is moving.
 		if c.timer_kind == .Body {
 			arm_body_timer(c)
@@ -519,7 +545,16 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 @(private)
 append_carry :: proc (c: ^Conn_State, data: []u8) -> bool {
 	x := c.extra
-	if x == nil || len(data) > c.server.options.max_carry_bytes - len(x.carry) {
+	if x == nil {
+		return false
+	}
+	limit := c.server.options.max_carry_bytes
+	#partial switch x.input_state {
+	case .Paused_Length, .Paused_Chunked, .Held_Length, .Held_Chunked:
+		// A pause stops reads only after the piece that is here, which fills one receive buffer at most.
+		limit = max(limit, loop.RECEIVE_CAPACITY)
+	}
+	if len(data) > limit - len(x.carry) {
 		return false
 	}
 	return dyn_append_bytes(&x.carry, data, c.server.allocator)
@@ -584,7 +619,7 @@ resume_input :: proc (c: ^Conn_State) {
 	if x.in_feed {
 		return
 	}
-	if x.input_state == .Head && len(x.carry) > 0 {
+	if (x.input_state == .Head || x.input_state == .Body_Length || x.input_state == .Body_Chunked) && len(x.carry) > 0 {
 		old_carry := len(x.carry)
 		x.in_feed = true
 		used := process_buffer(c, x.carry[:])
@@ -594,7 +629,13 @@ resume_input :: proc (c: ^Conn_State) {
 			return
 		}
 		if used >= old_carry {
-			clear(&x.carry)
+			if cap(x.carry) > c.server.options.max_carry_bytes {
+				// The rest of a paused body was here; the connection does not keep that memory.
+				delete(x.carry)
+				x.carry = {}
+			} else {
+				clear(&x.carry)
+			}
 		} else if used > 0 {
 			remaining := old_carry - used
 			copy(x.carry[:remaining], x.carry[used:old_carry])

@@ -34,6 +34,38 @@ Pending_Req :: struct {
 	released:   u64, // Sweep number at the last release.
 }
 
+// Matched_Keep holds a head match while the body of an upload-app request arrives.
+@(private)
+Matched_Keep :: struct {
+	matched:     bool,
+	route:       rawptr, // The matched route, erased to rawptr while the body waits.
+	fallback:    rawptr, // The matched fallback group, erased likewise.
+	redirect:    ^Url_Redirect,
+	body_plan:   Body_Limit_Plan,
+	status:      Router_Status,
+	param_count: int,
+	method:      string, // The matched method and path, copied into head_bytes.
+	path:        string,
+	allow:       string,
+	params:      [MAX_PARAMS]Param,
+}
+
+// Matched_Pending extends a pool slot only when the app has upload routes.
+@(private)
+Matched_Pending :: struct {
+	base:         Pending_Req,
+	body_limit:   u64,
+	body_message: string,
+	keep:         Matched_Keep,
+}
+
+// matched_keep recovers the match extension of a slot of an app with uploads.
+@(private)
+matched_keep :: proc(p: ^Pending_Req) -> ^Matched_Keep {
+	mp := cast(^Matched_Pending)p
+	return &mp.keep
+}
+
 // Limited_Pending extends a pool slot only when the app uses body limits.
 @(private)
 Limited_Pending :: struct {
@@ -53,7 +85,13 @@ limited_pending :: proc(p: ^Pending_Req) -> ^Limited_Pending {
 @(private, require_results)
 worker_alloc_pending :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
 	p: ^Pending_Req
-	if w.app._body_limits {
+	if w.app._uploads {
+		extra, err := new(Matched_Pending, w.allocator)
+		if err != nil {
+			return nil
+		}
+		p = &extra.base
+	} else if w.app._body_limits {
 		extra, err := new(Limited_Pending, w.allocator)
 		if err != nil {
 			return nil
@@ -86,11 +124,41 @@ worker_free_pending :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
 	delete(p.head_bytes)
 	delete(p.headers)
 	delete(p.body)
-	if w.app._body_limits {
+	if w.app._uploads {
+		free(cast(^Matched_Pending)p, w.allocator)
+	} else if w.app._body_limits {
 		free(limited_pending(p), w.allocator)
 	} else {
 		free(p, w.allocator)
 	}
+}
+
+// pending_match rebuilds the head match a slot kept while its body arrived.
+pending_match :: proc(p: ^Pending_Req, root: ^App($S)) -> Match_Result(S) {
+	k := matched_keep(p)
+	m := Match_Result(S){
+		method = k.method, path = k.path, redirect = k.redirect, allow = k.allow,
+		body_plan = k.body_plan, route = cast(^Route_Record(S))k.route,
+		fallback = cast(^Fallback_Group(S))k.fallback,
+		mres = Router_Result{status = k.status, param_count = k.param_count},
+	}
+	switch {
+	case k.redirect != nil:
+	case m.route != nil:
+		m.chain = m.route.chain
+		m.pattern = &m.route.label
+	case m.fallback != nil:
+		if k.status == .Method_Not_Allowed {
+			m.chain = m.fallback.method_not_allowed_chain
+		} else {
+			m.chain = m.fallback.not_found_chain
+		}
+	case k.status == .Method_Not_Allowed:
+		m.chain = root.method_not_allowed_chain
+	case:
+		m.chain = root.not_found_chain
+	}
+	return m
 }
 
 @(private)
@@ -112,6 +180,9 @@ worker_pending_acquire :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
 	p.method = ""
 	p.path = ""
 	p.query = ""
+	if w.app._uploads {
+		matched_keep(p).matched = false
+	}
 	p.worker = nil
 	return p
 }

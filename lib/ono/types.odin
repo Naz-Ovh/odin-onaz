@@ -11,6 +11,7 @@ import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
 import "onaz:net/loop"
 import work_pool "onaz:task/work_pool"
+import ono_upload "onaz:ono/upload"
 Empty :: struct {}
 
 Http_Error :: ono_request.Http_Error
@@ -150,6 +151,7 @@ Route_Record :: struct($State: typeid) {
 	mw_ids:         [dynamic]int,
 	chain:          []Chain_Entry(State),
 	using label:    Route_Pattern,
+	_upload:        bool, // The route receives the body in pieces.
 	_mount:         bool, // Made by app_compile for a mount; removed before the next compile.
 	_chain_plan:    Body_Limit_Plan, // Body limit of this route's own chain.
 	_body_plan:     Body_Limit_Plan, // Body limit of its chain and mounted inner routes.
@@ -225,10 +227,12 @@ App_Options :: struct {
 	max_pending_bytes:      int,
 	idle_timeout_seconds:   int,
 	header_timeout_seconds: int,
+	body_timeout_seconds:   int,
 	late_timeout_seconds:   int,
 	max_late:               int,
 	blocking_threads:       int, // Most blocking handler threads. 0 uses the pool default.
 	blocking_waiting:       int, // Most blocking requests waiting for a thread. 0 uses the pool default.
+	max_file_uploads:       int, // Most post_files uploads running at once. 0 uses 1024.
 	cors:                   middleware.Cors,
 	zstd:                   middleware.Zstd,
 	trailing_slash:         Trailing_Slash,
@@ -270,6 +274,7 @@ App :: struct($State: typeid) {
 	_docs:                      ^oa_core.Openapi_Docs, // The OpenAPI text of describe and openapi, see openapi_store.odin.
 	_body_limits:               bool,
 	_ws:                        ^Ws_App, // The WebSocket state of this app, nil until it has a ws route.
+	_uploads:                   bool,
 	_not_found_body:            Body_Limit_Plan,
 	_method_not_allowed_body:   Body_Limit_Plan,
 	_error_buf:                 [192]u8, // The first registration problem, see app_error.
@@ -297,6 +302,7 @@ App :: struct($State: typeid) {
 	_block_pool:                work_pool.Pool, // Blocking handler threads, started on the first blocking request.
 	_block_pool_state:          Block_Pool_State, // Atomic: Unused, Ready or Failed.
 	_block_mu:                  sync.Mutex, // Guards the pool start.
+	_files_track:               ono_upload.Tracker, // Running post_files keeper jobs, waited for by stop.
 	_live_loops:                [dynamic]^Live_Loop, // Live streams, one block per loop, kept until app_destroy.
 	_channels:                  ^Channel_Registry, // Every channel record, kept until app_destroy.
 	_live_mu:                   sync.Mutex, // Guards _live_loops.

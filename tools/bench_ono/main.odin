@@ -94,7 +94,7 @@ run_cases :: proc(exe: string, o: Options, p: Plan) -> (ok: bool, rows: int) {
 	defer delete(samples)
 	for c, index in CASES {
 		for depth, d in DEPTHS {
-			if !case_supported(c) || !row_selected(o.filter, c.name, depth) {
+			if (c.kind == .Upload_10mb && depth != 1) || !case_supported(c) || !row_selected(o.filter, c.name, depth) {
 				continue
 			}
 			if rows == 0 {
@@ -127,7 +127,7 @@ compare_cases :: proc(exe: string, o: Options, p: Plan) -> (ok: bool, rows: int)
 	defer delete(other)
 	for c in CASES {
 		for depth in DEPTHS {
-			if !case_supported(c) || !row_selected(o.filter, c.name, depth) {
+			if (c.kind == .Upload_10mb && depth != 1) || !case_supported(c) || !row_selected(o.filter, c.name, depth) {
 				continue
 			}
 			rows += 1

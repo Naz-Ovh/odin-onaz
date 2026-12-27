@@ -22,6 +22,8 @@ Req_User_Kind :: enum u8 {
 	Pending,
 	Late,
 	Blocking,
+	Upload,
+	Held_Upload,
 }
 
 // Late_Run_Proc is the type-erased form of the late_run callback.
@@ -109,6 +111,8 @@ Late_Slot :: struct {
 	held_res:        ^Res, // The held answer, owned by the slot arena.
 	held_next:       ^Hook_Node, // The answer hooks after the one that held.
 	held_done:       bool, // The held answer already heard on_finish; a blocking handler may still run.
+	body_discard_pending: bool, // Leftover upload input is discarded after the answer is sent.
+	body_discard_handle:  server.Response_Handle, // A copy of the handle to discard with, valid after a held answer.
 }
 
 // Late_Loop is the stable per-loop control block that Late values refer to. It lives as long
@@ -305,6 +309,8 @@ late_slot_clear :: proc(slot: ^Late_Slot) {
 	slot.held_done = false
 	slot.held_res = nil
 	slot.held_next = nil
+	slot.body_discard_pending = false
+	slot.body_discard_handle = {}
 }
 
 // late_slot_new_locked allocates and registers one slot, reusing a hole first. ll.mu must be held.
@@ -536,6 +542,7 @@ late_pool_stop_requests :: proc(ll: ^Late_Loop, lp: ^loop.Loop) {
 			}
 		}
 		slot.after_armed = false
+		upload_cut_slot(slot)
 		late_detach_req(slot)
 		if slot.landed && (slot.state == .Held || !slot.cancelled && slot.state != .Running) {
 			r := &slot.ctx.request
@@ -544,7 +551,7 @@ late_pool_stop_requests :: proc(ll: ^Late_Loop, lp: ^loop.Loop) {
 				if slot.aborted && !slot.stopped {
 					status = 499
 				}
-				hooks_finish(r, status, 0)
+				late_hooks_finish(slot, status, 0)
 			}
 		}
 		slot.state = .Free

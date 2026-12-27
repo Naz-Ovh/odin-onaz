@@ -313,7 +313,7 @@ blocking_loop_cleanup :: proc(ll: ^Late_Loop, lp: ^loop.Loop) {
 		if finish_503 {
 			late_detach_req(slot)
 			if slot.landed && slot.ctx.request._hooks != nil {
-				hooks_finish(&slot.ctx.request, 503, 0)
+				late_hooks_finish(slot, 503, 0)
 			}
 		}
 	}

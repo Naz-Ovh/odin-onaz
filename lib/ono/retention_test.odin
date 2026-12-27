@@ -59,7 +59,7 @@ meter_proc :: proc(
 	m := cast(^Meter)data
 	sync.mutex_guard(&m.lock)
 	ours := sync.current_thread_id() != m.test_thread &&
-		(strings.has_suffix(loc.file_path, "/ono/server.odin") || strings.has_suffix(loc.file_path, "/ono/pending.odin"))
+		(strings.has_suffix(loc.file_path, "/ono/server.odin") || strings.has_suffix(loc.file_path, "/ono/server_dispatch.odin") || strings.has_suffix(loc.file_path, "/ono/server_launch.odin") || strings.has_suffix(loc.file_path, "/ono/pending.odin"))
 	allocates := mode == .Alloc || mode == .Alloc_Non_Zeroed || mode == .Resize || mode == .Resize_Non_Zeroed
 	if allocates && ours && m.fail_size == size {
 		m.fail_size = 0

@@ -326,6 +326,7 @@ answer_go_on :: proc(slot: ^Late_Slot, outcome: Res, first: ^Hook_Node) -> bool 
 	late_detach_req(slot)
 	status, body_bytes := flush_outcome(r, res)
 	hooks_finish(r, status, body_bytes)
+	upload_discard_after_answer(slot)
 	return false
 }
 
@@ -371,7 +372,7 @@ answer_held_abort :: proc(slot: ^Late_Slot) {
 		loop.timer_stop(ll.lp, &slot.timer)
 	}
 	late_detach_req(slot)
-	hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+	late_hooks_finish(slot, 503 if stopped else 499, 0)
 	answer_slot_done(slot)
 }
 

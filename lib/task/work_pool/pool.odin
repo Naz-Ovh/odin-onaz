@@ -141,9 +141,18 @@ pool_submit :: proc(p: ^Pool, w: ^Work) -> Error {
 		if !thread_start(p) {
 			p.threads -= 1
 			if p.threads == 0 {
-				// No thread is there to run it. Nothing waits before w, because work only
-				// waits while a thread lives, so w is the whole list.
-				p.head, p.tail = nil, nil
+				// No thread is there to run it: take w back out of the tail. Work queued
+				// by pool_submit_accepted before w stays queued.
+				if p.head == w {
+					p.head, p.tail = nil, nil
+				} else {
+					prev := p.head
+					for prev.next != w {
+						prev = prev.next
+					}
+					prev.next = nil
+					p.tail = prev
+				}
 				p.waiting -= 1
 				return .Thread
 			}
@@ -153,8 +162,52 @@ pool_submit :: proc(p: ^Pool, w: ^Work) -> Error {
 	return .None
 }
 
+// pool_submit_accepted queues w like pool_submit, but never refuses because the waiting
+// line is full; it fails only when the pool is closed or the arguments are bad. Use it
+// only for work that was already admitted once, for example the continuation of an
+// accepted upload, and that must not be dropped: at most one entry per admitted unit.
+// When no thread could be started it returns .Thread and w stays queued; a later submit
+// or pool_destroy then runs it, so the caller must not submit w again.
+@(require_results)
+pool_submit_accepted :: proc(p: ^Pool, w: ^Work) -> Error {
+	if p == nil || w == nil || w.run == nil || p.max_threads == 0 {
+		return .Invalid
+	}
+	sync.mutex_lock(&p.mu)
+	defer sync.mutex_unlock(&p.mu)
+	if p.closed {
+		return .Closed
+	}
+	w.next = nil
+	if p.tail != nil {
+		p.tail.next = w
+	} else {
+		p.head = w
+	}
+	p.tail = w
+	p.waiting += 1
+	if p.idle > p.promised {
+		p.promised += 1
+		sync.cond_signal(&p.wake)
+		return .None
+	}
+	if p.threads < p.max_threads {
+		p.threads += 1
+		if !thread_start(p) {
+			p.threads -= 1
+			if p.threads == 0 {
+				// No thread is there to run the line. The work stays queued.
+				return .Thread
+			}
+		}
+	}
+	return .None
+}
+
 // pool_destroy refuses new work, lets the threads run all work that was accepted, and waits
-// until the last thread has gone. Never call it from inside work, which would wait for itself.
+// until the last thread has gone. Work still waiting when no thread could ever start runs
+// here on the calling thread, so nothing accepted is dropped. Never call it from inside
+// work, which would wait for itself.
 pool_destroy :: proc(p: ^Pool) {
 	if p == nil || p.max_threads == 0 {
 		return
@@ -164,6 +217,20 @@ pool_destroy :: proc(p: ^Pool) {
 	sync.cond_broadcast(&p.wake)
 	for p.threads > 0 {
 		sync.cond_wait(&p.gone, &p.mu)
+	}
+	// Every thread is gone. Accepted work can only remain if no thread ever started.
+	for p.head != nil {
+		w := p.head
+		p.head = w.next
+		if p.head == nil {
+			p.tail = nil
+		}
+		p.waiting -= 1
+		p.running += 1
+		sync.mutex_unlock(&p.mu)
+		w.run(w)
+		sync.mutex_lock(&p.mu)
+		p.running -= 1
 	}
 	sync.mutex_unlock(&p.mu)
 	p^ = {}

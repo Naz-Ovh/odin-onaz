@@ -16,6 +16,7 @@ mount_flatten :: proc(root: ^App($S), m: ^Mount_Record(S), sub: ^App($T), alloc:
 		return false
 	}
 	root._body_limits = root._body_limits || sub._body_limits
+	root._uploads = root._uploads || sub._uploads
 	for &sr, si in sub.routes {
 		if si >= len(sub.router.defs) {
 			app_note(root, "mount", m.prefix, "the inner routes do not match its router")
@@ -45,13 +46,13 @@ mount_flatten :: proc(root: ^App($S), m: ^Mount_Record(S), sub: ^App($T), alloc:
 			inner_plan = sub.routes[si]._body_plan,
 			body_resolve = m.body_resolve,
 		}
-		if !mount_route_add(root, m, full, full, bit, label, sr.name, m.route_run, data) {
+		if !mount_route_add(root, m, full, full, bit, label, sr.name, m.route_run, data, sr._upload) {
 			delete(full, root.allocator)
 			return false
 		}
 		// The inner route "/" also answers the prefix without its slash.
 		if sr.pattern == "/" && m.prefix != "/" {
-			if !mount_route_add(root, m, m.prefix, full, bit, label, sr.name, m.route_run, data) {
+			if !mount_route_add(root, m, m.prefix, full, bit, label, sr.name, m.route_run, data, sr._upload) {
 				delete(full, root.allocator)
 				return false
 			}
@@ -109,6 +110,7 @@ mount_route_add :: proc(
 	name: string,
 	run: proc(c: ^Ctx(S), data: rawptr) -> Res,
 	data: rawptr,
+	upload: bool,
 ) -> bool {
 	pattern_copy, perr := strings.clone(record_pattern, root.allocator)
 	if perr != nil {
@@ -144,6 +146,7 @@ mount_route_add :: proc(
 		group_mw_count = m.group_mw_count,
 		mw_ids         = ids,
 		label          = Route_Pattern{pattern = pattern_copy, series = -1},
+		_upload        = upload,
 		_mount         = true,
 	}
 	if _, aerr := append(&root.routes, record); aerr != nil {

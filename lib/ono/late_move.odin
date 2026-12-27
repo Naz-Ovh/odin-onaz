@@ -290,9 +290,9 @@ late_apply_inner :: proc(slot: ^Late_Slot, c: ^Ctx($S)) {
 	}
 	request := c.request
 	mem.copy(&slot.ctx, inner, size_of(Ctx(Empty)))
-	path, whole := slot.ctx.path, slot.ctx._full_path
+	path, whole, env := slot.ctx.path, slot.ctx._full_path, slot.ctx.request._env
 	slot.ctx.request = request
-	slot.ctx.path, slot.ctx._full_path = path, whole
+	slot.ctx.path, slot.ctx._full_path, slot.ctx.request._env = path, whole, env
 }
 
 // late_outer_set keeps what the error handler of the outer app needs for a mounted answer.
@@ -394,9 +394,11 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 		late_outer_set(slot, c, root)
 		saved_path := sc.request.path
 		saved_full := sc.request._full_path
+		saved_env := sc.request._env
 		sc.request = c.request
 		sc.request.path = saved_path
 		sc.request._full_path = saved_full
+		sc.request._env = saved_env
 	} else {
 		(cast(^Ctx(S))&slot.ctx)^ = c^
 	}

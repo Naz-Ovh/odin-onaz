@@ -2,6 +2,7 @@ package ono
 
 import "core:strings"
 import "core:sync"
+import ono_upload "onaz:ono/upload"
 
 @(private)
 app_root :: proc(a: ^App($S)) -> ^App(S) {
@@ -51,6 +52,8 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
 	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
 	blocking_options_check(&a)
+	files_options_check(&a)
+	a._files_track.limit = a.options.max_file_uploads
 	options_prepare(&a)
 	a._mw_purges = make([dynamic]Purge_Hook, 0, 0, allocator)
 	a._mw_destroys = make([dynamic]Destroy_Hook, 0, 0, allocator)
@@ -70,7 +73,11 @@ app_destroy :: proc(a: ^App($State)) {
 	if alloc.procedure == nil {
 		alloc = context.allocator
 	}
+	// Open stores get their cleanup job while the pool is still open; the pool
+	// then runs them, and only the empty tracker may go with the app.
+	ono_upload.tracker_handoff_cleanup_all(&a._files_track)
 	blocking_app_destroy(a)
+	ono_upload.tracker_wait(&a._files_track)
 	routes_destroy(&a.routes, alloc)
 	for &group in a.groups {
 		delete(group.mw_ids)

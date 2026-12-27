@@ -33,7 +33,7 @@ failing_proc :: proc(
 	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
 		// Sequentially consistent: the test thread arms and reads while the loop allocates.
 		want := sync.atomic_load(&f.size)
-		ours := strings.has_suffix(loc.file_path, "/ono/server.odin") || strings.has_suffix(loc.file_path, "/ono/pending.odin")
+		ours := strings.has_suffix(loc.file_path, "/ono/server.odin") || strings.has_suffix(loc.file_path, "/ono/server_dispatch.odin") || strings.has_suffix(loc.file_path, "/ono/server_launch.odin") || strings.has_suffix(loc.file_path, "/ono/pending.odin")
 		if ours && (want == 0 || want == size) {
 			if sync.atomic_add(&f.calls, 1) + 1 == sync.atomic_load(&f.fail_at) {
 				return nil, .Out_Of_Memory

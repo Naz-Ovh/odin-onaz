@@ -132,6 +132,22 @@ late_cancel_take_locked :: proc(slot: ^Late_Slot) -> (run: proc(data: rawptr), d
 	return
 }
 
+// late_outer_env gives the hooks of a mounted answer the settings of the outer app, such as its
+// trusted proxies, as they have when nothing answers later.
+@(private)
+late_outer_env :: #force_inline proc(slot: ^Late_Slot) {
+	if slot.outer_info != nil {
+		slot.ctx.request._env = cast(^Request_Env)slot.outer_info.env
+	}
+}
+
+// late_hooks_finish runs the finish hooks of a slot.
+@(private)
+late_hooks_finish :: proc(slot: ^Late_Slot, status: u16, body_bytes: int) {
+	late_outer_env(slot)
+	hooks_finish(&slot.ctx.request, status, body_bytes)
+}
+
 // late_finish_abort ends a slot whose client left, with finish 499 or 503 for a stop.
 @(private)
 late_finish_abort :: proc(slot: ^Late_Slot) {
@@ -146,7 +162,7 @@ late_finish_abort :: proc(slot: ^Late_Slot) {
 	sync.mutex_unlock(&ll.mu)
 	late_detach_req(slot)
 	if landed && !cancelled {
-		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+		late_hooks_finish(slot, 503 if stopped else 499, 0)
 	}
 	late_slot_release(slot)
 }

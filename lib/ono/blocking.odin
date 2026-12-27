@@ -489,7 +489,7 @@ blocking_complete :: proc(slot: ^Late_Slot, lp: ^loop.Loop) {
 		late_detach_req(slot)
 		blocking_run_cancel_callbacks(slot, callbacks)
 		if slot.landed && slot.ctx.request._hooks != nil {
-			hooks_finish(&slot.ctx.request, 503, 0)
+			late_hooks_finish(slot, 503, 0)
 		}
 		blocking_release_slot(slot)
 		return
@@ -611,7 +611,7 @@ blocking_on_abort :: proc(slot: ^Late_Slot) {
 			stopped = ll.stopping
 			sync.mutex_unlock(&ll.mu)
 		}
-		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+		late_hooks_finish(slot, 503 if stopped else 499, 0)
 	}
 }
 

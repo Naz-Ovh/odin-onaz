@@ -57,6 +57,7 @@ Server_Kind :: enum {
 	Mw_Timeout,
 	Ws_Echo,
 	Proxy,
+	Upload_10mb,
 }
 
 // Check names a response header that a case requires beyond the framing.
@@ -122,6 +123,7 @@ CASES := [?]Case{
 	{"mw-timeout", .Mw_Timeout, 1, "param-ready"},
 	{"ws-echo", .Ws_Echo, 1, ""},
 	{"proxy", .Proxy, 1, "param-ready"},
+	{"upload-10mb", .Upload_10mb, 1, ""},
 }
 
 // Case_Data holds the exact requests of a case and the answers the client demands.
@@ -185,6 +187,20 @@ render_expected_body :: proc(allocator := context.allocator) -> string {
 case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.allocator) {
 	d^ = {}
 	d.kind = kind
+	if kind == .Upload_10mb {
+		head := "POST /upload HTTP/1.1\r\nHost: bench\r\nContent-Length: 10485760\r\n\r\n"
+		request := make([]u8, len(head) + 10 * 1024 * 1024, allocator)
+		copy(request, transmute([]u8)head)
+		for &b in request[len(head):] {
+			b = 'x'
+		}
+		for i in 0 ..< SLOTS {
+			d.requests[i] = string(request)
+			d.bodies[i] = HEALTH_BODY
+		}
+		d.content_type = TEXT_CONTENT_TYPE
+		return
+	}
 	d.content_type = JSON_CONTENT_TYPE
 	if kind == .Ws_Echo {
 		case_data_ws(d, allocator)
@@ -215,7 +231,7 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 		d.checks = {.Static, .Secure}
 	case .Mw_Cache:
 		d.checks = {.Cache}
-	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency, .Late_Inline, .Blocking, .Mw_Timeout, .Proxy:
+	case .Param_Ready, .Param_Mounted, .Raw_Param_Ready, .Mw_Basic, .Mw_Bearer, .Mw_Jwt, .Mw_Session, .Mw_Session_Memory, .Json_Encode, .Csrf, .Ip_Filter, .Rate, .Body_Limit, .Ready_Large, .Three_Mw, .Mw_Request_Id, .Mw_Access_Log, .Mw_Metrics, .Mw_Etag, .Mw_Idempotency, .Late_Inline, .Blocking, .Mw_Timeout, .Proxy, .Upload_10mb:
 	case .Ws_Echo:
 	}
 	batch := strings.builder_make(allocator)
@@ -259,6 +275,8 @@ case_data_init :: proc(d: ^Case_Data, kind: Server_Kind, allocator := context.al
 				id, id, allocator = allocator,
 			)
 			d.bodies[i] = ready_body(i, allocator)
+		case .Upload_10mb:
+			// Built before the switch to share one body among all client slots.
 		case .Json_Decode, .Json_Valid:
 			body := fmt.aprintf("{{\"name\":\"user%d\",\"age\":36}}", id, allocator = allocator)
 			d.requests[i] = fmt.aprintf(

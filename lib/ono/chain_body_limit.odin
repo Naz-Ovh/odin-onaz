@@ -179,17 +179,31 @@ body_limit_head :: proc(w: ^Loop_Worker($S), req: ^server.Request, limited: ^Lim
 	p := &limited.base
 	root := w.app
 	defer req_arena_free_all(&w.arena.arena)
+	params: [MAX_PARAMS]Param = ---
+	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
+	m := match_request(root, p.method, p.path, p.query, p.headers[:], &params, allow_buf[:], w.arena_alloc)
+	body_limit_apply(w, req, limited, m, &params)
+}
+
+// body_limit_head_matched finds the limit of a head match kept with the body.
+@(private)
+body_limit_head_matched :: proc(w: ^Loop_Worker($S), req: ^server.Request, limited: ^Limited_Pending, m: Match_Result(S)) {
+	body_limit_apply(w, req, limited, m, &matched_keep(&limited.base).params)
+}
+
+// body_limit_apply reads the limit and message in force for one matched head.
+@(private)
+body_limit_apply :: proc(w: ^Loop_Worker($S), req: ^server.Request, limited: ^Limited_Pending, m: Match_Result(S), params: ^[MAX_PARAMS]Param) {
+	p := &limited.base
+	root := w.app
 	limited.body_limit = root.options.max_body_bytes
 	if limited.body_limit == 0 {
 		limited.body_limit = server.DEFAULT_MAX_BODY_BYTES
 	}
 	limited.body_message = "Payload Too Large"
-	params: [MAX_PARAMS]Param = ---
-	allow_buf: [ALLOW_BUF_BYTES]u8 = ---
-	m := match_request(root, p.method, p.path, p.query, p.headers[:], &params, allow_buf[:], w.arena_alloc)
 	r := Request{
 		method = m.method, path = m.path, query = p.query, req_headers = p.headers[:],
-		params = params, param_count = m.mres.param_count, arena = w.arena_alloc,
+		params = params^, param_count = m.mres.param_count, arena = w.arena_alloc,
 		raw_resp = req.resp, raw_server = req.server, _env = &root._env,
 		_pattern = m.pattern, _full_path = p.path,
 	}

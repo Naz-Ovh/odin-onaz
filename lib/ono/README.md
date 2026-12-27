@@ -910,6 +910,138 @@ answer with two different lengths, or with both length and chunks, is a `502`.
 The path is sent as the client sent it, still encoded; `..` after percent
 decoding may not leave `add_prefix`, and such a path is a `400`.
 
+## Uploads in pieces
+
+`post_upload` and `put_upload` deliver the body in pieces instead of collecting it.
+Middleware runs before `begin`, while the request head is available. A middleware
+may defer its decision; the body waits until the chain continues. `begin` and
+`piece` return `nil` to continue or a response to refuse. Return a final response
+from `begin`, not `later()`; use pause for work that finishes later. The data
+passed to `piece` is valid only during that call. On success `end` supplies the
+response. After `begin`, a refusal, disconnect or limit calls `cut` to release
+any work the upload started.
+
+```odin
+app := ono.app_init(ono.Empty, ono.Empty{}, ono.App_Options{
+	max_body_bytes = 100 * 1024 * 1024,
+})
+_ = ono.post_upload(&app, "/upload", ono.Upload(ono.Empty){
+	begin = proc(c: ^ono.Ctx(ono.Empty)) -> ono.Res {
+		_ = c
+		return nil
+	},
+	piece = proc(c: ^ono.Ctx(ono.Empty), data: []u8) -> ono.Res {
+		_, _ = c, data // Consume or copy the piece before returning.
+		return nil
+	},
+	end = proc(c: ^ono.Ctx(ono.Empty)) -> ono.Res {
+		_ = c
+		return ono.text(200, "received")
+	},
+	cut = proc(c: ^ono.Ctx(ono.Empty)) {
+		_ = c // Release the unfinished work.
+	},
+}, ono.Upload_Options{max_bytes = 50 * 1024 * 1024})
+```
+
+`max_bytes` counts decoded body bytes, including chunked bodies. `max_seconds`
+limits the whole upload; `min_bytes_per_second` sets a minimum average rate.
+Zero disables each upload-specific limit. Time and rate are checked once per
+second. The app's `max_body_bytes` also applies, so raise it for large uploads.
+`Expect: 100-continue` is answered after middleware and `begin` accept the head.
+After an early refusal, the server sends the response, discards at most 64 KiB
+of further input and closes the connection.
+Register upload routes on the serving app, its groups or its host views, or
+inside a mounted app. A mounted upload sees the inner app's state and path;
+the outer app's body limit still applies. When an answer is held by an
+`on_answer` hook, leftover input is discarded only after the held answer is
+sent, and a client that leaves while it is held ends the request at once.
+
+A callback can call `upload_pause(c)`, which returns a `Late` token and a boolean.
+When it succeeds, call `upload_resume(token)` from any thread to resume on the
+request's loop. The callback must return promptly; do not block the loop. The
+request and its arena remain alive while paused, but anything used by a worker
+thread must be that thread's own copy. A token is no longer usable after the
+request ends. Limits continue while paused. A disconnect during a pause is
+detected when reads resume or a configured time limit ends the request. Set
+`max_seconds` when paused work must have a fixed lifetime.
+
+`end` may also pause. It calls `upload_pause(c)` and returns `later()`; after
+`upload_resume`, `end` is called again. While `end` is paused the client may
+leave, the server may stop, or a time limit may end the request: `cut` then
+runs once and `end` is not called again. Returning `later()` from `end`
+without pausing answers 500. The optional `drain` callback runs on a resume
+before more body reads are allowed. Return `later()` from `drain` to stay
+paused without admitting new input; the token from the earlier pause resumes
+it again. Return `nil` to continue reading the body.
+
+### Saving files with `post_files`
+
+`post_files` is the ready-made half of uploads. It reads a
+`multipart/form-data` body with the streaming parser and writes each file
+straight to disk on the app's thread pool. The loop never waits for the disk:
+when the disk is slow the client is paused and resumed when the write ends,
+and `end` pauses until the last file is linked. Each upload reserves one job
+on the pool at `begin`; when the pool is full the upload is refused with 503
+before a byte of the body is read, and an accepted upload's later steps can
+then never be refused. Each upload holds only a fixed number of small
+buffers, so a large file uses the same memory as a small one. Input held
+back while the disk catches up is bounded by one receive buffer of the loop
+(512 KiB), so a slow disk never answers 413 by itself. A file appears under
+its final name only when it is complete: it is written to a temporary name
+in the same folder, flushed to disk, and then linked to the final name. An
+existing final name answers 409 and is never overwritten. On a file system
+without hard links the complete temporary file is instead renamed without
+replacement, which is atomic, never overwrites, and never shows a half
+written file under the final name. Where neither linking nor that rename is
+available (some network drives, and operating systems other than Linux,
+Windows and macOS), the upload fails with 500 and no file appears under the
+final name. When the upload is refused, cut, or the handler answers with an
+error, the files are removed again on the pool: the answer does not wait for
+the removal, but `stop` and `app_destroy` return only after these jobs ran,
+so no file is left behind. Text fields are read with `form_value` in the
+handler, as with ordinary forms.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `folder` | required | Folder for the files. It must exist when the route is registered. |
+| `max_file_bytes` | 100 MiB | Largest single file. Zero uses the default. Over the limit: 413. |
+| `max_total_bytes` | 100 MiB | All files of one request together. Zero uses the default. Over the limit: 413. |
+| `max_files` | 100 | Most files per request. Zero uses the default. Over the limit: 413. |
+| `types` | empty allows all | Allowed content types, such as `"text/plain"` or `"image/*"`. A wrong type gets 415. |
+| `name` | nil | Final file name from the request and the given name. Nil gives a random 32-hex-digit name (128 bits) with no extension from the client. |
+
+The total size of all text fields together is limited to 1 MiB. Over the
+limit the answer is 413. A broken multipart body gets 400. A disk problem
+gets 500 without the folder path in the answer. A name from `name` must be
+one plain file name: no path separator, no `..`, no `:`, no control
+characters, not empty, and not a reserved Windows name such as `CON`.
+An invalid name gets 500 and nothing is kept on disk. `Saved_File.given_name`
+is the file name exactly as the client sent it. It is untrusted text and must
+never be used as a path; use `Saved_File.path` for the saved file instead.
+The name the client sends is never used as a path by the framework itself.
+
+```odin
+save_photo :: proc(c: ^ono.Ctx(App_State), files: []ono.Saved_File) -> ono.Res {
+	title, has_title := ono.form_value(c, "title") // Text fields of the same form.
+	_ = title
+	_ = has_title
+	if len(files) == 0 {
+		return ono.err(400, "no file")
+	}
+	return ono.text(200, files[0].path)
+}
+
+ono.post_files(&app, "/photos", save_photo, ono.Save_Options{
+	folder = "data/photos",
+	max_file_bytes = 20 * 1024 * 1024,
+	types = []string{"image/*"},
+})
+```
+
+Register `post_files` on the serving app, its groups or its host views, or
+inside a mounted app, as with `post_upload`.
+
 ## Late answers
 
 Handlers run on event loops, so a handler that waits stops every other request of its

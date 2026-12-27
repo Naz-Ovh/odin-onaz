@@ -27,7 +27,6 @@ Job :: struct {
 @(private = "package")
 RECEIVE_PAD :: 32
 
-@(private = "package")
 RECEIVE_CAPACITY :: 512 * 1024
 
 @(private = "package")

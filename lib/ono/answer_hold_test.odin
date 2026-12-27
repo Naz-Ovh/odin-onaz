@@ -27,6 +27,9 @@ Hold_State :: struct {
 	fin_done:    sync.Sema,
 	order:       [32]u8,
 	order_len:   int,
+	up_bytes:    int, // Atomic: upload pieces seen by the held-upload tests.
+	up_cuts:     int, // Atomic: upload cuts seen by the held-upload tests.
+	up_error:    bool, // The piece callback of the held-upload tests refuses at once.
 }
 
 @(private)

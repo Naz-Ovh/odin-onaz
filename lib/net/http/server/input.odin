@@ -175,6 +175,9 @@ step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Sta
 				return pos, .Stop
 			}
 		}
+		if x.input_state == .Paused_Length {
+			return pos, .Need_More
+		}
 		finish_body_state(c)
 		if c.closed || c.shutdown_started || c.extra == nil {
 			return pos, .Stop
@@ -198,6 +201,9 @@ step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Sta
 		return p, .Stop
 	}
 	if last {
+		if x.input_state == .Paused_Length {
+			return p, .Need_More
+		}
 		finish_body_state(c)
 		if c.closed || c.shutdown_started || c.extra == nil {
 			return p, .Stop
@@ -252,6 +258,9 @@ step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_St
 		}
 		p += consumed_input
 		x.body_remaining = 0
+		if x.input_state == .Paused_Chunked {
+			return p, .Need_More
+		}
 		finish_body_state(c)
 		if c.closed || c.shutdown_started || c.extra == nil {
 			return p, .Stop
@@ -352,7 +361,8 @@ start_100_continue :: proc (c: ^Conn_State) -> bool {
 	if !x.req.expect_continue || x.resp.started || x.resp.ended || x.resp.head_sent {
 		return true
 	}
-	if x.input_state != .Body_Length && x.input_state != .Body_Chunked {
+	if x.input_state != .Body_Length && x.input_state != .Body_Chunked &&
+	   x.input_state != .Paused_Length && x.input_state != .Paused_Chunked {
 		return true
 	}
 	if !out_emit_str(c, "HTTP/1.1 100 Continue\r\n\r\n") {
@@ -488,7 +498,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 			}
 			line: parse.Request_Line
 			hdrs: []parse.Header
-			consumed, step := parse_head_step(c, buf[pos:], c.server.headers_scratch[:], &line, &hdrs)
+			consumed, step := #force_inline parse_head_step(c, buf[pos:], c.server.headers_scratch[:], &line, &hdrs)
 			pos += consumed
 			switch step {
 			case .Need_More:
@@ -497,7 +507,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			case .Ready:
 			}
-			cont := handle_request_head(c, &line, hdrs, buf[pos:])
+			cont := #force_inline handle_request_head(c, &line, hdrs, buf[pos:])
 			if c.extra == x {
 				clear(&x.head_buf)
 			}
@@ -505,7 +515,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			}
 		case .Body_Length:
-			new_pos, status := step_body_length(c, buf, pos)
+			new_pos, status := #force_inline step_body_length(c, buf, pos)
 			pos = new_pos
 			switch status {
 			case .Need_More:
@@ -518,7 +528,7 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			}
 		case .Body_Chunked:
-			new_pos, status := step_body_chunked(c, buf, pos)
+			new_pos, status := #force_inline step_body_chunked(c, buf, pos)
 			pos = new_pos
 			switch status {
 			case .Need_More:
@@ -530,6 +540,20 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 			if c.extra != x {
 				return pos
 			}
+		case .Paused_Length, .Paused_Chunked, .Held_Length, .Held_Chunked:
+			return pos
+		case .Discard:
+			remaining := len(buf) - pos
+			if u64(remaining) >= x.body_remaining {
+				pos += int(x.body_remaining)
+				x.body_remaining = 0
+				if loop.pause_read(&c.server.lp, c.sock) != .None {
+					loop.close(&c.server.lp, c.sock)
+				}
+				return pos
+			}
+			x.body_remaining -= u64(remaining)
+			return len(buf)
 		case .Wait_Response:
 			if x.resp.ended && len(x.resp.pending) == 0 {
 				if x.resp.close_after || c.peer_ended {

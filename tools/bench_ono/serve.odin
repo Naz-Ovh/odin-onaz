@@ -300,6 +300,15 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Mw_Timeout:
 		ono.use(&app, middleware.Timeout{})
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Upload_10mb:
+		if !ono.post_upload(&app, "/upload", ono.Upload(Bench_State){
+			end = proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+				_ = c
+				return ono.text(200, HEALTH_BODY)
+			},
+		}) {
+			return false
+		}
 	case .Param_Mounted:
 		inner := ono.app_init(Mounted_State, Mounted_State{ready = state.ready})
 		ono.get(&inner, "/users/:id", ono_mounted_ready)

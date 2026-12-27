@@ -235,6 +235,83 @@ test_idle_threads_end_and_start_again :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_accepted_submit_ignores_full_line :: proc(t: ^testing.T) {
+	p: Pool
+	testing.expect_value(t, pool_init(&p, {max_threads = 1, max_waiting = 1}), .None)
+	gate: sync.Sema
+	log: Log
+	jobs: [4]Job
+	for i in 0 ..< len(jobs) {
+		jobs[i] = {work = {run = blocking_run}, index = i, gate = &gate, log = &log}
+		jobs[i].work.data = &jobs[i]
+	}
+	testing.expect_value(t, pool_submit(&p, &jobs[0].work), .None)
+	probe := Stat_Probe{&p, {threads = 1, running = 1, waiting = 0}}
+	testing.expect(t, wait_until(stats_match, &probe), "the blocker did not start")
+	testing.expect_value(t, pool_submit(&p, &jobs[1].work), .None)
+	testing.expect_value(t, pool_submit(&p, &jobs[2].work), .Full)
+	testing.expect_value(t, pool_submit_accepted(&p, &jobs[2].work), .None)
+	testing.expect_value(t, pool_submit_accepted(&p, &jobs[3].work), .None)
+	testing.expect_value(t, pool_stats(&p).waiting, 3)
+	sync.post(&gate, len(jobs))
+	pool_destroy(&p)
+	testing.expect_value(t, sync.atomic_load(&log.finished), len(jobs))
+}
+
+@(test)
+test_accepted_submit_closed_pool :: proc(t: ^testing.T) {
+	p: Pool
+	testing.expect_value(t, pool_init(&p, {max_threads = 1}), .None)
+	gate: sync.Sema
+	log: Log
+	blocker := Job{work = {run = blocking_run}, gate = &gate, log = &log}
+	blocker.work.data = &blocker
+	testing.expect_value(t, pool_submit(&p, &blocker.work), .None)
+	probe := Stat_Probe{&p, {threads = 1, running = 1, waiting = 0}}
+	testing.expect(t, wait_until(stats_match, &probe), "the blocker did not start")
+	d := thread.create_and_start_with_data(&p, closing_destroy)
+	ran := 0
+	accepted := 0
+	closed := false
+	probes: [1000]Work
+	for i in 0 ..< len(probes) {
+		probes[i] = {run = probe_run, data = &ran}
+		err := pool_submit_accepted(&p, &probes[i])
+		if err == .Closed {
+			closed = true
+			break
+		}
+		testing.expect_value(t, err, .None)
+		accepted += 1
+		time.sleep(100 * time.Microsecond)
+	}
+	testing.expect(t, closed, "accepted submit never saw the closed pool")
+	sync.post(&gate)
+	thread.join(d)
+	thread.destroy(d)
+	testing.expect_value(t, sync.atomic_load(&ran), accepted)
+	testing.expect_value(t, sync.atomic_load(&log.finished), 1)
+}
+
+@(test)
+test_accepted_submit_thread_failure_stays_queued :: proc(t: ^testing.T) {
+	p: Pool
+	testing.expect_value(t, pool_init(&p, {stack_size = 1 << 60}), .None)
+	log: Log
+	job := Job{work = {run = record_run}, log = &log}
+	job.work.data = &job
+	testing.expect_value(t, pool_submit_accepted(&p, &job.work), .Thread)
+	testing.expect_value(t, pool_stats(&p).waiting, 1)
+	other := Job{work = {run = record_run}, log = &log}
+	other.work.data = &other
+	testing.expect_value(t, pool_submit(&p, &other.work), .Thread)
+	testing.expect_value(t, pool_stats(&p).waiting, 1)
+	pool_destroy(&p)
+	// Destroy ran the queued accepted work even though no thread could start.
+	testing.expect_value(t, log.count, 1)
+}
+
+@(test)
 test_failed_thread_start_is_reported :: proc(t: ^testing.T) {
 	// A stack of this size cannot be made, so no thread can start.
 	p: Pool

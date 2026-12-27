@@ -41,6 +41,9 @@ defer_reply :: proc(c: ^Ctx($S), timeout_seconds := 0) -> (late: Late(S), ok: bo
 	}
 	if raw := ll.current_slot; raw != nil {
 		slot := cast(^Late_Slot)raw
+		if slot.kind == .Upload {
+			return {}, false
+		}
 		if slot.ctrl == ll && !slot.landed && slot.state == .Waiting {
 			return Late(S){loop = ll, slot = u32(slot.index), generation = slot.generation}, true
 		}
@@ -207,9 +210,10 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		return
 	}
 	if aborted {
+		upload_cut_slot(slot)
 		late_detach_req(slot)
 		if slot.landed {
-			hooks_finish(&slot.ctx.request, 503 if slot.stopped else 499, 0)
+			late_hooks_finish(slot, 503 if slot.stopped else 499, 0)
 		}
 		late_slot_release(slot)
 		return
@@ -223,6 +227,11 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		message = "Gateway Timeout"
 	}
 	c := cast(^Ctx(S))&slot.ctx
+	inner := rawptr(slot.inner_ctx)
+	slot.inner_ctx = nil
+	if slot.kind == .Upload || slot.kind == .Held_Upload {
+		upload_before_answer(slot, c, inner)
+	}
 	if c.stream_active || c._stream_open {
 		// The answer head already went out: never write a second one. Cut the stream instead.
 		late_timeout_cut(slot, status)
@@ -230,7 +239,7 @@ late_timeout_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		return
 	}
 	c._cursor = 0
-	late_finish_ctx(slot, c, Http_Error{status = status, message = message})
+	_ = late_finish_ctx(slot, c, Http_Error{status = status, message = message})
 	late_slot_release(slot)
 }
 
@@ -243,7 +252,7 @@ late_timeout_cut :: proc(slot: ^Late_Slot, status: u16) {
 		loop.close(&r.raw_server.lp, r.raw_resp.sock)
 	}
 	r.stream_active = false
-	hooks_finish(r, status, r._stream_state.bytes)
+	late_hooks_finish(slot, status, r._stream_state.bytes)
 }
 
 // late_run runs run once on the loop of the request with the moved context. Its result is the
@@ -259,7 +268,7 @@ late_run :: proc(late: Late($S), run: proc(c: ^Ctx(S), data: rawptr) -> Res, dat
 		return false
 	}
 	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
-	if slot == nil || slot.state != .Waiting || slot.after_armed {
+	if slot == nil || slot.kind == .Upload || slot.state != .Waiting || slot.after_armed {
 		sync.mutex_unlock(&ll.mu)
 		return false
 	}
@@ -295,7 +304,7 @@ late_run_after :: proc(late: Late($S), milliseconds: int, run: proc(c: ^Ctx(S), 
 		return false
 	}
 	slot := late_slot_valid_locked(ll, int(late.slot), late.generation)
-	if slot == nil || slot.state != .Waiting || slot.after_armed {
+	if slot == nil || slot.kind == .Upload || slot.state != .Waiting || slot.after_armed {
 		sync.mutex_unlock(&ll.mu)
 		return false
 	}
@@ -376,7 +385,7 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 	}
 	if aborted {
 		if slot.landed {
-			hooks_finish(&slot.ctx.request, 503 if slot.stopped else 499, 0)
+			late_hooks_finish(slot, 503 if slot.stopped else 499, 0)
 		}
 		late_slot_release(slot)
 		return
@@ -432,17 +441,21 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 		}
 		return
 	}
+	inner := rawptr(slot.inner_ctx)
 	slot.inner_ctx = nil
+	if slot.kind == .Upload || slot.kind == .Held_Upload {
+		upload_before_answer(slot, c, inner)
+	}
 	if stop_timer && ll.lp != nil && loop.timer_active(&slot.timer) {
 		loop.timer_stop(ll.lp, &slot.timer)
 	}
 	if aborted && !post_queued {
-		hooks_finish(&slot.ctx.request, 503 if stopped else 499, 0)
+		late_hooks_finish(slot, 503 if stopped else 499, 0)
 		late_slot_release(slot)
 		return
 	}
 	c._cursor = 0
-	late_finish_ctx(slot, c, res)
+	_ = late_finish_ctx(slot, c, res)
 	if !post_queued {
 		late_slot_release(slot)
 	}
@@ -506,9 +519,11 @@ late_finish_ctx :: proc(slot: ^Late_Slot, c: ^Ctx($S), outcome: Res) -> bool {
 			res = slot.outer_error(slot, e2)
 		}
 	}
+	late_outer_env(slot)
 	if c._hooks == nil {
 		late_detach_req(slot)
 		_, _ = flush_outcome(c, res)
+		upload_discard_after_answer(slot)
 		return false
 	}
 	return answer_go_on(slot, res, nil if c.stream_active || c._stream_open else c._hooks)
@@ -566,6 +581,7 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 		return
 	}
 	if slot.state == .Held {
+		upload_cut_slot(slot)
 		answer_held_abort(slot)
 		return
 	}
@@ -589,6 +605,7 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 		if cancel != nil {
 			cancel(cancel_data)
 		}
+		upload_cut_slot(slot)
 		if ll.lp != nil {
 			if loop.timer_active(&slot.timer) {
 				loop.timer_stop(ll.lp, &slot.timer)
@@ -618,6 +635,7 @@ late_on_abort :: proc(slot: ^Late_Slot) {
 	if cancel != nil {
 		cancel(cancel_data)
 	}
+	upload_cut_slot(slot)
 	if ll.lp != nil {
 		if loop.timer_active(&slot.timer) {
 			loop.timer_stop(ll.lp, &slot.timer)
