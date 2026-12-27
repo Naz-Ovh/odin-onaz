@@ -11,16 +11,22 @@ PREP_BLOCK_BYTES :: 64 * 1024
 // Prepare_Env is what a prepare procedure gets: where to put its data and the options of the app.
 // The allocator is an arena that lives as long as the app, so a prepare procedure never frees.
 // Settings may point into the stack of the caller, so it copies each slice and text that it keeps.
+// app_allocator is the allocator of the app, for memory that lives and is freed on its own.
+// loop_parts is the list of per-loop parts that loop_part_add appends to.
 Prepare_Env :: struct {
-	allocator:  mem.Allocator,
-	options:    ^App_Options,
-	loop_parts: ^[dynamic]Loop_Part_Entry,
+	allocator:     mem.Allocator,
+	app_allocator: mem.Allocator,
+	loop_parts:    ^[dynamic]Loop_Part_Entry,
+	options:       ^App_Options,
 }
 
-// Prepared is what a prepare procedure returns: its data, or a problem in plain words.
+// Prepared is what a prepare procedure returns: its data, or a problem in plain words. purge and
+// destroy are optional: purge drops kept answers by prefix, destroy frees memory outside the arena.
 Prepared :: struct {
 	data:    rawptr,
 	problem: string,
+	purge:   proc(data: rawptr, prefix: string),
+	destroy: proc(data: rawptr),
 }
 
 // prepared_new makes the prepared data of a middleware: one zeroed T in the allocator of env.
@@ -50,6 +56,18 @@ mw_add :: proc(
 		app_note(root, "middleware", name, "out of memory")
 		return false
 	}
+	if p.purge != nil {
+		if _, err := append(&root._mw_purges, Purge_Hook{data = p.data, run = p.purge}); err != nil {
+			app_note(root, "middleware", name, "out of memory")
+			return false
+		}
+	}
+	if p.destroy != nil {
+		if _, err := append(&root._mw_destroys, Destroy_Hook{data = p.data, run = p.destroy}); err != nil {
+			app_note(root, "middleware", name, "out of memory")
+			return false
+		}
+	}
 	return true
 }
 
@@ -78,8 +96,9 @@ prepare_env :: proc(root: ^App($S)) -> (env: Prepare_Env, ok: bool) {
 	}
 	env = Prepare_Env{
 		allocator = vmem.arena_allocator(&root._prep),
-		options = &root.options,
+		app_allocator = root.allocator if root.allocator.procedure != nil else context.allocator,
 		loop_parts = &root._loop_parts,
+		options = &root.options,
 	}
 	return env, true
 }
@@ -129,6 +148,25 @@ options_prepare :: proc(root: ^App($S)) {
 	}
 }
 
+// mw_purge_app calls the purge hooks of an app and of its mounted apps.
+@(private)
+mw_purge_app :: proc(a: ^App($S), prefix: string) {
+	root := app_root(a)
+	if root == nil {
+		return
+	}
+	for h in root._mw_purges {
+		if h.run != nil && h.data != nil {
+			h.run(h.data, prefix)
+		}
+	}
+	for &m in root.mounts {
+		if m.purge_all != nil {
+			m.purge_all(m.sub, prefix)
+		}
+	}
+}
+
 // mw_is_nil tells if a registered value is nothing: a nil union or a nil procedure.
 @(private)
 mw_is_nil :: proc(mw: Middleware($S)) -> bool {
@@ -172,11 +210,20 @@ mw_register_all :: proc(root: ^App($S), ids: ^[dynamic]int, mws: []Middleware(S)
 	}
 }
 
-// mw_items_destroy frees the registered middleware and all prepared data.
+// mw_items_destroy frees the registered middleware, the hooks they made and all prepared data.
 @(private)
 mw_items_destroy :: proc(root: ^App($S)) {
+	for h in root._mw_destroys {
+		if h.run != nil && h.data != nil {
+			h.run(h.data)
+		}
+	}
 	delete(root.mw_items)
 	root.mw_items = nil
+	delete(root._mw_purges)
+	delete(root._mw_destroys)
+	root._mw_purges = nil
+	root._mw_destroys = nil
 	if root._prep_ready {
 		vmem.arena_destroy(&root._prep)
 		root._prep_ready = false

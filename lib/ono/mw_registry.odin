@@ -8,10 +8,13 @@ package ono
 Middleware :: union($State: typeid) {
 	proc(c: ^Ctx(State)) -> Res,
 	Access_Log_Config,
+	Cache_Config,
 	Compose(State),
+	Compress_Config,
 	Cors_Config,
 	Csrf_Config,
 	Etag_Config,
+	Idempotency_Config,
 	Ip_Filter_Config,
 	Language_Config,
 	Metrics_Config,
@@ -32,14 +35,20 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add_plain(root, out, v)
 	case Access_Log_Config:
 		return mw_add(root, out, "access_log", access_log_run, access_log_prepare(v, env))
+	case Cache_Config:
+		return mw_add(root, out, "cache", cache_run, cache_prepare(v, env))
 	case Compose(S):
 		return compose_add(root, v, out)
+	case Compress_Config:
+		return mw_add(root, out, "compress", compress_run, compress_prepare(v, env))
 	case Cors_Config:
 		return mw_add(root, out, "cors", cors_run, cors_prepare(v, env))
 	case Csrf_Config:
 		return mw_add(root, out, "csrf", csrf_run, csrf_prepare(v, env))
 	case Etag_Config:
 		return mw_add(root, out, "etag", etag_run, etag_prepare(v, env))
+	case Idempotency_Config:
+		return mw_add(root, out, "idempotency", idempotency_run, idempotency_prepare(v, env))
 	case Ip_Filter_Config:
 		return mw_add(root, out, "ip_filter", ip_filter_run, ip_filter_prepare(v, env))
 	case Language_Config:

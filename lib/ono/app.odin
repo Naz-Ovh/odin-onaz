@@ -47,6 +47,8 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
 	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
 	options_prepare(&a)
+	a._mw_purges = make([dynamic]Purge_Hook, 0, 0, allocator)
+	a._mw_destroys = make([dynamic]Destroy_Hook, 0, 0, allocator)
 	return a
 }
 

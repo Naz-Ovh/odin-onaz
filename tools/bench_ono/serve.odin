@@ -297,6 +297,15 @@ serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
 	case .Mw_Secure_Headers:
 		ono.use(&app, ono.Secure_Headers_Config{})
 		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Compress:
+		ono.use(&app, ono.Compress_Config{})
+		ono.get(&app, "/users/:id", ono_user_large)
+	case .Mw_Cache:
+		ono.use(&app, ono.Cache_Config{})
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Mw_Idempotency:
+		ono.use(&app, ono.Idempotency_Config{methods = []string{"GET"}})
+		ono.get(&app, "/users/:id", ono_user_ready)
 	case .Raw_Text, .Raw_Param_Ready:
 		return false
 	}

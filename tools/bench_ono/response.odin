@@ -115,6 +115,10 @@ parse_response :: proc(data: string, out: ^Response) -> (used: int, status: Read
 			if value == "SAMEORIGIN" {
 				out.checks += {.Secure}
 			}
+		case "X-Cache":
+			if value == "HIT" || value == "MISS" {
+				out.checks += {.Cache}
+			}
 		}
 	}
 	head := len(data) - len(rest)

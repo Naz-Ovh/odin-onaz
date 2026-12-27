@@ -72,6 +72,20 @@ Resp_Header :: struct {
 // Skip decides for a request whether a middleware does nothing: true means it passes the request on.
 Skip :: #type proc(r: ^Request) -> bool
 
+// Purge_Hook is a prepared middleware that can drop its kept answers by key prefix.
+@(private)
+Purge_Hook :: struct {
+	data: rawptr,
+	run:  proc(data: rawptr, prefix: string),
+}
+
+// Destroy_Hook releases the memory that a prepared middleware holds outside the prepare arena.
+@(private)
+Destroy_Hook :: struct {
+	data: rawptr,
+	run:  proc(data: rawptr),
+}
+
 // Answer_Hook runs with the final answer of a request, just before it goes to the engine.
 Answer_Hook :: #type proc(r: ^Request, res: ^Res, data: rawptr)
 
@@ -298,6 +312,8 @@ App :: struct($State: typeid) {
 	compile_failed:             bool, // A chain of app_compile could not be allocated.
 	_prep:                      vmem.Arena, // Everything that the prepare procedures made.
 	_prep_ready:                bool,
+	_mw_purges:                 [dynamic]Purge_Hook,
+	_mw_destroys:               [dynamic]Destroy_Hook,
 	_env:                       Request_Env,
 	_loop_parts:                [dynamic]Loop_Part_Entry, // The per-loop parts of this app's own middleware.
 	_loop_tree:                 [dynamic]Loop_Part_Entry, // The same with all mounted apps, made by app_compile.

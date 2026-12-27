@@ -26,6 +26,7 @@ Mount_Record :: struct($State: typeid) {
 	mark_started:   proc(sub_raw: rawptr, change: int),
 	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
 	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
+	purge_all:      proc(sub_raw: rawptr, prefix: string),
 	arena:          vmem.Arena, // The bridge data of this mount; freed at the next compile and app_destroy.
 	arena_ready:    bool,
 }
@@ -164,6 +165,9 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 	}
 	m.label_parts = proc(sub_raw: rawptr, patterns: []string) -> string {
 		return loop_parts_label((^App(T))(sub_raw), patterns)
+	}
+	m.purge_all = proc(sub_raw: rawptr, prefix: string) {
+		mw_purge_app((^App(T))(sub_raw), prefix)
 	}
 	if _, err := append(&root.mounts, m); err != nil {
 		app_note(root, "mount", prefix_copy, "out of memory")

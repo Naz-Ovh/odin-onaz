@@ -81,8 +81,11 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | --- | --- | --- |
 | `cors` | `Cors_Config` | CORS headers. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered with 204. A plain `OPTIONS` reaches the route. |
 | Access log | `Access_Log_Config` | Text or JSON lines from one buffer per loop, written when full, every 4 seconds and on stop. |
+| `cache` | `Cache_Config` | Keeps full `GET` answers per loop; sends `Age` and `X-Cache`. |
+| `compress` | `Compress_Config` | Negotiates `zstd` or `gzip` by `Accept-Encoding`; compressor state is reused per loop. |
 | CSRF | `Csrf_Config` | Refuses a browser request with an unsafe method from a foreign site with 403. |
 | ETag | `Etag_Config` | `ETag`, and 304 for `If-None-Match`, for GET and HEAD answers with status 200. |
+| `idempotency` | `Idempotency_Config` | Keeps the first answer of a keyed request and replays it. |
 | IP filter | `Ip_Filter_Config` | Allows or refuses client addresses, networks and ranges. |
 | Language | `Language_Config` | Picks a language from path, query, cookie or `Accept-Language`; sets `Content-Language` and `Vary: Accept-Language`. |
 | Metrics | `Metrics_Config` | Request counters per loop and a Prometheus page at `/metrics`. |
@@ -428,6 +431,90 @@ ono.use(&app, ono.Secure_Headers_Config{
 	},
 	x_frame_options = "DENY",
 })
+```
+
+### Compression
+
+`Compress_Config` picks `zstd` or `gzip` from `Accept-Encoding`, honoring quality values and `*`.
+It compresses text, JSON, JavaScript, XML, SVG and similar types by default, never types that are
+already compressed. `Vary: Accept-Encoding` is sent when the type could be compressed, a strong
+`ETag` becomes weak, and `204`, `304`, `206`, `HEAD` (same headers as `GET`) and
+`Cache-Control: no-transform` are respected. Compressor state is reused per loop.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `encodings` | `.Zstd`, `.Gzip` | Server preference order; the client's quality values pick the encoding. |
+| `level` | 0 | 0 uses zstd 3 and the gzip default; 1 to 10 sets the level. |
+| `min_bytes` | 256 | Bodies smaller than this are not compressed. |
+| `types` | text, JSON, JS, XML, SVG, ... | Media types, with an optional `*`: `text/*` or `application/*+json`. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Compress_Config{min_bytes = 128, level = 1})
+```
+
+Put `compress` before (outside) `cache` and `idempotency` in the chain. The stored answer then stays
+plain and canonical, so a cache key with the same encoding serves the canonical answer and a
+repeated idempotency key can be compressed for whichever encoding the retry asks for. Both orders
+of `cache` and `compress` are correct: the cache key always holds `Accept-Encoding`, and with
+`cache` outside `compress` the compressed form is stored and sent again without recompression.
+
+### Response cache
+
+`Cache_Config` keeps full `GET` answers in each loop's own memory up to `max_bytes`, serves `HEAD`
+from them, and evicts the least recently used entries first. The stored answer is ready to send: a
+hit rebuilds nothing and copies nothing. It sends `Age` and `X-Cache: HIT` or `MISS`. Requests with
+`Authorization` or `Cookie` bypass the cache unless `share_private`; answers with `Set-Cookie`,
+`Cache-Control: no-store`, `private` or `no-cache`, `Vary: *`, a per-request secret, or streams are
+never stored. The key holds method, host, full path, query, the encoding, the private headers, the
+`vary` headers and the custom `key`. Only response headers added or changed after the cache ran are
+kept in the stored answer.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_age_seconds` | 60 | Lifetime of an answer; a response `Cache-Control: max-age` can shorten it. |
+| `max_bytes` | 4 MiB | Per-loop limit of stored answers. |
+| `max_entry_bytes` | 1 MiB | Largest answer to keep (clamped to `max_bytes`). |
+| `key` | nil | Extra key text from a `proc(r: ^Request) -> string`. |
+| `vary` | nil | Request header names that are part of the key. |
+| `statuses` | `{200}` | Answer codes that may be stored. |
+| `share_private` | false | Cache requests with `Authorization` or `Cookie`; their values stay in the key. |
+| `no_x_cache` | false | Do not send `X-Cache`. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Cache_Config{max_age_seconds = 30, vary = []string{"Accept-Language"}})
+ono.cache_purge(&app, "/users") // From any thread, for example after an update.
+```
+
+Register the cache after a login that reads anything other than `Authorization` or `Cookie`, such as an
+API key header or an IP filter: a hit answers at once, and what stands behind the cache does not run.
+
+### Idempotency
+
+`Idempotency_Config` watches requests with an idempotency key (default `Idempotency-Key`) and keeps
+the first answer for `lifetime_seconds`. A repeated key with the same method, path, query and body
+gets the stored answer with `Idempotency-Replayed: true`. The same key while the first request still
+runs gets `409`; the same key with another method, path or body gets `422` (without a `scope`,
+`Authorization` and `Cookie` are part of the fingerprint); `401`, `403`, `408`, `409`, `425`, `429`
+and `5xx` answers are not kept. Put `compress` before (outside) `idempotency`, so one stored answer
+serves different encodings. A repeated key gets the stored page as it was, so inline scripts with an old
+CSP nonce do not run in it. All loops agree through sharded locks, `max_bytes` is the shared memory
+limit, and an entry in progress is never dropped. The memory store sits behind the acquire, complete,
+drop, sweep and destroy operations in `mw_idempotency_store.odin` for a future Redis store.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `header` | `"Idempotency-Key"` | Request header that carries the key. |
+| `required` | false | Refuse a watched request without the key with `400`. |
+| `lifetime_seconds` | 86400 | How long a completed entry is kept. |
+| `max_bytes` | 4 MiB | Shared memory limit of the store. |
+| `methods` | `POST` | HTTP methods that are watched. |
+| `scope` | nil | Extra key part from a `proc(r: ^Request) -> string`, such as the user. |
+| `skip` | nil | `proc(r: ^Request) -> bool`; true passes the request on. |
+
+```odin
+ono.use(&app, ono.Idempotency_Config{required = true, methods = []string{"POST"}})
 ```
 
 ### Modular routes
@@ -1075,6 +1162,9 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `mw_loop.odin` | The state that a middleware keeps per loop: `loop_part_add` and `loop_state`. |
 | `access_log_*.odin`, `metrics_*.odin` | The line buffer and the counter table behind `mw_access_log.odin` and `mw_metrics.odin`. |
 | `mw_access_log.odin`, `mw_cors.odin`, `mw_csrf.odin`, `mw_etag.odin`, `mw_ip_filter.odin`, `mw_language.odin`, `mw_metrics.odin`, `mw_request_id.odin`, `mw_secure_headers.odin`, `mw_secure_headers_csp.odin`, `mw_timing.odin`, `mw_zstd.odin` | The built-in middleware: settings, prepare and run. |
+| `mw_compress.odin`, `mw_compress_negotiate.odin`, `mw_compress_loop.odin` | Compression settings, negotiation, media types and the compressors of each loop. |
+| `mw_cache.odin`, `mw_cache_store.odin`, `mw_cache_response.odin` | Response cache, per-loop flat store, purge log and saved answers. |
+| `mw_idempotency.odin`, `mw_idempotency_store.odin`, `mw_idempotency_acquire.odin` | Idempotency middleware and its shared sharded flat store. |
 | `request.odin`, `hooks.odin`, `proxy.odin` | `Request` helpers and static headers; `on_answer` and `on_finish`; `client_address` and trusted proxies. |
 | `mw_core_test.odin`, `mw_cors_test.odin`, `mw_timing_zstd_test.odin`, `mw_secure_headers_test.odin` | Combinations, hooks, headers, wrong settings, CORS, timing, Zstd and security headers. |
 | `proxy_test.odin`, `proxy_unix_test.odin` | Address parsing, trusted proxies and the header walk. |
@@ -1090,6 +1180,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
+| `mw_compress_test.odin`, `mw_cache_test.odin`, `mw_idempotency_test.odin`, `mw_*_review_test.odin` | Settings, answer kinds, chain order, purge, limits, wrong settings, headers, mounts, sweeps and leaks for the three middlewares. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 | `mount_test.odin` | Mounted apps: two state types, order, paths, prefix values, error and fallback handlers, request values and hooks, setup errors, nested mounts. |
 | `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
