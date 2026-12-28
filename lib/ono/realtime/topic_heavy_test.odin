@@ -76,8 +76,9 @@ rt_heavy_expect_range :: proc(t: ^testing.T, c: ^Rt_Cli, first: u64, want_last: 
 test_realtime_topic_history_replay_under_concurrent_publish :: proc(t: ^testing.T) {
 	app := ono.app_init(Rt_State, Rt_State{})
 	defer ono.app_destroy(&app)
-	// The limit holds the whole test: a client without CPU time must not become a slow reader.
-	rs, ok := rt_topic_begin(t, &app, Topic{history = 10000}, "prices/*", ono.Ws_Options{max_waiting = 4 * 1024 * 1024}, 2)
+	// Both limits hold the whole test: a client without CPU time must not become a slow reader, and the
+	// history must still reach back to its number when it joins late.
+	rs, ok := rt_topic_begin(t, &app, Topic{history = 10000, history_bytes = 4 * 1024 * 1024}, "prices/*", ono.Ws_Options{max_waiting = 4 * 1024 * 1024}, 2)
 	if !ok {
 		return
 	}
