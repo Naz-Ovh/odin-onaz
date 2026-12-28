@@ -38,6 +38,12 @@ page :: proc(c: ^ono.Ctx(State)) -> ono.Res {
 	return ono.html(200, PAGE)
 }
 
+// Many_Out is the answer of /many: how many waits ran at the same time, and the measured milliseconds.
+Many_Out :: struct {
+	waits: int,
+	ms:    i64,
+}
+
 // quick answers at once on the loop thread.
 quick :: proc(c: ^ono.Ctx(State)) -> ono.Res {
 	return ono.json(c, 200, Quick_Out{quick = true})
@@ -51,6 +57,20 @@ wait_async :: proc(c: ^ono.Ctx(State)) -> ono.Res {
 	task.sleep(time.Duration(ms) * time.Millisecond)
 	elapsed := i64(time.tick_since(started) / time.Millisecond)
 	return ono.json(c, 200, Wait_Out{ms = ms, elapsed_ms = elapsed})
+}
+
+// many starts 100 waits of two seconds at the same time and answers when all are over.
+many :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+	started := time.tick_now()
+	waits: [100]task.Task(task.None)
+	for &wait in waits {
+		wait = task.async(task.sleep, 2 * time.Second)
+	}
+	for wait in waits {
+		task.await(wait)
+	}
+	elapsed := i64(time.tick_since(started) / time.Millisecond)
+	return ono.json(c, 200, Many_Out{waits = len(waits), ms = elapsed})
 }
 
 // blocked is the WRONG way: time.sleep on the loop thread stops every other request of this loop.
@@ -80,11 +100,12 @@ report :: proc(c: ^ono.Ctx(State)) -> ono.Res {
 	return ono.json(c, 200, Report_Out{a = av, b = bv, total = av + bv, ms = elapsed})
 }
 
-// setup registers the page, /quick, /wait/:ms, /report and the wrong-way /blocked/:ms routes.
+// setup registers the page, /quick, /wait/:ms, /many, /report and the wrong-way /blocked/:ms routes.
 setup :: proc(app: ^ono.App(State)) {
 	ono.get(app, "/", page)
 	ono.get(app, "/quick", quick)
 	ono.get_async(app, "/wait/:ms", wait_async)
+	ono.get_async(app, "/many", many)
 	ono.get_async(app, "/report", report)
 	ono.get(app, "/blocked/:ms", blocked) // WRONG way on purpose: see the blocked handler.
 }

@@ -29,13 +29,13 @@ code{font-size:.9em}
 <p>One loop serves every route. <code>/wait/:ms</code> waits with <code>task.sleep</code> in a light task, so the loop stays free. <code>/report</code> runs two heavy parts with <code>task.thread</code> at the same time. <code>/blocked/:ms</code> is the wrong way: plain <code>ono.get</code> plus <code>time.sleep</code> stops the loop.</p>
 <div class="card">
 <div class="row">
-<button id="many" type="button">100 waiting requests</button>
+<button id="many" type="button">100 waits at once</button>
 <button id="report" class="alt" type="button">Report</button>
 <button id="quick-async" class="alt" type="button">Quick while waiting</button>
 <button id="quick-blocked" class="alt" type="button">Quick while waiting (wrong way)</button>
 </div>
 <span id="status">Press a button to run a test. Nothing runs on its own.</span>
-<p class="note">Browsers open only about six connections at once to one host over HTTP/1.1. So the 100 requests run in browser batches, even though the server can wait on all of them at once; the table shows both the browser total and the server time of each answer. The quick tests start five waiting requests, leaving one browser connection free for <code>/quick</code>, so the browser itself does not delay it. With the wrong way, <code>/quick</code> can take about ten seconds: five blocked sleeps run one after another on the single loop.</p>
+<p class="note">The server has one loop. While handlers wait with <code>task.sleep</code>, <code>/quick</code> still answers at once. The wrong way uses <code>time.sleep</code> in a plain route: <code>/quick</code> then waits up to ten seconds.</p>
 </div>
 <section class="card">
 <table>
@@ -66,29 +66,15 @@ async function fetchJson(url) {
   return {status: res.status, data: data, ms: Math.round(performance.now() - t0)};
 }
 async function runMany() {
-  setStatus("Sending 100 requests to /wait/2000 at once…");
-  const t0 = performance.now();
-  const jobs = [];
-  for (let i = 0; i < 100; i++) jobs.push(fetchJson("/wait/2000"));
-  const out = await Promise.allSettled(jobs);
-  const total = Math.round(performance.now() - t0);
-  let ok = 0, min = null, max = null;
-  for (const r of out) {
-    if (r.status !== "fulfilled") continue;
-    ok++;
-    const ms = r.value.data.elapsed_ms;
-    if (typeof ms === "number") {
-      if (min === null || ms < min) min = ms;
-      if (max === null || ms > max) max = ms;
-    }
-  }
-  addRow("100 × /wait/2000", ok + "/100 answers, " + total + " ms total in this browser (about six connections at a time, so in batches); server time per answer " + min + "–" + max + " ms (one after another on the server would be about 200000 ms)");
-  setStatus("Done. The server log shows one line per request.");
+  setStatus("100 waits of 2 seconds are running at the same time…");
+  const r = await fetchJson("/many");
+  addRow("100 waits", r.data.waits + " waits of 2 s took " + r.data.ms + " ms (one after another: 200000 ms)");
+  setStatus("Done.");
 }
 async function runReport() {
   setStatus("Running /report: two 300 ms parts at the same time…");
   const r = await fetchJson("/report");
-  addRow("Report", "a = " + r.data.a + ", b = " + r.data.b + ", total = " + r.data.total + ", server " + r.data.ms + " ms, client " + r.ms + " ms (two 300 ms parts in parallel; one after another would be at least 600 ms)");
+  addRow("Report", "two parts of 300 ms took " + r.data.ms + " ms (one after another: 600 ms)");
   setStatus("Done.");
 }
 async function runQuick(blocked) {
@@ -98,7 +84,7 @@ async function runQuick(blocked) {
   const jobs = [];
   for (let i = 0; i < 5; i++) jobs.push(fetchJson(path).catch(() => null));
   const q = await fetchJson("/quick");
-  addRow(label, "/quick took " + q.ms + " ms in the browser while five " + path + " requests were in flight; " + (blocked ? "time.sleep stopped the one loop, so /quick waited behind the blocked sleeps" : "task.sleep held no loop, so /quick answered at once"));
+  addRow(label, "/quick took " + q.ms + " ms while five " + path + " requests were waiting");
   await Promise.all(jobs);
   setStatus("Done.");
 }
