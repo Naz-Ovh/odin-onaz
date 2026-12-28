@@ -43,6 +43,7 @@ Raw_Client_Cfg :: struct {
 	send_every:    int,
 	send_rounds:   int,
 	send_interval: time.Duration,
+	send_burst:    int,
 	threshold:     int,
 }
 
@@ -64,6 +65,7 @@ Raw_Shard :: struct {
 	send_locals:   []int,
 	send_rounds:   int,
 	send_interval: time.Duration,
+	send_burst:    int,
 	threshold:     int,
 	measure_ms:    int,
 	base_messages: []int,
@@ -252,9 +254,15 @@ raw_shard_measure :: proc(sh: ^Raw_Shard) {
 		}
 		if sh.send_frame != nil {
 			for rounds_sent < sh.send_rounds && time.tick_since(time.tick_add(start, sh.send_interval * time.Duration(rounds_sent))) >= 0 {
+				burst := sh.send_burst
+				if burst < 1 {
+					burst = 1
+				}
 				for idx in sh.send_locals {
-					if !raw_send_all(sh.conns[idx].sock, sh.send_frame) {
-						sh.send_failed = true
+					for _ in 0 ..< burst {
+						if !raw_send_all(sh.conns[idx].sock, sh.send_frame) {
+							sh.send_failed = true
+						}
 					}
 				}
 				rounds_sent += 1
@@ -356,6 +364,7 @@ raw_clients_start :: proc(cfg: Raw_Client_Cfg) -> (set: ^Raw_Client_Set, ok: boo
 		sh.send_locals = sends[s][:]
 		sh.send_rounds = cfg.send_rounds
 		sh.send_interval = cfg.send_interval
+		sh.send_burst = cfg.send_burst
 		sh.threshold = cfg.threshold
 		sh.conns = make([dynamic]Rx_Conn, 0, counts[s])
 		sh.pollfds = make([]linux.Poll_Fd, counts[s])
@@ -509,13 +518,14 @@ raw_clients_client_cpu :: proc(set: ^Raw_Client_Set) -> f64 {
 
 // raw_clients_set_round sets the threshold, sends, and duration of the next round on every shard.
 // Call it before raw_clients_go; the epoch store orders the plain writes.
-raw_clients_set_round :: proc(set: ^Raw_Client_Set, threshold: int, send_frame: []u8, send_rounds: int, send_interval: time.Duration, measure_ms: int) {
+raw_clients_set_round :: proc(set: ^Raw_Client_Set, threshold: int, send_frame: []u8, send_rounds: int, send_interval: time.Duration, measure_ms: int, send_burst: int) {
 	for s in 0 ..< len(set.shards) {
 		sh := &set.shards[s]
 		sh.threshold = threshold
 		sh.send_frame = send_frame
 		sh.send_rounds = send_rounds
 		sh.send_interval = send_interval
+		sh.send_burst = send_burst
 		sh.measure_ms = measure_ms
 	}
 }

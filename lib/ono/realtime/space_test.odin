@@ -45,6 +45,8 @@ Sp_State :: struct {
 	probe_send:    bool,
 	probe_kick:    bool,
 	probe_done:    bool,
+	burst_bad: int,
+	big_bad:   int,
 }
 
 // Sp_Move is one numbered move of the bulk tests.

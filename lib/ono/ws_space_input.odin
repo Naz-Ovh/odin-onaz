@@ -100,7 +100,7 @@ ws_space_append_record :: proc(target: ^Ws_Loop, rec: Ws_Space_Record, inline: [
 		return false
 	}
 	counted := 128 + len(inline) + ws_space_frame_bytes(rec.frame)
-	if !box.blocked && box.bytes >= WS_SPACE_OUTBOX_FLUSH_BYTES {
+	if target != l && !box.blocked && box.bytes >= WS_SPACE_OUTBOX_FLUSH_BYTES {
 		_ = ws_space_outbox_handover(box)
 	}
 	if !force && box.bytes + counted > WS_SPACE_OUTBOX_MAX_BYTES {
@@ -119,6 +119,7 @@ ws_space_append_record :: proc(target: ^Ws_Loop, rec: Ws_Space_Record, inline: [
 	}
 	dest := cast(^Ws_Space_Record)(uintptr(raw_data(box.buf)) + uintptr(start * size_of(u64)))
 	dest^ = rec
+	dest.pend_next = 0
 	dest.len = u32(len(inline))
 	if len(inline) > 0 {
 		raw := cast([^]u8)raw_data(box.buf)
@@ -230,7 +231,7 @@ ws_space_record_run :: proc(rec: ^Ws_Space_Record, inline: []u8) {
 	case .Leave:
 		ws_space_request_leave(sp, rec.member)
 	case .Send_All:
-		ws_space_deliver_part(rec.part, rec.frame, rec.except, rec.before)
+		// Sent with its chain by ws_space_pend_flush.
 	case .Send_One:
 		ws_space_deliver_one(rec.member, rec.frame, rec.before)
 	case .Close_Member:
@@ -240,17 +241,67 @@ ws_space_record_run :: proc(rec: ^Ws_Space_Record, inline: []u8) {
 	}
 }
 
-// ws_space_records_run runs every record of a word buffer, dropping references after each.
+// ws_space_pend_flush sends the waiting Send_All records of one part, then drops their references.
+@(private)
+ws_space_pend_flush :: proc(part: ^Ws_Space_Part, buf: [dynamic]u64) {
+	if part == nil || part.pend_head == 0 {
+		return
+	}
+	head := part.pend_head
+	part.pend_head, part.pend_tail = 0, 0
+	ws_space_deliver_group(part, buf, head)
+	for off := head; off != 0; {
+		rec, _ := ws_space_rec_at(buf, int(off - 1))
+		off = rec.pend_next
+		ws_space_record_drop_refs(rec)
+	}
+}
+
+// ws_space_records_run runs every record of a word buffer. All Send_All records of one part wait in
+// a chain, so each member gets its frames of this batch in one write, also with records of other
+// spaces in between. A send to one member or a close first sends the chain of that part. The other
+// records run callbacks, and those only append to an outbox: they need no order with a chain.
 @(private)
 ws_space_records_run :: proc(buf: [dynamic]u64) {
 	bytes := (cast([^]u8)raw_data(buf))[:len(buf) * size_of(u64)]
+	waiting: ^Ws_Space_Part // Parts with a chain in this batch, each with one reference.
 	for off := 0; off < len(buf); {
 		rec, words := ws_space_rec_at(buf, off)
-		head := size_of(Ws_Space_Record)
-		base := off * size_of(u64)
-		ws_space_record_run(rec, bytes[base + head:base + head + int(rec.len)])
-		ws_space_record_drop_refs(rec)
+		here := i32(off + 1) // Fits: an outbox holds about WS_SPACE_OUTBOX_MAX_BYTES.
+		data := off * size_of(u64) + size_of(Ws_Space_Record)
 		off += words
+		switch rec.kind {
+		case .Send_All:
+			part := rec.part
+			if part.pend_tail != 0 {
+				tail, _ := ws_space_rec_at(buf, int(part.pend_tail - 1))
+				tail.pend_next = here
+			} else {
+				part.pend_head = here
+			}
+			part.pend_tail = here
+			if !part.pend_linked {
+				part.pend_linked = true
+				ws_space_part_acquire(part)
+				part.pend_link = waiting
+				waiting = part
+			}
+			continue
+		case .Send_One, .Close_Member:
+			ws_space_pend_flush(rec.member.part, buf)
+		case .Close_Part:
+			ws_space_pend_flush(rec.part, buf)
+		case .Msg, .Join, .Leave:
+		}
+		ws_space_record_run(rec, bytes[data:data + int(rec.len)])
+		ws_space_record_drop_refs(rec)
+	}
+	for waiting != nil {
+		part := waiting
+		waiting = part.pend_link
+		part.pend_link, part.pend_linked = nil, false
+		ws_space_pend_flush(part, buf)
+		ws_space_part_release(part)
 	}
 }
 
@@ -260,6 +311,27 @@ ws_space_batch_run :: proc(l: ^Ws_Loop, batch: ^Ws_Space_Batch) {
 	ws_space_records_run(batch.buf)
 	ws_space_buffer_keep(l, batch.source, batch.buf)
 	free(batch, batch.allocator)
+}
+
+// ws_space_outbox_run runs the records this loop collected for itself and keeps the buffer. New
+// records of the callbacks go to a fresh buffer and wait for the next round of the post hook.
+@(private)
+ws_space_outbox_run :: proc(l: ^Ws_Loop, box: ^Ws_Space_Outbox) {
+	if len(box.buf) == 0 {
+		return
+	}
+	running := box.buf
+	box.buf = make([dynamic]u64, 0, 0, l.allocator)
+	box.bytes = 0
+	box.last_words = min(len(running), WS_SPACE_SPARE_MAX_BYTES / size_of(u64))
+	ws_space_records_run(running)
+	if len(box.buf) > 0 {
+		delete(running)
+		return
+	}
+	delete(box.buf)
+	clear(&running)
+	box.buf = running
 }
 
 // ws_space_batch_release drops one handed-over batch at loop stop.
@@ -295,7 +367,8 @@ ws_space_retry_fire :: proc(_lp: ^loop.Loop, t: ^loop.Timer) {
 	ws_spaces_flush_loop(l)
 }
 
-// ws_spaces_flush_loop runs the fallback leaves, then hands every outbox of this loop over.
+// ws_spaces_flush_loop runs the fallback leaves and the outbox of this loop itself, then hands
+// every other outbox over.
 @(private)
 ws_spaces_flush_loop :: proc(l: ^Ws_Loop) {
 	spaces := ws_space_loop_load(l)
@@ -317,8 +390,14 @@ ws_spaces_flush_loop :: proc(l: ^Ws_Loop) {
 		ws_space_member_release(m)
 	}
 	blocked_any := spaces.leaves_blocked
-	for box in spaces.outboxes {
+	// By index: a callback of the own outbox can add a new outbox and so move this array.
+	for i := 0; i < len(spaces.outboxes); i += 1 {
+		box := spaces.outboxes[i]
 		if len(box.buf) == 0 {
+			continue
+		}
+		if box.target == l {
+			ws_space_outbox_run(l, box)
 			continue
 		}
 		if box.blocked {

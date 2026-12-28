@@ -204,6 +204,10 @@ Ws_Space_Part :: struct {
 	walk_next:   ^Ws_Space_Member, // Next of a running delivery on this loop.
 	joined:      int, // Owner loop only; joined members in this part.
 	close_before: u64, // Owner loop only; next_id at the last Close_Part told to this part.
+	pend_head:   i32, // Its loop only: first Send_All record of a running batch, word offset + 1; 0 is none.
+	pend_tail:   i32, // Its loop only: last record of that chain.
+	pend_linked: bool, // Its loop only: in the list of waiting parts of a running batch.
+	pend_link:   ^Ws_Space_Part, // Its loop only: next part of that list.
 }
 
 // ws_space_resolve picks value, or fallback when it is not set.

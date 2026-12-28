@@ -13,6 +13,10 @@ package main
 // space_call and checks that every member received exactly that many tick
 // messages in the window and nothing else. Server CPU is process CPU minus
 // the main thread and the client shard threads, as in the topic case.
+// Moves variant: 200 spaces with 8 members on 4 loops. The tick sends
+// nothing; every member sends 20 moves a second in bursts of 4, and the
+// move handler broadcasts each move to the 7 other members. Each round is
+// 10 bursts over about 2 s, so every member receives 280 moves.
 
 import "core:fmt"
 import "core:mem"
@@ -42,6 +46,27 @@ SPACES_MOVE_PAYLOAD :: "{\"event\":\"move\",\"data\":{\"dx\":1}}"
 @(private)
 SPACES_PLAYERS_SUB :: "\"event\":\"players\""
 
+@(private)
+SPACES_MOVE_SUB :: "\"event\":\"move\""
+
+@(private)
+SPACES_MOVES_COUNT :: 200
+
+@(private)
+SPACES_MOVES_CONNS :: SPACES_MOVES_COUNT * SPACES_MEMBERS
+
+@(private)
+SPACES_MOVES_BURST :: 4
+
+@(private)
+SPACES_MOVES_BURSTS :: 10
+
+@(private)
+SPACES_MOVES_PER_MEMBER :: SPACES_MOVES_BURST * SPACES_MOVES_BURSTS
+
+@(private)
+SPACES_MOVES_EXPECTED :: SPACES_MOVES_PER_MEMBER * (SPACES_MEMBERS - 1)
+
 // Spaces_State counts joins, leaves, handled moves, and failed sends of one server.
 Spaces_State :: struct {
 	opens:     int,
@@ -49,6 +74,7 @@ Spaces_State :: struct {
 	moves:     int,
 	bad_sends: int,
 	send_on:   int,
+	broadcast_moves: int,
 }
 
 // Spaces_Game is the state of one space: one position per member and the sent tick count.
@@ -92,13 +118,19 @@ spaces_close :: proc(sp: ^realtime.Live_Space(Spaces_State, Spaces_Game), m: ^re
 	sync.atomic_add(&sp.app.leaves, 1)
 }
 
-// spaces_on_move adds the move delta to the position of this member.
+// spaces_on_move adds the move delta to the position of this member and,
+// in a moves round, broadcasts the move to the other members.
 spaces_on_move :: proc(sp: ^realtime.Live_Space(Spaces_State, Spaces_Game), m: ^realtime.Space_Member(Spaces_State, Spaces_Game), v: Spaces_Move) {
 	idx := int(m.id) - 1
 	if idx >= 0 && idx < SPACES_MEMBERS {
 		sp.state.xs[idx] += v.dx
 	}
 	sync.atomic_add(&sp.app.moves, 1)
+	if sync.atomic_load(&sp.app.broadcast_moves) != 0 {
+		if !realtime.space_send_all(sp, "move", v, m.id) {
+			sync.atomic_add(&sp.app.bad_sends, 1)
+		}
+	}
 }
 
 // spaces_tick sends the positions to all members when this round sends.
@@ -326,14 +358,15 @@ run_spaces_round :: proc(setup: ^Spaces_Setup, set: ^Raw_Client_Set, frame: []u8
 		expected = make([]int, SPACES_COUNT)
 		before_counts = make([]int, SPACES_CONNS)
 		after_counts = make([]int, SPACES_CONNS)
-		raw_clients_set_round(set, SPACES_TICKS, frame, SPACES_MOVE_ROUNDS, time.Second, 0)
+		raw_clients_set_round(set, SPACES_TICKS, frame, SPACES_MOVE_ROUNDS, time.Second, 0, 1)
 		if !spaces_read_ticks(&setup.app, ticks_before) || !raw_clients_copy_messages(set, before_counts) {
 			detail = "cannot read the tick counts before the round"
 		}
 	} else {
-		raw_clients_set_round(set, 0, nil, 0, 0, 5000)
+		raw_clients_set_round(set, 0, nil, 0, 0, 5000, 1)
 	}
 	raw_clients_set_expect(set, nil, SPACES_PLAYERS_SUB)
+	sync.atomic_store(&setup.app.state.broadcast_moves, 0)
 	moves_before := sync.atomic_load(&setup.app.state.moves)
 	bad_before := sync.atomic_load(&setup.app.state.bad_sends)
 	before := raw_clients_snapshot(set)
@@ -494,18 +527,151 @@ spaces_median_row :: proc(name: string, r: ^[3]Spaces_Result) {
 		median3(r[0].rss_per_empty, r[1].rss_per_empty, r[2].rss_per_empty))
 }
 
+// spaces_moves_check_counts compares per-connection move counts with the expected count.
+// It returns the first wrong global index, or -1, and the total deliveries.
+spaces_moves_check_counts :: proc(before_counts, after_counts: []int) -> (bad_global: int, deliveries: i64) {
+	for g in 0 ..< SPACES_MOVES_CONNS {
+		got := after_counts[g] - before_counts[g]
+		deliveries += i64(got)
+		if bad_global == 0 && got != SPACES_MOVES_EXPECTED {
+			bad_global = g + 1
+		}
+	}
+	return bad_global, deliveries
+}
+
+// run_spaces_moves_round runs one moves round on the 200-space server and checks its truth.
+run_spaces_moves_round :: proc(setup: ^Spaces_Setup, set: ^Raw_Client_Set, frame: []u8) -> Spaces_Result {
+	res: Spaces_Result
+	detail := ""
+	before_counts := make([]int, SPACES_MOVES_CONNS)
+	after_counts := make([]int, SPACES_MOVES_CONNS)
+	defer delete(before_counts)
+	defer delete(after_counts)
+	raw_clients_set_round(set, SPACES_MOVES_EXPECTED, frame, SPACES_MOVES_BURSTS, 200 * time.Millisecond, 0, SPACES_MOVES_BURST)
+	raw_clients_set_expect(set, nil, SPACES_MOVE_SUB)
+	sync.atomic_store(&setup.app.state.send_on, 0)
+	moves_before := sync.atomic_load(&setup.app.state.moves)
+	bad_before := sync.atomic_load(&setup.app.state.bad_sends)
+	if !raw_clients_copy_messages(set, before_counts) {
+		detail = "cannot read the move counts before the round"
+	}
+	before := raw_clients_snapshot(set)
+	proc0 := process_cpu_seconds()
+	main0 := thread_cpu_seconds()
+	t0 := time.tick_now()
+	sync.atomic_store(&setup.app.state.broadcast_moves, 1)
+	raw_clients_go(set)
+	done_ok := raw_clients_wait_done(set)
+	moves_done := spaces_wait_count(&setup.app.state.moves, moves_before + SPACES_MOVES_CONNS * SPACES_MOVES_PER_MEMBER, 10 * time.Second)
+	sync.atomic_store(&setup.app.state.broadcast_moves, 0)
+	settle_ok := true
+	deliveries: i64 = 0
+	if done_ok && moves_done {
+		settle_ok = raw_clients_settle(set, 5 * time.Second)
+		if settle_ok && !raw_clients_copy_messages(set, after_counts) {
+			settle_ok = false
+		}
+		if settle_ok {
+			bad_global := -1
+			bad_global, deliveries = spaces_moves_check_counts(before_counts, after_counts)
+			if bad_global > 0 {
+				detail = fmt.tprintf("connection %d got a wrong number of move messages", bad_global - 1)
+			}
+		}
+	}
+	after := raw_clients_snapshot(set)
+	t1 := time.tick_now()
+	proc1 := process_cpu_seconds()
+	main1 := thread_cpu_seconds()
+	elapsed := time.duration_seconds(time.tick_diff(t0, t1))
+	switch {
+	case detail != "":
+	case !done_ok:
+		detail = "the client threads did not finish the round"
+	case raw_clients_round_bad(set):
+		detail = fmt.tprintf("a client thread timed out (%d shards) or a send failed after %.1fs", raw_clients_timeout_count(set), elapsed)
+	case !moves_done:
+		detail = "the server did not handle every move"
+	case !settle_ok:
+		detail = "client counters never settled after the round"
+	case after.bad != before.bad:
+		detail = "frames that are not move frames arrived"
+	case after.missed != before.missed:
+		detail = "a missed notice arrived"
+	case after.closed != before.closed:
+		detail = "a connection closed during the round"
+	case sync.atomic_load(&setup.app.state.bad_sends) != bad_before:
+		detail = "a move broadcast failed on the server"
+	}
+	if detail != "" {
+		spaces_block_fail(setup, set, fmt.tprintf("moves round: %s (delivered %d, expected %d)", detail, deliveries, SPACES_MOVES_CONNS * SPACES_MOVES_EXPECTED))
+	}
+	client_cpu := raw_clients_client_cpu(set)
+	server_cpu := max(proc1 - proc0 - (main1 - main0) - client_cpu, 0)
+	res.pct_core = server_cpu / elapsed * 100 if elapsed > 0 else 0
+	res.deliveries_s = f64(deliveries) / elapsed if elapsed > 0 else 0
+	res.us_per_delivery = server_cpu / f64(deliveries) * 1.0e6 if deliveries > 0 else 0
+	res.latest_gap_ms = time.duration_seconds(raw_clients_max_gap(set)) * 1000
+	return res
+}
+
+// run_spaces_moves_block runs the moves server block: 200 spaces, 8 members, 4 loops, 3 rounds.
+run_spaces_moves_block :: proc(moves_out: ^[3]Spaces_Result) {
+	setup: Spaces_Setup
+	if !spaces_server_start(&setup, 4) {
+		bench_fail("spaces", "moves: server start failed")
+	}
+	cfg := Raw_Client_Cfg{port = setup.rs.port, path_prefix = "/game/", path_stride = SPACES_MEMBERS, total = SPACES_MOVES_CONNS, shards = 4, send_every = SPACES_MOVES_CONNS}
+	set, sok := raw_clients_start(cfg)
+	if !sok {
+		spaces_block_fail(&setup, nil, "moves: cannot start the client threads")
+	}
+	opens_before := sync.atomic_load(&setup.app.state.opens)
+	joined := false
+	if raw_clients_wait_ready(set) && raw_clients_snapshot(set).opened == SPACES_MOVES_CONNS {
+		joined = spaces_wait_count(&setup.app.state.opens, opens_before + SPACES_MOVES_CONNS, 20 * time.Second)
+	}
+	if !joined {
+		spaces_block_fail(&setup, set, "moves: not all members joined")
+	}
+	frame, fok := make_client_frame(1, transmute([]u8)string(SPACES_MOVE_PAYLOAD), context.allocator)
+	if !fok {
+		spaces_block_fail(&setup, set, "moves: cannot build the move frame")
+	}
+	for round in 0 ..< 3 {
+		moves_out[round] = run_spaces_moves_round(&setup, set, frame)
+	}
+	delete(frame, context.allocator)
+	raw_clients_stop(set)
+	spaces_server_stop(&setup)
+}
+
+// spaces_moves_row prints the moves variant row of the table.
+spaces_moves_row :: proc(r: ^[3]Spaces_Result) {
+	fmt.printfln("%-12s %9.2f %13.4f %13.0f %14.1f", "moves",
+		median3(r[0].pct_core, r[1].pct_core, r[2].pct_core),
+		median3(r[0].us_per_delivery, r[1].us_per_delivery, r[2].us_per_delivery),
+		median3(r[0].deliveries_s, r[1].deliveries_s, r[2].deliveries_s),
+		median3(r[0].latest_gap_ms, r[1].latest_gap_ms, r[2].latest_gap_ms))
+}
+
 // run_spaces_case runs the 4-loop block in turns, then the 1-loop block, and prints the table.
 run_spaces_case :: proc() {
 	require_fd_limit("spaces", SPACES_CONNS + 1024)
 	quiet_res: [3]Spaces_Result
 	ticks_res: [3]Spaces_Result
 	one_res: [3]Spaces_Result
+	moves_res: [3]Spaces_Result
 	run_spaces_block(4, true, &quiet_res, &ticks_res)
 	run_spaces_block(1, false, nil, &one_res)
+	run_spaces_moves_block(&moves_res)
 	fmt.println("spaces: 1000 spaces, 8 members, 20 ticks/s, median of 3 rounds of the same server")
 	fmt.println("variant        pct_core   us/delivery   deliveries/s   latest_gap_ms   heap/member   rss/member   heap/empty_space   rss/empty_space")
 	spaces_median_row("quiet", &quiet_res)
 	spaces_median_row("ticks", &ticks_res)
 	spaces_median_row("ticks-1loop", &one_res)
+	spaces_moves_row(&moves_res)
 	fmt.println("quiet ticks send nothing, so its deliveries and per-delivery values are 0")
+	fmt.println("moves: 200 spaces, 8 members, 4 loops, 20 moves/s/member in bursts of 4, no tick sends")
 }

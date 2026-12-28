@@ -234,7 +234,9 @@ ws_loop_post_hook :: proc(lp: ^loop.Loop, data: rawptr) {
 			ws_topics_flush_loop(wl)
 		}
 		ws_spaces_flush_loop(wl)
-		if !ws_loop_run_local(wl) {
+		// A flush delivery can close a connection whose callback sends again on this loop.
+		// Those space records wait for the next round of this loop, not for a later turn.
+		if !ws_loop_run_local(wl) && !ws_spaces_flush_needed(wl) {
 			break
 		}
 	}
