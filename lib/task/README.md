@@ -12,8 +12,8 @@ fmt.println(task.await(total))
 | Calls | For | Rules |
 | --- | --- | --- |
 | `async` `thread` `await` `detach` `sleep` `yield` `start` `stop` | start work and get its result | [async](async/README.md) |
-| `pool_make` `submit` `submit_with` `next_result` `release_result` `cancel` `pump` `parallel_for` `shutdown` `destroy` | jobs with progress, cancel and priorities | [job_pool](job_pool/README.md) |
-| `publish_progress` `publish_result` `cancelled` `fail_job` `job_failed` | inside a running job | [job_pool](job_pool/README.md) |
+| `pool` `submit` `submit_with` `next` `release` `cancel` `pump` `parallel_for` `shutdown` `destroy` | jobs with progress, cancel and priorities | [job_pool](job_pool/README.md) |
+| `progress` `send` `cancelled` `fail` `failed` | inside a running job | [job_pool](job_pool/README.md) |
 
 What each call does, with drawings: [`docs/code/task.md`](../../docs/code/task.md).
 

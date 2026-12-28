@@ -11,8 +11,8 @@ import sync "core:sync"
 // for a later pump); with max_jobs >= 0 it executes at most max_jobs
 // (tombstones from queued cancellation are skipped and do not count).
 // The pool mutex is never held across a job proc. A job may call
-// submit, cancel and shutdown; it must not call pump, next_result,
-// release_result or destroy (debug-asserted via in_job_thread). After
+// submit, cancel and shutdown; it must not call pump, next,
+// release or destroy (debug-asserted via in_job_thread). After
 // shutdown, pump still drains already-queued jobs.
 pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int {
 	if !pool_live(pool) {

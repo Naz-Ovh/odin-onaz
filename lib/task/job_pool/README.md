@@ -23,13 +23,13 @@ config := task.Config{
 	max_result_bytes = 256,
 	wake = my_wake_proc, wake_ctx = &state, // optional
 }
-pool, err := task.pool_make(config) // or pool_init_into over caller storage
+pool, err := task.pool(config) // or pool_into over caller storage
 defer task.destroy(pool)
 ```
 
-- `pool_storage_size(config) -> (int, Error)` — aligned layout size
+- `pool_size(config) -> (int, Error)` — aligned layout size
   including the header and internal padding (checked arithmetic).
-- `pool_init_into(pool, storage, config) -> Error` — caller-storage
+- `pool_into(pool, storage, config) -> Error` — caller-storage
   form; `storage` holds everything except the `Pool` header.
 - `submit(pool, job, user_data) -> (Job_Id, Error)` — never blocks;
   `.Queue_Full` / `.Shutting_Down` instead of growing. This is
@@ -41,9 +41,9 @@ defer task.destroy(pool)
   jobs on the calling thread, snapshot-bounded; jobs submitted during
   a pump wait for the next one. On a threaded pool it is a no-op
   returning 0 (the workers own execution).
-- Worker side (inside a job proc): `publish_result(ctx, data, size)`,
-  `publish_progress(ctx, permille)`, `cancelled(ctx)`.
-- Consumer side (one thread): `next_result` / `release_result` drain
+- Worker side (inside a job proc): `send(ctx, data, size)`,
+  `progress(ctx, permille)`, `cancelled(ctx)`.
+- Consumer side (one thread): `next` / `release` drain
   records in per-job order: results, progress, terminal last.
 - `shutdown(pool)` stops accepting submits only (threaded workers
   drain the queue, then exit); `destroy(pool)` is teardown (owner
@@ -59,10 +59,10 @@ defer task.destroy(pool)
   worker thread-handle table). Submit/publish/cancel/drain allocate
   nothing. Results are
   copied into a fixed arena partitioned per ring record.
-  `pool_init_into` storage must be aligned to the layout's widest
+  `pool_into` storage must be aligned to the layout's widest
   section (allocator memory is; an odd-offset subslice usually is
   not) — misalignment is rejected with `.Bad_Size` at runtime in
-  every build mode, before any typed cast. `pool_make` requests a
+  every build mode, before any typed cast. `pool` requests a
   sufficiently aligned allocation itself and frees that exact base.
   With `workers > 0`, init also creates the `core:thread` threads via
   the context allocator, which must therefore be thread-safe.
@@ -70,7 +70,7 @@ defer task.destroy(pool)
   stack after the pool lock is released; it may only signal the
   consumer loop (post, write a wakeup fd, set a flag). In threaded
   pools the wake runs on a worker thread's stack. Calling
-  `pump`/`next_result`/`release_result` synchronously from inside it
+  `pump`/`next`/`release` synchronously from inside it
   is refused by the `in_pump`/`in_job_thread` guards (returns empty), and `destroy`
   from a job/wake stack is a precondition violation. Never call them
   there.
@@ -84,7 +84,7 @@ defer task.destroy(pool)
   mutex hold as publication; the wake proc itself is called outside
   the lock. Ten publishes wake once.
 - **Reentrancy.** A job may call `submit`/`cancel`/`shutdown`. It must
-  not call `pump`/`next_result`/`release_result`/`destroy`
+  not call `pump`/`next`/`release`/`destroy`
   (debug-asserted).
 
 ## Executors and limits
@@ -128,7 +128,7 @@ defer task.destroy(pool)
   the deadline. On an inline pool nobody frees space while the
   consumer waits, so `Block` there simply expires by timeout.
 - **Failure.** A job that hits an expected failure calls
-  `fail_job(ctx)` (check with `job_failed(ctx)`) instead of
+  `fail(ctx)` (check with `failed(ctx)`) instead of
   asserting: later publishes are rejected and its terminal record
   is the new `.Failed` kind; other jobs and workers are unaffected.
   Odin assertions cannot be caught and resumed (the failure proc
@@ -151,7 +151,7 @@ defer task.destroy(pool)
   (`onaz:gfx/canvas` `canvas_split_row_bands`, example in
   `gfx/canvas/tile_parallel_test/`).
 - Memory budget is the storage formula above (measure with
-  `pool_storage_size`); RSS/CPU numbers land with the stage-4
+  `pool_size`); RSS/CPU numbers land with the stage-4
   measurement gate, not estimated here.
 
 ## Imports and backends
@@ -180,4 +180,4 @@ interleavings (disarm-wins and publish-wins), and the stage-2
 threaded suite:
 1000 jobs across 4 workers exactly-once, cancel-queued vs
 cancel-running, shutdown-drain then destroy, destroy abandoning
-queued jobs, default worker count, and threaded `pool_init_into`.
+queued jobs, default worker count, and threaded `pool_into`.

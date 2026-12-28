@@ -261,7 +261,7 @@ test_threaded_failed_job_while_others_complete :: proc(t: ^testing.T) {
 		if rec.kind == .Finished || rec.kind == .Failed {
 			terminals += 1
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 	testing.expect(t, failed_seen == 1, "exactly one .Failed terminal expected")
 	testing.expect(t, finished_seen == 4, "all other jobs must finish")

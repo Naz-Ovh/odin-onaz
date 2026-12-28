@@ -47,7 +47,7 @@ parallel_chunk_job :: proc(ctx: ^Job_Ctx) {
 	// slot's borrowed user_data before signalling completion, so
 	// after parallel_for returns no job slot retains a pointer to
 	// that stack frame (the terminal record carries no user_data;
-	// release_result clears the field again, harmlessly).
+	// release clears the field again, harmlessly).
 	sync.mutex_lock(&ctx.pool.mu)
 	if slot, ok := slot_of(ctx.pool, ctx); ok {
 		slot.user_data = nil

@@ -138,10 +138,10 @@ job_failer :: proc(ctx: ^Job_Ctx) {
 	user := cast(^Fail_User)ctx.user_data
 	user.ran += 1
 	x: [1]u8 = {'x'}
-	user.published = publish_result(ctx, &x[0], 1)
-	user.fail_ok = fail_job(ctx)
-	user.saw_failed = job_failed(ctx)
-	user.after_fail = publish_result(ctx, &x[0], 1)
+	user.published = send(ctx, &x[0], 1)
+	user.fail_ok = fail(ctx)
+	user.saw_failed = failed(ctx)
+	user.after_fail = send(ctx, &x[0], 1)
 }
 
 @(test)
@@ -156,16 +156,16 @@ test_failed_job_terminal_others_complete :: proc(t: ^testing.T) {
 	testing.expect(t, serr2 == .None, "normal submit failed")
 	testing.expect(t, pump(pool) == 2, "both jobs must run")
 	testing.expect(t, fail_user.fail_ok && fail_user.saw_failed && fail_user.published && !fail_user.after_fail,
-		"fail_job must mark the job and reject later publishes")
+		"fail must mark the job and reject later publishes")
 	testing.expect(t, ok_user.ran == 1, "the other job must complete normally")
 
-	rec, ok := next_result(pool)
+	rec, ok := next(pool)
 	testing.expect(t, ok && rec.kind == .Result && string(rec.bytes) == "x",
 		"publish before failure must still be delivered")
-	release_result(pool, rec)
+	release(pool, rec)
 	saw_failed, saw_finished := false, false
 	for {
-		r, rok := next_result(pool)
+		r, rok := next(pool)
 		if !rok {
 			break
 		}
@@ -176,14 +176,14 @@ test_failed_job_terminal_others_complete :: proc(t: ^testing.T) {
 			saw_finished = true
 			testing.expect(t, !r.cancelled, "normal terminal must not be cancelled")
 		}
-		release_result(pool, r)
+		release(pool, r)
 	}
 	testing.expect(t, saw_failed, "failed job must end with a .Failed terminal")
 	testing.expect(t, saw_finished, "other job must end .Finished")
 
 	fake := Job_Ctx{pool = pool, job = fail_id, user_data = &fail_user}
-	testing.expect(t, !fail_job(&fake), "fail_job after finish must fail")
-	testing.expect(t, !fail_job(nil), "fail_job on nil ctx must fail")
+	testing.expect(t, !fail(&fake), "fail after finish must fail")
+	testing.expect(t, !fail(nil), "fail on nil ctx must fail")
 }
 
 @(test)
@@ -208,10 +208,10 @@ test_assertion_handler_marks_running_job_failed :: proc(t: ^testing.T) {
 	testing.expect(t, marked, "handler marking must flag the running job")
 
 	testing.expect(t, pump(pool) == 1, "marked job must still run via pump")
-	rec, ok := next_result(pool)
+	rec, ok := next(pool)
 	testing.expect(t, ok && rec.kind == .Failed && rec.job == id,
 		"marked job must terminate .Failed, not .Finished")
-	release_result(pool, rec)
+	release(pool, rec)
 }
 
 Submit_High_User :: struct {

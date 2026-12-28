@@ -30,7 +30,7 @@ publisher_thread :: proc(data: rawptr) {
 	sync.cond_signal(&pw.latch.cond)
 	sync.mutex_unlock(&pw.latch.mu)
 
-	pw.ok = publish_result(&pw.ctx, &pw.payload[0], 2)
+	pw.ok = send(&pw.ctx, &pw.payload[0], 2)
 
 	sync.mutex_lock(&pw.latch.mu)
 	pw.latch.done = true
@@ -96,10 +96,10 @@ test_lost_wake_disarm_wins :: proc(t: ^testing.T) {
 	testing.expect(t, pw.ok, "blocked publish must succeed after unlock")
 	testing.expect(t, counter.count == 1, "publish after disarm must re-wake exactly once")
 
-	got, gok := next_result(pool)
+	got, gok := next(pool)
 	testing.expect(t, gok && got.kind == .Result && string(got.bytes) == "xy",
 		"no record may be stranded after disarm")
-	release_result(pool, got)
+	release(pool, got)
 }
 
 @(test)
@@ -125,11 +125,11 @@ test_lost_wake_publish_wins :: proc(t: ^testing.T) {
 	testing.expect(t, counter.count == 1, "one publish wakes once")
 	testing.expect(t, pool.wake_armed, "armed until a drain observes empty")
 
-	got, gok := next_result(pool)
+	got, gok := next(pool)
 	testing.expect(t, gok && got.kind == .Result && string(got.bytes) == "xy",
 		"consumer must see the record in the same drain")
-	release_result(pool, got)
+	release(pool, got)
 
-	_, ok := next_result(pool)
+	_, ok := next(pool)
 	testing.expect(t, !ok && !pool.wake_armed, "empty drain disarms")
 }

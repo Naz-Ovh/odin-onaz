@@ -27,10 +27,10 @@ Error :: enum {
 // Config sizes and wires one pool. workers: 0 = inline/pump executor,
 // > 0 = that many worker threads, -1 = default workers (processor
 // cores - 1, minimum 1). wake may be nil (consumer drains by calling
-// next_result directly); wake_ctx is passed to wake unchanged and may
+// next directly); wake_ctx is passed to wake unchanged and may
 // itself be nil. init_context, when set, becomes every worker
 // thread's context; nil leaves core:thread's default context. With
-// workers > 0 the allocator in context at pool_make/pool_init_into
+// workers > 0 the allocator in context at pool/pool_into
 // must be thread-safe (it allocates the core:thread.Thread handles).
 Config :: struct {
 	workers:          int,
@@ -87,7 +87,7 @@ Result_Kind :: enum {
 	Progress,
 	Finished,
 	Cancelled,
-	// Failed: job reported failure (fail_job / assertion handler);
+	// Failed: job reported failure (fail / assertion handler);
 	// like Finished/Cancelled, no payload, frees the slot on release.
 	Failed,
 }
@@ -135,7 +135,7 @@ Job_Slot :: struct {
 	cancel_requested:  bool,
 	progress_dirty:    bool,
 	terminal_cancelled: bool,
-	failed:            bool, // fail_job / assertion handler marked this job
+	failed:            bool, // fail / assertion handler marked this job
 }
 
 Result_Entry :: struct {
@@ -182,7 +182,7 @@ Pool :: struct {
 // in_job_thread is true only on a thread currently inside a job proc
 // (a worker thread, or the consumer thread inside pump). It replaces
 // the stage-1 pool-global flag: with N workers, one running job must
-// not make next_result/release_result refuse on the consumer thread.
+// not make next/release refuse on the consumer thread.
 // Thread-local storage needs no lock. The drain procs refuse while it
 // is set, and destroy asserts on it.
 @(thread_local)
@@ -322,10 +322,10 @@ layout_for :: proc(config: Config) -> (Layout, Error) {
 	return l, .None
 }
 
-// pool_storage_size returns the layout size before base alignment:
+// pool_size returns the layout size before base alignment:
 // header plus every carved section, alignment padding included.
 @(require_results)
-pool_storage_size :: proc(config: Config) -> (bytes: int, err: Error) {
+pool_size :: proc(config: Config) -> (bytes: int, err: Error) {
 	l, lerr := layout_for(config)
 	return l.total, lerr
 }
@@ -335,10 +335,10 @@ pool_live :: proc(pool: ^Pool) -> bool {
 	return pool != nil && pool.state == .Live
 }
 
-// pool_init_into initializes pool over caller storage. storage holds
+// pool_into initializes pool over caller storage. storage holds
 // everything except the Pool header itself (pool points at storage the
 // caller owns, typically a struct field) and must be at least
-// pool_storage_size(config) - header bytes long and aligned to the
+// pool_size(config) - header bytes long and aligned to the
 // widest section alignment (the layout's max_align: align_of(Pool) and
 // the section element types, 8 on 64-bit / 4 on 32-bit hosts). Storage
 // from an allocator (make([]u8, ...) or an arena) satisfies this;
@@ -349,7 +349,7 @@ pool_live :: proc(pool: ^Pool) -> bool {
 // allocator must be thread-safe; see README) and returns .Bad_Size if
 // a thread cannot be created, after joining any already started.
 @(require_results)
-pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error {
+pool_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error {
 	if pool == nil {
 		return .Invalid_Config
 	}
@@ -397,11 +397,11 @@ pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error {
 	return .None
 }
 
-// pool_make allocates the layout plus one maximum alignment unit
+// pool allocates the layout plus one maximum alignment unit
 // in a single allocation and initializes the pool in it.
 @(require_results)
-pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Pool, err: Error) {
-	size, serr := pool_storage_size(config)
+pool :: proc(config: Config, allocator := context.allocator) -> (pool: ^Pool, err: Error) {
+	size, serr := pool_size(config)
 	if serr != .None {
 		return nil, serr
 	}
@@ -422,7 +422,7 @@ pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Poo
 	p := cast(^Pool)raw_data(storage)
 	prev_allocator := context.allocator
 	context.allocator = allocator
-	ierr := pool_init_into(p, storage[l.header_span:], config)
+	ierr := pool_into(p, storage[l.header_span:], config)
 	context.allocator = prev_allocator
 	if ierr != .None {
 		delete(base_alloc, allocator)
@@ -456,8 +456,8 @@ shutdown :: proc(pool: ^Pool) {
 // destroy is teardown, owner-thread only: never call from a job proc and
 // never while a borrowed Result is outstanding. It abandons queued
 // jobs (they never run), discards undrained records, and — for a
-// pool_make pool — frees the one allocation (the pointer must not be
-// used afterwards). For a pool_init_into pool it zeroes the header to
+// pool pool — frees the one allocation (the pointer must not be
+// used afterwards). For a pool_into pool it zeroes the header to
 // the Destroyed state, so a second destroy is a no-op. Legal and
 // expected after shutdown: shutdown does not join or free, destroy does.
 // Threaded pools: workers are joined (outside the lock, so they can
@@ -511,7 +511,7 @@ arm_wake_locked :: proc(pool: ^Pool) -> bool {
 // been released. The callback runs on the publisher's stack (inside
 // publish/cancel, or inside pump between jobs), so it is SIGNAL-ONLY:
 // post a message, write a wakeup fd, set a flag — never synchronously
-// call pump, next_result, release_result or destroy from inside it.
+// call pump, next, release or destroy from inside it.
 // Those re-entrant calls are guarded (pump/next/release return empty
 // when in_pump/in_job_thread, destroy asserts) but relying on the guard is a
 // bug in the callback, not a supported pattern.

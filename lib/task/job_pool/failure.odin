@@ -1,7 +1,7 @@
 package job_pool
 
 // Job failure reporting (K2): an explicit cooperative path
-// (fail_job) plus the assertion-handler path (job_assertion_failure_proc).
+// (fail) plus the assertion-handler path (job_assertion_failure_proc).
 // What Odin allows, stated plainly:
 //   - There is no exception unwinding or catch in core:/base: Odin
 //     assertions and panic() call context.assertion_failure_proc,
@@ -18,7 +18,7 @@ package job_pool
 //     to the default handler. The mark is best-effort only (see
 //     mark_current_job_failed) — the trap is the contract.
 //   - Jobs that need isolation must not assert on expected failure
-//     paths: call fail_job(ctx) (or return early). That path is
+//     paths: call fail(ctx) (or return early). That path is
 //     fully isolated: the job ends .Failed, other workers and jobs
 //     are unaffected, and every other job completes normally.
 // The marking below is mutex-ordered (pool.mu release/acquire), no
@@ -28,14 +28,14 @@ package job_pool
 import "base:runtime"
 import sync "core:sync"
 
-// fail_job marks the calling job Failed. Callable only from inside
+// fail marks the calling job Failed. Callable only from inside
 // the job proc itself (via its ^Job_Ctx, while Running). After the
-// call, publish_result/publish_progress are rejected (like after a
+// call, send/progress are rejected (like after a
 // cancel request) and the terminal record written when the proc
 // returns has kind .Failed instead of .Finished. Returns false —
 // changing nothing — for a stale, finished or fabricated ctx.
 // Takes pool.mu briefly; never held across user code.
-fail_job :: proc(ctx: ^Job_Ctx) -> bool {
+fail :: proc(ctx: ^Job_Ctx) -> bool {
 	if ctx == nil || !pool_live(ctx.pool) {
 		return false
 	}
@@ -50,10 +50,10 @@ fail_job :: proc(ctx: ^Job_Ctx) -> bool {
 	return true
 }
 
-// job_failed reports whether the calling job has been marked
-// Failed (by fail_job or by the assertion handler). Briefly takes
+// failed reports whether the calling job has been marked
+// Failed (by fail or by the assertion handler). Briefly takes
 // pool.mu; call it like cancelled(ctx).
-job_failed :: proc(ctx: ^Job_Ctx) -> bool {
+failed :: proc(ctx: ^Job_Ctx) -> bool {
 	if ctx == nil || !pool_live(ctx.pool) {
 		return false
 	}

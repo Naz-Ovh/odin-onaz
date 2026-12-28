@@ -289,11 +289,11 @@ cancel :: proc(pool: ^Pool, id: Job_Id) -> bool {
 	return true
 }
 
-// publish_result copies size bytes into a free result-ring record.
+// send copies size bytes into a free result-ring record.
 // Returns false (changing nothing) for a cancelled/finished job, an
 // oversize or nil-with-size payload, or a full ring. Accepted records
 // are never evicted or overwritten, borrowed ones included.
-publish_result :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool {
+send :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool {
 	if ctx == nil || !pool_live(ctx.pool) {
 		return false
 	}
@@ -332,10 +332,10 @@ publish_result :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool {
 	return true
 }
 
-// publish_progress records the latest permille (0..1000) for the job,
+// progress records the latest permille (0..1000) for the job,
 // overwriting any undelivered value. Returns false for a cancelled or
 // finished job or an out-of-range value.
-publish_progress :: proc(ctx: ^Job_Ctx, permille: u32) -> bool {
+progress :: proc(ctx: ^Job_Ctx, permille: u32) -> bool {
 	if ctx == nil || !pool_live(ctx.pool) || permille > 1000 {
 		return false
 	}
@@ -436,11 +436,11 @@ next_result_locked :: proc(pool: ^Pool) -> (Result, bool) {
 	return {}, false
 }
 
-// next_result returns the next record, borrowing its bytes (for
-// .Result) until release_result. Consumer thread only. Returns false
+// next returns the next record, borrowing its bytes (for
+// .Result) until release. Consumer thread only. Returns false
 // when drained (this also disarms the wake, section 3.4) or while a
 // previous record is still borrowed.
-next_result :: proc(pool: ^Pool) -> (Result, bool) {
+next :: proc(pool: ^Pool) -> (Result, bool) {
 	if !pool_live(pool) {
 		return {}, false
 	}
@@ -454,12 +454,12 @@ next_result :: proc(pool: ^Pool) -> (Result, bool) {
 	return next_result_locked(pool)
 }
 
-// release_result frees the borrowed record: a .Result ring slot becomes
+// release frees the borrowed record: a .Result ring slot becomes
 // reusable, a terminal frees its job slot (generation bumped; a slot at
 // u32 max generation retires instead of wrapping). A mismatched or
 // double release is a no-op. Never wakes: the releasing consumer calls
-// next_result next.
-release_result :: proc(pool: ^Pool, rec: Result) {
+// next next.
+release :: proc(pool: ^Pool, rec: Result) {
 	if !pool_live(pool) {
 		return
 	}

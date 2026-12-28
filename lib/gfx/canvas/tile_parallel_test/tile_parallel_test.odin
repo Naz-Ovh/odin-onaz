@@ -56,7 +56,7 @@ next_with_wait :: proc(pool: ^task.Pool, latch: ^Wake_Latch) -> task.Result {
 		sync.mutex_lock(&latch.mu)
 		seen := latch.wakes_seen
 		sync.mutex_unlock(&latch.mu)
-		rec, ok := task.next_result(pool)
+		rec, ok := task.next(pool)
 		if ok {
 			return rec
 		}
@@ -126,7 +126,7 @@ test_parallel_tiles_pixel_identical_to_serial :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, TILE_COUNT)
 
 	latch: Wake_Latch
-	pool, perr := task.pool_make(task.Config{
+	pool, perr := task.pool(task.Config{
 		workers = 4,
 		submit_capacity = 16,
 		result_capacity = 16,
@@ -148,7 +148,7 @@ test_parallel_tiles_pixel_identical_to_serial :: proc(t: ^testing.T) {
 		if rec.kind == .Finished {
 			terminals += 1
 		}
-		task.release_result(pool, rec)
+		task.release(pool, rec)
 	}
 
 	// Pixel-identical, including across band boundaries, and the

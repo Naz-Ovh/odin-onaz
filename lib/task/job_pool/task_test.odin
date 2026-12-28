@@ -41,17 +41,17 @@ test_config :: proc(wake_ctx: rawptr = nil) -> Config {
 
 drain_all :: proc(pool: ^Pool) {
 	for {
-		rec, ok := next_result(pool)
+		rec, ok := next(pool)
 		if !ok {
 			break
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 }
 
 make_pool :: proc(t: ^testing.T, config: Config) -> ^Pool {
-	pool, err := pool_make(config)
-	testing.expect(t, err == .None, "pool_make failed")
+	pool, err := pool(config)
+	testing.expect(t, err == .None, "pool failed")
 	return pool
 }
 
@@ -62,10 +62,10 @@ job_two_results :: proc(ctx: ^Job_Ctx) {
 	user.has_ctx = true
 	aa: [2]u8 = {'a', 'a'}
 	bb: [2]u8 = {'b', 'b'}
-	user.pub1 = publish_result(ctx, &aa[0], 2)
-	testing_ok := publish_progress(ctx, 250)
-	user.progress_ok = testing_ok && publish_progress(ctx, 750)
-	user.pub2 = publish_result(ctx, &bb[0], 2)
+	user.pub1 = send(ctx, &aa[0], 2)
+	testing_ok := progress(ctx, 250)
+	user.progress_ok = testing_ok && progress(ctx, 750)
+	user.pub2 = send(ctx, &bb[0], 2)
 }
 
 job_count :: proc(ctx: ^Job_Ctx) {
@@ -79,9 +79,9 @@ job_three_results :: proc(ctx: ^Job_Ctx) {
 	one: [1]u8 = {'1'}
 	two: [1]u8 = {'2'}
 	three: [1]u8 = {'3'}
-	user.pub1 = publish_result(ctx, &one[0], 1)
-	user.pub2 = publish_result(ctx, &two[0], 1)
-	user.progress_ok = publish_result(ctx, &three[0], 1)
+	user.pub1 = send(ctx, &one[0], 1)
+	user.pub2 = send(ctx, &two[0], 1)
+	user.progress_ok = send(ctx, &three[0], 1)
 }
 
 job_self_cancel :: proc(ctx: ^Job_Ctx) {
@@ -89,11 +89,11 @@ job_self_cancel :: proc(ctx: ^Job_Ctx) {
 	user.ran += 1
 	x: [1]u8 = {'x'}
 	y: [1]u8 = {'y'}
-	user.pub1 = publish_result(ctx, &x[0], 1)
+	user.pub1 = send(ctx, &x[0], 1)
 	cancel(ctx.pool, ctx.job)
 	user.saw_cancelled = cancelled(ctx)
-	user.pub2 = publish_result(ctx, &y[0], 1)
-	user.progress_ok = publish_progress(ctx, 100)
+	user.pub2 = send(ctx, &y[0], 1)
+	user.progress_ok = progress(ctx, 100)
 }
 
 job_submit_inner :: proc(ctx: ^Job_Ctx) {
@@ -106,7 +106,7 @@ job_submit_inner :: proc(ctx: ^Job_Ctx) {
 job_progress_only :: proc(ctx: ^Job_Ctx) {
 	user := cast(^Pub_User)ctx.user_data
 	user.ran += 1
-	user.pub1 = publish_progress(ctx, u32(user.inner_ran))
+	user.pub1 = progress(ctx, u32(user.inner_ran))
 }
 
 @(test)
@@ -114,41 +114,41 @@ test_config_validation :: proc(t: ^testing.T) {
 	base := test_config()
 	bad_workers := base
 	bad_workers.workers = -2
-	_, err := pool_storage_size(bad_workers)
+	_, err := pool_size(bad_workers)
 	testing.expect(t, err == .Invalid_Config, "workers < -1 must be Invalid_Config")
 
 	threaded := base
 	threaded.workers = 1
-	tbytes, terr := pool_storage_size(threaded)
+	tbytes, terr := pool_size(threaded)
 	testing.expect(t, terr == .None && tbytes > 0, "workers=1 must size a threaded pool")
 
 	deflt := base
 	deflt.workers = -1
-	dbytes, derr := pool_storage_size(deflt)
+	dbytes, derr := pool_size(deflt)
 	testing.expect(t, derr == .None && dbytes > 0, "workers=-1 must size the default pool")
 
 	bad_ctx := base
 	bad_ctx.init_context = runtime.default_context()
-	_, err2 := pool_storage_size(bad_ctx)
+	_, err2 := pool_size(bad_ctx)
 	testing.expect(t, err2 == .None, "init_context must be accepted with the threaded executor")
 
 	bad_cap := base
 	bad_cap.submit_capacity = 0
-	_, err3 := pool_storage_size(bad_cap)
+	_, err3 := pool_size(bad_cap)
 	testing.expect(t, err3 == .Invalid_Config, "zero capacity must be Invalid_Config")
 
 	huge := base
 	huge.submit_capacity = max(int) / 2
 	huge.result_capacity = max(int) / 2
 	huge.max_result_bytes = max(int) / 2
-	_, err4 := pool_storage_size(huge)
+	_, err4 := pool_size(huge)
 	testing.expect(t, err4 == .Bad_Size, "overflowing sizes must be Bad_Size")
 }
 
 @(test)
 test_storage_exact_and_too_small :: proc(t: ^testing.T) {
 	config := test_config()
-	total, serr := pool_storage_size(config)
+	total, serr := pool_size(config)
 	testing.expect(t, serr == .None && total > 0, "storage size failed")
 	header_span, _ := align_up_checked(size_of(Pool), align_of(Pool))
 	need := total - header_span
@@ -157,14 +157,14 @@ test_storage_exact_and_too_small :: proc(t: ^testing.T) {
 	defer delete(small, context.allocator)
 	testing.expect(t, merr == nil, "alloc small failed")
 	p: Pool
-	testing.expect(t, pool_init_into(&p, small, config) == .Bad_Size,
+	testing.expect(t, pool_into(&p, small, config) == .Bad_Size,
 		"too-small storage must be Bad_Size")
 
 	storage, merr2 := make([]u8, need + 16, context.allocator)
 	testing.expect(t, merr2 == nil, "alloc storage failed")
 	off := (16 - uintptr(raw_data(storage)) % 16) % 16
 	aligned := storage[int(off):][:need]
-	testing.expect(t, pool_init_into(&p, aligned, config) == .None, "init_into failed")
+	testing.expect(t, pool_into(&p, aligned, config) == .None, "init_into failed")
 	testing.expect(t, int(p.slots[0].generation) == 1, "slot generations must start at 1")
 	destroy(&p)
 	destroy(&p)
@@ -183,31 +183,31 @@ test_submit_pump_drain_order :: proc(t: ^testing.T) {
 	testing.expect(t, user.ran == 1 && user.pub1 && user.pub2 && user.progress_ok,
 		"job publishes failed")
 
-	rec, ok := next_result(pool)
+	rec, ok := next(pool)
 	testing.expect(t, ok && rec.kind == .Result && string(rec.bytes) == "aa", "first result")
-	_, ok2 := next_result(pool)
+	_, ok2 := next(pool)
 	testing.expect(t, !ok2, "second next while borrowed must be false")
-	release_result(pool, rec)
+	release(pool, rec)
 
-	rec, ok = next_result(pool)
+	rec, ok = next(pool)
 	testing.expect(t, ok && rec.kind == .Result && string(rec.bytes) == "bb", "second result")
-	release_result(pool, rec)
+	release(pool, rec)
 
-	rec, ok = next_result(pool)
+	rec, ok = next(pool)
 	testing.expect(t, ok && rec.kind == .Progress && rec.permille == 750, "coalesced progress")
-	release_result(pool, rec)
+	release(pool, rec)
 
-	rec, ok = next_result(pool)
+	rec, ok = next(pool)
 	testing.expect(t, ok && rec.kind == .Finished && !rec.cancelled && rec.job == id, "terminal")
-	release_result(pool, rec)
+	release(pool, rec)
 
-	_, ok = next_result(pool)
+	_, ok = next(pool)
 	testing.expect(t, !ok, "pool must be drained")
 
 	fake_ctx := Job_Ctx{pool = pool, job = id, user_data = &user}
 	z: [1]u8 = {'z'}
-	testing.expect(t, !publish_result(&fake_ctx, &z[0], 1), "publish after finish must fail")
-	testing.expect(t, !publish_progress(&fake_ctx, 1), "progress after finish must fail")
+	testing.expect(t, !send(&fake_ctx, &z[0], 1), "publish after finish must fail")
+	testing.expect(t, !progress(&fake_ctx, 1), "progress after finish must fail")
 }
 
 @(test)
@@ -223,15 +223,15 @@ test_result_ring_full_no_eviction :: proc(t: ^testing.T) {
 	testing.expect(t, user.pub1 && user.pub2 && !user.progress_ok,
 		"third publish on a full ring must fail without evicting")
 
-	r1, ok1 := next_result(pool)
+	r1, ok1 := next(pool)
 	testing.expect(t, ok1 && string(r1.bytes) == "1", "first record intact")
-	release_result(pool, r1)
-	r2, ok2 := next_result(pool)
+	release(pool, r1)
+	r2, ok2 := next(pool)
 	testing.expect(t, ok2 && string(r2.bytes) == "2", "second record intact")
-	release_result(pool, r2)
-	r3, ok3 := next_result(pool)
+	release(pool, r2)
+	r3, ok3 := next(pool)
 	testing.expect(t, ok3 && r3.kind == .Finished, "terminal after full ring")
-	release_result(pool, r3)
+	release(pool, r3)
 }
 
 @(test)
@@ -250,12 +250,12 @@ test_cancel_queued_slot_retention :: proc(t: ^testing.T) {
 	_, serr := submit(pool, job_count, &a_user)
 	testing.expect(t, serr == .Queue_Full, "undrained terminals must hold their slots")
 
-	r1, ok1 := next_result(pool)
+	r1, ok1 := next(pool)
 	testing.expect(t, ok1 && r1.kind == .Cancelled && r1.job == id_a, "cancelled terminal first")
-	release_result(pool, r1)
-	r2, ok2 := next_result(pool)
+	release(pool, r1)
+	r2, ok2 := next(pool)
 	testing.expect(t, ok2 && r2.kind == .Finished && r2.job == id_b, "finished terminal second")
-	release_result(pool, r2)
+	release(pool, r2)
 
 	id_c, serr2 := submit(pool, job_count, &a_user)
 	testing.expect(t, serr2 == .None, "released slot must be reusable")
@@ -274,13 +274,13 @@ test_cancel_running_self :: proc(t: ^testing.T) {
 	testing.expect(t, user.pub1 && user.saw_cancelled && !user.pub2 && !user.progress_ok,
 		"publishes after self-cancel must be rejected")
 
-	r1, ok1 := next_result(pool)
+	r1, ok1 := next(pool)
 	testing.expect(t, ok1 && r1.kind == .Result && string(r1.bytes) == "x", "pre-cancel result")
-	release_result(pool, r1)
-	r2, ok2 := next_result(pool)
+	release(pool, r1)
+	r2, ok2 := next(pool)
 	testing.expect(t, ok2 && r2.kind == .Finished && r2.cancelled && r2.job == id,
 		"terminal must carry cancelled")
-	release_result(pool, r2)
+	release(pool, r2)
 }
 
 @(test)
@@ -295,11 +295,11 @@ test_wake_coalescing :: proc(t: ^testing.T) {
 	testing.expect(t, counter.count == 1, "many publishes must coalesce to one wake")
 
 	for {
-		rec, ok := next_result(pool)
+		rec, ok := next(pool)
 		if !ok {
 			break
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 	testing.expect(t, !pool.wake_armed, "drain to empty must disarm")
 
@@ -309,11 +309,11 @@ test_wake_coalescing :: proc(t: ^testing.T) {
 	pump(pool)
 	testing.expect(t, counter.count == 2, "next batch must wake again")
 	for {
-		rec, ok := next_result(pool)
+		rec, ok := next(pool)
 		if !ok {
 			break
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 }
 
@@ -371,20 +371,20 @@ test_progress_fairness :: proc(t: ^testing.T) {
 	id_b, _ := submit(pool, job_progress_only, &b_user)
 	pump(pool)
 
-	r1, ok1 := next_result(pool)
+	r1, ok1 := next(pool)
 	testing.expect(t, ok1 && r1.kind == .Progress && r1.job == id_a && r1.permille == 100,
 		"oldest progress first")
-	release_result(pool, r1)
-	r2, ok2 := next_result(pool)
+	release(pool, r1)
+	r2, ok2 := next(pool)
 	testing.expect(t, ok2 && r2.kind == .Progress && r2.job == id_b && r2.permille == 200,
 		"second progress")
-	release_result(pool, r2)
-	r3, ok3 := next_result(pool)
+	release(pool, r2)
+	r3, ok3 := next(pool)
 	testing.expect(t, ok3 && r3.kind == .Finished && r3.job == id_a, "first terminal")
-	release_result(pool, r3)
-	r4, ok4 := next_result(pool)
+	release(pool, r3)
+	r4, ok4 := next(pool)
 	testing.expect(t, ok4 && r4.kind == .Finished && r4.job == id_b, "second terminal")
-	release_result(pool, r4)
+	release(pool, r4)
 }
 
 @(test)
@@ -394,7 +394,7 @@ test_zero_pool :: proc(t: ^testing.T) {
 	testing.expect(t, serr == .Invalid_Config, "zero pool must reject submit")
 	testing.expect(t, pump(&pool) == 0, "zero pool pump")
 	testing.expect(t, !cancel(&pool, {index = 0, generation = 1}), "zero pool cancel")
-	_, ok := next_result(&pool)
+	_, ok := next(&pool)
 	testing.expect(t, !ok, "zero pool next")
 	shutdown(&pool)
 	destroy(&pool)
@@ -408,17 +408,17 @@ test_near_limit_config :: proc(t: ^testing.T) {
 	cfg.submit_capacity = int((i64(max(int)) - 128) / i64(size_of(Submit_Entry)))
 	cfg.result_capacity = 1
 	cfg.max_result_bytes = 0
-	bytes, err := pool_storage_size(cfg)
+	bytes, err := pool_size(cfg)
 	testing.expect(t, err == .Bad_Size && bytes == 0,
 		"near-limit config must be Bad_Size, never a wrapped size")
-	pool, perr := pool_make(cfg)
-	testing.expect(t, perr == .Bad_Size && pool == nil, "near-limit pool_make must fail cleanly")
+	pool, perr := pool(cfg)
+	testing.expect(t, perr == .Bad_Size && pool == nil, "near-limit pool must fail cleanly")
 }
 
 @(test)
 test_misaligned_storage_rejected :: proc(t: ^testing.T) {
 	config := test_config()
-	total, serr := pool_storage_size(config)
+	total, serr := pool_size(config)
 	testing.expect(t, serr == .None, "storage size failed")
 	header_span, _ := align_up_checked(size_of(Pool), align_of(Pool))
 	need := total - header_span
@@ -429,9 +429,9 @@ test_misaligned_storage_rejected :: proc(t: ^testing.T) {
 	aligned := buf[int(off):][:need+1]
 
 	p: Pool
-	testing.expect(t, pool_init_into(&p, aligned[1:], config) == .Bad_Size,
+	testing.expect(t, pool_into(&p, aligned[1:], config) == .Bad_Size,
 		"misaligned caller storage must be rejected in all build modes")
-	testing.expect(t, pool_init_into(&p, aligned, config) == .None,
+	testing.expect(t, pool_into(&p, aligned, config) == .None,
 		"aligned caller storage must be accepted")
 	destroy(&p)
 }
@@ -447,22 +447,22 @@ test_invalid_high_index :: proc(t: ^testing.T) {
 
 	fake := Job_Ctx{pool = pool, job = {index = max(u32), generation = 1}}
 	z: [1]u8 = {'z'}
-	testing.expect(t, !publish_result(&fake, &z[0], 1), "high-index publish must fail")
-	testing.expect(t, !publish_progress(&fake, 1), "high-index progress must fail")
+	testing.expect(t, !send(&fake, &z[0], 1), "high-index publish must fail")
+	testing.expect(t, !progress(&fake, 1), "high-index progress must fail")
 	testing.expect(t, !cancelled(&fake), "high-index cancelled must fail")
 
 	// Fabricated release with a high index: no-op, no crash.
-	release_result(pool, Result{kind = .Finished, job = {index = max(u32), generation = 1}, seq = 999})
+	release(pool, Result{kind = .Finished, job = {index = max(u32), generation = 1}, seq = 999})
 
 	// Double release after a real drain is also a no-op.
 	user: Pub_User
 	id, serr := submit(pool, job_count, &user)
 	testing.expect(t, serr == .None, "submit failed")
 	pump(pool)
-	rec, ok := next_result(pool)
+	rec, ok := next(pool)
 	testing.expect(t, ok && rec.kind == .Finished && rec.job == id, "terminal expected")
-	release_result(pool, rec)
-	release_result(pool, rec)
+	release(pool, rec)
+	release(pool, rec)
 }
 
 Reentrant_Wake :: struct {
@@ -473,7 +473,7 @@ Reentrant_Wake :: struct {
 }
 
 wake_reentrant_proc :: proc "contextless" (ctx: rawptr) {
-	// Signal-only: a contextless wake cannot even call pump/next_result
+	// Signal-only: a contextless wake cannot even call pump/next
 	// (they need an implicit context) — that is the contract. It only
 	// counts, proving publication reached it during the job.
 	rw := cast(^Reentrant_Wake)ctx
@@ -483,9 +483,9 @@ wake_reentrant_proc :: proc "contextless" (ctx: rawptr) {
 job_reentrant :: proc(ctx: ^Job_Ctx) {
 	rw := cast(^Reentrant_Wake)ctx.user_data
 	aa: [2]u8 = {'a', 'a'}
-	publish_result(ctx, &aa[0], 2)
+	send(ctx, &aa[0], 2)
 	rw.inner_pump = pump(ctx.pool)
-	_, ok := next_result(ctx.pool)
+	_, ok := next(ctx.pool)
 	rw.inner_next_ok = ok
 }
 
@@ -505,6 +505,6 @@ test_reentrancy_guarded :: proc(t: ^testing.T) {
 	testing.expect(t, pump(pool) == 1, "outer pump must complete despite re-entrant calls")
 	testing.expect(t, rw.count >= 1, "wake must have fired during the job")
 	testing.expect(t, rw.inner_pump == 0, "re-entrant pump from a job must be refused")
-	testing.expect(t, !rw.inner_next_ok, "re-entrant next_result from a job must be refused")
+	testing.expect(t, !rw.inner_next_ok, "re-entrant next from a job must be refused")
 	drain_all(pool)
 }

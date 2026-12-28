@@ -64,10 +64,10 @@ blocks:
       back, and receive one coalesced wake per batch. Both executors share the
       same job, result and progress contracts and nothing allocates after init.
   - bullets:
-      - "Config{workers, submit_capacity, result_capacity, max_result_bytes, wake: proc \"contextless\"(ctx: rawptr), wake_ctx, init_context: Maybe(runtime.Context)}. pool_make(config, allocator) allocates the layout plus one maximum alignment unit; pool_storage_size(config) -> (bytes, err) and pool_init_into(pool, storage, config) use caller storage and reject misalignment with .Bad_Size."
+      - "Config{workers, submit_capacity, result_capacity, max_result_bytes, wake: proc \"contextless\"(ctx: rawptr), wake_ctx, init_context: Maybe(runtime.Context)}. pool(config, allocator) allocates the layout plus one maximum alignment unit; pool_size(config) -> (bytes, err) and pool_into(pool, storage, config) use caller storage and reject misalignment with .Bad_Size."
       - "submit(pool, job: Job_Proc, user_data) -> (Job_Id, Error) never blocks (Normal priority, fail-fast). submit_with(pool, job, user_data, Submit_Options{priority, policy, timeout}) supports Priority Low/Normal/High with aging after PRIORITY_AGING_DEQUEUES 4 dequeues, and Submit_Policy Fail_Fast or Block with an optional deadline."
-      - "Inside a job (ctx: ^Job_Ctx): publish_result(ctx, data, size) copies bytes into the fixed result arena, publish_progress(ctx, permille) publishes coalesced progress, cancelled(ctx) checks cooperative cancellation, fail_job(ctx) marks expected failure as a .Failed terminal and job_failed(ctx) queries it."
-      - "Consumer side: next_result(pool) drains Result records per job in order (Result_Kind Result, Progress, Finished, Cancelled, Failed) and release_result(pool, rec) returns the slot. Drain terminals or slots stay occupied and submit returns .Queue_Full."
+      - "Inside a job (ctx: ^Job_Ctx): send(ctx, data, size) copies bytes into the fixed result arena, progress(ctx, permille) publishes coalesced progress, cancelled(ctx) checks cooperative cancellation, fail(ctx) marks expected failure as a .Failed terminal and failed(ctx) queries it."
+      - "Consumer side: next(pool) drains Result records per job in order (Result_Kind Result, Progress, Finished, Cancelled, Failed) and release(pool, rec) returns the slot. Drain terminals or slots stay occupied and submit returns .Queue_Full."
       - "cancel(pool, id) cancels a queued job or signals a running job. shutdown(pool) stops accepting submissions while draining work; destroy(pool) abandons queued jobs, joins workers and frees. destroy is owner-thread only and never called from a job or wake callback."
       - "Wake callbacks run outside the pool lock and must only signal the consumer. No eviction: an accepted result is never overwritten; a full ring rejects the publish with false. Error enum: None, Invalid_Config, Bad_Size, Queue_Full, Shutting_Down, Unsupported. Inline-only targets (js/wasi/orca) return .Unsupported for threaded configs."
       - "parallel_for(pool, count, work: Parallel_For_Proc, data) -> Error runs work(start, end, data) over balanced chunks covering [0, count) exactly once (up to PARALLEL_FOR_MAX_CHUNKS 64), waits on a mutex+cond latch, and drains through ordinary Finished terminals. Calling it from inside a job returns .Invalid_Config."
@@ -83,14 +83,14 @@ blocks:
         }
         my_job :: proc(ctx: ^task.Job_Ctx) {
           data := cast(^My_Job)ctx.user_data
-          _ = task.publish_progress(ctx, 500)
+          _ = task.progress(ctx, 500)
           if task.cancelled(ctx) { return }
           msg := "done"
-          _ = task.publish_result(ctx, raw_data(msg), len(msg))
+          _ = task.send(ctx, raw_data(msg), len(msg))
           _ = data
         }
 
-        pool, err := task.pool_make(task.Config{
+        pool, err := task.pool(task.Config{
           workers = 0, // 0 inline pump; 2 for two threads; -1 = cores-1
           submit_capacity = 16,
           result_capacity = 64,
@@ -107,10 +107,10 @@ blocks:
         _ = task.pump(pool) // inline pools only; threaded pool returns 0
 
         for {
-          rec, ok := task.next_result(pool)
+          rec, ok := task.next(pool)
           if !ok { break }
           // rec.kind, rec.job, rec.permille, rec.bytes
-          task.release_result(pool, rec)
+          task.release(pool, rec)
         }
   - code:
       lang: odin
@@ -135,18 +135,18 @@ blocks:
         }
   - h2: "Failure and shutdown rules"
   - do_dont:
-      - title: "Use fail_job for expected job failures"
+      - title: "Use fail for expected job failures"
         lang: odin
         do: |
-          if !task.publish_result(ctx, raw_data(msg), len(msg)) {
+          if !task.send(ctx, raw_data(msg), len(msg)) {
             if task.cancelled(ctx) { return }
-            task.fail_job(ctx)
+            task.fail(ctx)
           }
         dont: |
-          if !task.publish_result(ctx, raw_data(msg), len(msg)) {
+          if !task.send(ctx, raw_data(msg), len(msg)) {
             assert(false) // traps the whole process and cannot resume
           }
-        note: "fail_job marks the terminal record .Failed; other jobs and workers are unaffected."
+        note: "fail marks the terminal record .Failed; other jobs and workers are unaffected."
       - title: "Call destroy only from the owner thread"
         lang: odin
         do: |
@@ -166,6 +166,6 @@ blocks:
         dont: |
           my_wake :: proc "contextless" (ctx: rawptr) {
             p := cast(^task.Pool)ctx
-            _ = task.next_result(p) // refused by in_pump/in_job_thread guards
+            _ = task.next(p) // refused by in_pump/in_job_thread guards
           }
         note: "The wake callback runs on the publisher's stack after the pool lock is released; no pool draining or destruction belongs there."

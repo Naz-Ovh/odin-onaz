@@ -43,7 +43,7 @@ next_with_wait :: proc(pool: ^Pool, latch: ^Drain_Latch) -> Result {
 		sync.mutex_lock(&latch.mu)
 		seen := latch.wakes_seen
 		sync.mutex_unlock(&latch.mu)
-		rec, ok := next_result(pool)
+		rec, ok := next(pool)
 		if ok {
 			return rec
 		}
@@ -58,7 +58,7 @@ drain_until_terminals :: proc(pool: ^Pool, latch: ^Drain_Latch, target: int) -> 
 		if rec.kind == .Finished || rec.kind == .Cancelled {
 			terminals += 1
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 	return terminals
 }
@@ -125,7 +125,7 @@ once_job :: proc(ctx: ^Job_Ctx) {
 	user := cast(^Once_User)ctx.user_data
 	user.ran += 1
 	b: [1]u8 = {u8(user.index)}
-	user.published = publish_result(ctx, &b[0], 1)
+	user.published = send(ctx, &b[0], 1)
 }
 
 Spin_User :: struct {
@@ -140,7 +140,7 @@ Spin_User :: struct {
 spin_until_cancelled :: proc(ctx: ^Job_Ctx) {
 	user := cast(^Spin_User)ctx.user_data
 	x: [1]u8 = {'x'}
-	user.pub_before = publish_result(ctx, &x[0], 1)
+	user.pub_before = send(ctx, &x[0], 1)
 	sync.mutex_lock(&user.mu)
 	user.started = true
 	sync.cond_broadcast(&user.cond)
@@ -150,7 +150,7 @@ spin_until_cancelled :: proc(ctx: ^Job_Ctx) {
 	}
 	user.saw_cancelled = true
 	y: [1]u8 = {'y'}
-	user.pub_after = publish_result(ctx, &y[0], 1)
+	user.pub_after = send(ctx, &y[0], 1)
 }
 
 spin_wait_started :: proc(user: ^Spin_User) {
@@ -188,7 +188,7 @@ test_threaded_1000_jobs_4_workers :: proc(t: ^testing.T) {
 	wakes1 := latch.wakes_seen
 	sync.mutex_unlock(&latch.mu)
 	testing.expect(t, wakes1 >= 1, "wake must fire at least once per published batch")
-	_, ok := next_result(pool)
+	_, ok := next(pool)
 	testing.expect(t, !ok, "pool must be drained")
 
 	extra: Once_User
@@ -232,7 +232,7 @@ test_threaded_cancel_queued :: proc(t: ^testing.T) {
 		if rec.kind == .Finished || rec.kind == .Cancelled {
 			terminals += 1
 		}
-		release_result(pool, rec)
+		release(pool, rec)
 	}
 	testing.expect(t, seen_finished && seen_cancelled, "both terminals must arrive with the right kinds")
 	testing.expect(t, gate_ran(&gate) == 1, "gate job must have run")
@@ -253,11 +253,11 @@ test_threaded_cancel_running :: proc(t: ^testing.T) {
 
 	rec := next_with_wait(pool, &latch)
 	testing.expect(t, rec.kind == .Result && string(rec.bytes) == "x", "pre-cancel result must arrive")
-	release_result(pool, rec)
+	release(pool, rec)
 	rec = next_with_wait(pool, &latch)
 	testing.expect(t, rec.kind == .Finished && rec.cancelled && rec.job == id,
 		"running job terminal must carry cancelled")
-	release_result(pool, rec)
+	release(pool, rec)
 
 	sync.mutex_lock(&user.mu)
 	pub_before, pub_after, saw := user.pub_before, user.pub_after, user.saw_cancelled
@@ -346,7 +346,7 @@ test_threaded_default_and_init_into :: proc(t: ^testing.T) {
 
 	latch2: Drain_Latch
 	config := threaded_test_config(&latch2, 2, 4, 4)
-	total, serr := pool_storage_size(config)
+	total, serr := pool_size(config)
 	testing.expect(t, serr == .None && total > 0, "threaded storage size failed")
 	header_span, _ := align_up_checked(size_of(Pool), align_of(Pool))
 	need := total - header_span
@@ -357,7 +357,7 @@ test_threaded_default_and_init_into :: proc(t: ^testing.T) {
 	aligned := storage[int(off):][:need]
 
 	p: Pool
-	testing.expect(t, pool_init_into(&p, aligned, config) == .None, "threaded init_into must succeed")
+	testing.expect(t, pool_into(&p, aligned, config) == .None, "threaded init_into must succeed")
 	testing.expect(t, p.worker_count == 2, "init_into worker_count must be 2")
 	user2: Pub_User
 	_, err2 := submit(&p, job_count, &user2)

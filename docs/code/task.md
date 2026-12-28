@@ -10,8 +10,8 @@ import "onaz:task"
 task.async  task.thread  task.await  task.detach      start work, get the result
 task.sleep  task.yield   task.start  task.stop
 
-task.pool_make  task.submit  task.next_result         a job pool with progress,
-task.cancel     task.parallel_for  task.destroy ...   cancel and priorities
+task.pool    task.submit        task.next           a job pool with progress,
+task.cancel  task.parallel_for  task.destroy ...    cancel and priorities
 ```
 
 | You want | Take |
@@ -26,7 +26,7 @@ The code behind it is in folders. You do not need to import them:
 ```
 lib/task/              only the names you call
    |-- async/          async, await, thread, sleep ...
-   |-- job_pool/       submit, next_result, parallel_for ...
+   |-- job_pool/       submit, next, parallel_for ...
    |-- work_pool/      the heavy threads (also used by ono.get_blocking and uploads)
    '-- stack/          the stacks of the light tasks
 ```
@@ -209,11 +209,11 @@ All memory is taken once at the start. All rules: [`lib/task/job_pool/README.md`
 
 ```
 your thread                 worker threads                your thread
-submit(job)  -> [ queue ] -> run the job  -> [ results ] -> next_result
-                                |                            release_result
-                                |-- publish_progress
-                                |-- publish_result
-                                '-- cancelled? fail_job?
+submit(job)  -> [ queue ] -> run the job  -> [ results ] -> next
+                                |                            release
+                                |-- progress
+                                |-- send
+                                '-- cancelled? fail?
 ```
 
 ```odin
@@ -224,11 +224,11 @@ print_pages :: proc(ctx: ^task.Job_Ctx) {
 			return
 		}
 		// ... print one page ...
-		_ = task.publish_progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
+		_ = task.progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
 	}
 }
 
-pool, err := task.pool_make(task.Config{
+pool, err := task.pool(task.Config{
 	workers = 2, submit_capacity = 16, result_capacity = 64, max_result_bytes = 64,
 })
 defer task.destroy(pool)
@@ -257,13 +257,13 @@ queue:  High, High, Normal, Low
              so a Low job never waits for ever
 ```
 
-## next_result and release_result
+## next and release
 
 ```
-rec, ok := task.next_result(pool)
+rec, ok := task.next(pool)
    |
    |-- nothing there?  -> ok is false, it does not wait
-   '-- a record        -> read rec.kind, then task.release_result(pool, rec)
+   '-- a record        -> read rec.kind, then task.release(pool, rec)
                              |
                              |-- .Progress    rec.permille
                              |-- .Result      rec.bytes
@@ -273,7 +273,7 @@ rec, ok := task.next_result(pool)
 A job keeps its place until you release its last record. Set `wake` in the config to be told
 when something is there, instead of asking again and again.
 
-## cancel and fail_job
+## cancel and fail
 
 ```
 task.cancel(pool, id)
@@ -283,7 +283,7 @@ task.cancel(pool, id)
                                   you get .Finished with rec.cancelled = true
 ```
 
-A job that cannot do its work calls `task.fail_job(ctx)`. You then get `.Failed`.
+A job that cannot do its work calls `task.fail(ctx)`. You then get `.Failed`.
 
 ## parallel_for
 
@@ -298,7 +298,7 @@ task.parallel_for(pool, 1000, work, data)      with 4 workers
 ```
 
 Each part must write only to its own range. Do not call it from inside a job. Each part also
-leaves one `.Finished` record: take it out with `next_result` and `release_result`.
+leaves one `.Finished` record: take it out with `next` and `release`.
 
 ## Workers, shutdown and destroy
 

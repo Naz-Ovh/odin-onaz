@@ -5,35 +5,35 @@ package task
 
 import light "onaz:task/async"
 
-// Task is the handle of a started task. Use each one exactly once, with await or detach.
+// [Async] Task is the handle of a started task. Use each one exactly once, with await or detach.
 Task :: light.Task
 
-// None is the result type of a task whose procedure has no result.
+// [Async] None is the result type of a task whose procedure has no result.
 None :: light.None
 
-// Options sets the numbers of threads for start. The zero value is the default everywhere.
+// [Async] Options sets the numbers of threads for start. The zero value is the default everywhere.
 Options :: light.Options
 
-// async starts light work that may wait, for a procedure with 0 to 6 arguments. See: thread, await
+// [Async] async starts light work that may wait, for a procedure with 0 to 6 arguments. See: thread, await
 async :: light.async
 
-// thread starts heavy or blocking work on a thread of its own from a pool. See: async, await
+// [Async] thread starts heavy or blocking work on a thread of its own from a pool. See: async, await
 thread :: light.thread
 
-// await waits for a task and returns its result. A light task holds no thread while it waits.
+// [Async] await waits for a task and returns its result. A light task holds no thread while it waits.
 await :: light.await
 
-// detach lets a task run to its end without anybody waiting for it.
+// [Async] detach lets a task run to its end without anybody waiting for it.
 detach :: light.detach
 
-// sleep waits for a time. A light task holds no thread while it sleeps.
+// [Async] sleep waits for a time. A light task holds no thread while it sleeps.
 sleep :: light.sleep
 
-// yield lets other ready tasks run first.
+// [Async] yield lets other ready tasks run first.
 yield :: light.yield
 
-// start starts the light workers with options. Without it the first async or thread uses the defaults.
+// [Async] start starts the light workers with options. Without it the first async or thread uses the defaults.
 start :: light.start
 
-// stop waits until every task has ended, then ends the threads and frees the memory.
+// [Async] stop waits until every task has ended, then ends the threads and frees the memory.
 stop :: light.stop

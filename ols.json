@@ -1,0 +1,9 @@
+{
+	"$schema": "https://raw.githubusercontent.com/DanielGavin/ols/master/misc/ols.schema.json",
+	"collections": [
+		{ "name": "onaz", "path": "lib" }
+	],
+	"enable_hover": true,
+	"enable_document_symbols": true,
+	"enable_snippets": true
+}
