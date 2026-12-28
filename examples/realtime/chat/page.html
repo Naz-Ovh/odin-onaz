@@ -101,25 +101,33 @@ function connect() {
     ws.send(JSON.stringify({event: "join", data: {name: nameEl.value, since: seq}}));
   };
   ws.onmessage = onMessage;
-  ws.onclose = () => {
+  ws.onclose = (e) => {
     if (my !== generation) return;
+    if (e.code === 1008) { // The server refused the room or the name: trying again cannot help.
+      statusEl.textContent = "refused: " + e.reason + " (use 1 to 24 letters, digits, - or _)";
+      return;
+    }
     statusEl.textContent = "reconnecting…";
     setTimeout(() => { if (my === generation) connect(); }, delay);
     delay = Math.min(delay * 2, 30000);
   };
 }
 document.getElementById("go").onclick = () => {
+  if (!nameEl.value) { statusEl.textContent = "Enter a name first."; nameEl.focus(); return; }
   location.search = "?room=" + encodeURIComponent(roomEl.value) + "&name=" + encodeURIComponent(nameEl.value);
 };
 document.getElementById("send").onsubmit = (e) => {
   e.preventDefault();
   const text = document.getElementById("text").value;
+  if (!ws) { statusEl.textContent = "Join first."; return; }
   if (ws && ws.readyState === 1 && text) {
     ws.send(JSON.stringify({event: "chat", data: {text: text}}));
     e.target.reset();
   }
 };
-connect();
+// Join puts the name into the address. Without a name nobody joined yet, so there is nothing to connect.
+if (nameEl.value) connect();
+else statusEl.textContent = "Enter a name and press Join.";
 </script>
 </body>
 </html>
