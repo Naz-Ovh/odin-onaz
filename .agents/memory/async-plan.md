@@ -9,8 +9,9 @@ metadata:
 Keep it stupidly simple. The model is Tokio's; the calling style is `task.async(procedure, args...)`, `task.thread(procedure, args...)` for
 heavy or blocking work, and `task.await(task)`.
 
-**Status:** the owner said build (2026-12-28). `lib/task/stack` and `lib/task/async` (used as `import task "onaz:task/async"`)
-come first, `ono` is not touched before the numbers are good. Whether the project moves to Blood depends on this result.
+**Status (2026-12-28):** `lib/task/stack`, `lib/task/async` (used as `import task "onaz:task/async"`) and `tools/bench_async` are on
+`main`. The numbers below are good, so `ono.get_async` is being built. `ono.get` runs on the loop with no async cost and is the default.
+Open question to the owner: remove `ono.get_blocking` and its sisters once `get_async` has proven itself.
 
 ## Design
 
@@ -40,9 +41,27 @@ come first, `ono` is not touched before the numbers are good. Whether the projec
 | Extra time for one shrunk wait | about 3 to 4 µs |
 | Go, per waiting goroutine | 2.7 to 4.8 KB |
 
+## Against Go (same PC, median of 3, all 8 threads)
+
+| Case | Odin time / CPU / memory | Go time / CPU / memory |
+| --- | --- | --- |
+| Start 2 million tasks | 0.24 s / 0.70 s / 3 MB | 0.75 s / 1.31 s / 11 MB |
+| 1 million yields | 0.013 s / 0.07 s / 7 MB | 0.160 s / 1.16 s / 5 MB |
+| Tree of 524,287 tasks | 0.08 s / 0.49 s / 153 MB | 0.17 s / 1.03 s / 100 MB |
+| 100,000 tasks sleep 1 s | 1.11 s / 1.02 s / 100 MB | 1.16 s / 0.53 s / 278 MB |
+| The same with formatting | 1.16 s / 1.35 s / 120 MB | 1.25 s / 1.19 s / 482 MB |
+| 64 heavy parts | 0.27 s / 1.97 s | 0.28 s / 1.96 s |
+
+Still behind Go: CPU time of many sleeping tasks on all threads, memory of a big tree, and one stuck task with a single worker
+stops everything (by design).
+
+Lessons: a system call per task costs more than the whole scheduler, so memory calls are grouped. A searching worker that looks at a
+busy one too early slows it down: a pause of 2 µs before the first look made groups of 1,000 tasks 25% faster. Single benchmark runs
+lie by up to 5% through code layout alone: compare old and new alternately, with the release flags.
+
 ## Order
 
-1. Done: a task continues on another thread.
-2. The package: `async`, `await`, `thread`, `sleep`, then network waits on `onaz:net/loop`.
-3. Measure against Go: speed, CPU, memory.
-4. Only with good numbers: `ono.get_async`.
+1. Done: tasks, stacks, scheduler, benchmarks against Go.
+2. Now: `Options.own_threads` (a runtime without a waiting main thread) and the routes `ono.get_async`, `post_async`, ...
+3. Then: network waits on `onaz:net/loop`, so a handler can wait for a socket like for a sleep.
+4. Never run: Windows, macOS and ARM versions are only compile-checked.
