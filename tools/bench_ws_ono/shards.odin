@@ -29,10 +29,12 @@ raw_totals_same :: proc(a, b: Raw_Totals) -> bool {
 	return a.opened == b.opened && a.messages == b.messages && a.payload_bytes == b.payload_bytes && a.missed == b.missed && a.bad == b.bad && a.closed == b.closed
 }
 
-// Raw_Client_Cfg fixes the sockets, checks, and round sends of one client set.
+// Raw_Client_Cfg fixes the sockets, checks, and round sends of one client set. With path_stride above zero, connection g opens path_prefix followed by g / path_stride.
 Raw_Client_Cfg :: struct {
 	port:          int,
 	path:          string,
+	path_prefix:   string,
+	path_stride:   int,
 	total:         int,
 	shards:        int,
 	expect_exact:  []u8,
@@ -51,6 +53,10 @@ Raw_Shard :: struct {
 	buf:           [16 * 1024]u8,
 	port:          int,
 	path:          string,
+	path_prefix:   string,
+	path_stride:   int,
+	first_global:  int,
+	stride:        int,
 	count:         int,
 	expect_exact:  []u8,
 	expect_sub:    string,
@@ -59,6 +65,7 @@ Raw_Shard :: struct {
 	send_rounds:   int,
 	send_interval: time.Duration,
 	threshold:     int,
+	measure_ms:    int,
 	base_messages: []int,
 	window_done:   []bool,
 	measuring:     bool,
@@ -68,6 +75,10 @@ Raw_Shard :: struct {
 	timed_out:     bool,
 	send_failed:   bool,
 	client_cpu:    f64,
+	max_gap:       time.Duration,
+	copy_dest:     []int,
+	copy_req:      i32,
+	copy_done:     sync.Sema,
 	stat_messages: i64,
 	stat_payload:  i64,
 	stat_missed:   i64,
@@ -116,8 +127,34 @@ raw_shard_feed :: proc(sh: ^Raw_Shard, idx: int, data: []u8) {
 	}
 }
 
+// shard_space_path writes prefix followed by the decimal value of n into buf.
+shard_space_path :: proc(buf: []u8, prefix: string, n: int) -> string {
+	pos := copy(buf, transmute([]u8)prefix)
+	start := pos
+	m := n
+	if m == 0 {
+		buf[pos] = '0'
+		pos += 1
+	}
+	for m > 0 {
+		buf[pos] = u8('0' + m % 10)
+		pos += 1
+		m /= 10
+	}
+	for i in 0 ..< (pos - start) / 2 {
+		buf[start + i], buf[pos - 1 - i] = buf[pos - 1 - i], buf[start + i]
+	}
+	return string(buf[:pos])
+}
+
 // raw_shard_poll_once waits up to timeout_ms for socket data and reads what arrived.
+// It also answers a message-count copy request of the main thread.
 raw_shard_poll_once :: proc(sh: ^Raw_Shard, timeout_ms: int) {
+	if sync.atomic_load(&sh.copy_req) != 0 {
+		for i in 0 ..< len(sh.conns) { sh.copy_dest[sh.first_global + i * sh.stride] = sh.conns[i].messages }
+		sync.atomic_store(&sh.copy_req, 0)
+		sync.sema_post(&sh.copy_done)
+	}
 	if len(sh.conns) == 0 {
 		time.sleep(time.Millisecond)
 		return
@@ -160,7 +197,12 @@ raw_shard_open_all :: proc(sh: ^Raw_Shard) {
 			sh.open_failed = true
 			break
 		}
-		hs := raw_handshake(sh.port, sh.path)
+		path := sh.path
+		path_buf: [64]u8
+		if sh.path_stride > 0 {
+			path = shard_space_path(path_buf[:], sh.path_prefix, (sh.first_global + opened_want * sh.stride) / sh.path_stride)
+		}
+		hs := raw_handshake(sh.port, path)
 		if !hs.ok {
 			sh.open_failed = true
 			continue
@@ -188,6 +230,8 @@ raw_shard_measure :: proc(sh: ^Raw_Shard) {
 		sh.window_done[i] = false
 		sh.conns[i].expected = sh.expect_exact
 		sh.conns[i].expect_sub = sh.expect_sub
+		sh.conns[i].seen_at = false
+		sh.conns[i].max_gap = 0
 	}
 	sh.incomplete = len(sh.conns)
 	sh.timed_out = false
@@ -198,7 +242,8 @@ raw_shard_measure :: proc(sh: ^Raw_Shard) {
 	deadline := time.tick_add(start, 25 * time.Second)
 	rounds_sent := 0
 	for {
-		if sh.incomplete <= 0 && (sh.send_frame == nil || rounds_sent >= sh.send_rounds) {
+		duration_done := sh.measure_ms > 0 && time.tick_since(start) >= time.Duration(sh.measure_ms) * time.Millisecond
+		if (sh.incomplete <= 0 || duration_done) && (sh.send_frame == nil || rounds_sent >= sh.send_rounds) {
 			break
 		}
 		if sync.atomic_load(&sh.stop_flag) != 0 || time.tick_since(deadline) > 0 {
@@ -219,6 +264,8 @@ raw_shard_measure :: proc(sh: ^Raw_Shard) {
 	}
 	sh.measuring = false
 	sh.client_cpu = thread_cpu_seconds() - cpu0
+	sh.max_gap = 0
+	for i in 0 ..< len(sh.conns) { if sh.conns[i].max_gap > sh.max_gap { sh.max_gap = sh.conns[i].max_gap } }
 }
 
 // raw_shard_run is the thread entry: open, drain rounds, then close sockets after quit.
@@ -298,6 +345,10 @@ raw_clients_start :: proc(cfg: Raw_Client_Cfg) -> (set: ^Raw_Client_Set, ok: boo
 		sh := &st.shards[s]
 		sh.port = cfg.port
 		sh.path = cfg.path
+		sh.path_prefix = cfg.path_prefix
+		sh.path_stride = cfg.path_stride
+		sh.first_global = s
+		sh.stride = shard_count
 		sh.count = counts[s]
 		sh.expect_exact = cfg.expect_exact
 		sh.expect_sub = cfg.expect_sub
@@ -371,11 +422,7 @@ raw_clients_stop :: proc(set: ^Raw_Client_Set) {
 
 // raw_clients_wait_ready waits for every shard to finish opening and tells whether all did.
 raw_clients_wait_ready :: proc(set: ^Raw_Client_Set) -> bool {
-	for s in 0 ..< len(set.shards) {
-		if !sync.sema_wait_with_timeout(&set.shards[s].ready_sema, 30 * time.Second) {
-			return false
-		}
-	}
+	for s in 0 ..< len(set.shards) { if !sync.sema_wait_with_timeout(&set.shards[s].ready_sema, 30 * time.Second) { return false } }
 	return true
 }
 
@@ -426,11 +473,7 @@ raw_clients_go :: proc(set: ^Raw_Client_Set) {
 
 // raw_clients_wait_done waits for every shard to finish the round.
 raw_clients_wait_done :: proc(set: ^Raw_Client_Set) -> bool {
-	for s in 0 ..< len(set.shards) {
-		if !sync.sema_wait_with_timeout(&set.shards[s].done_sema, 30 * time.Second) {
-			return false
-		}
-	}
+	for s in 0 ..< len(set.shards) { if !sync.sema_wait_with_timeout(&set.shards[s].done_sema, 30 * time.Second) { return false } }
 	return true
 }
 
@@ -462,4 +505,39 @@ raw_clients_client_cpu :: proc(set: ^Raw_Client_Set) -> f64 {
 		total += set.shards[s].client_cpu
 	}
 	return total
+}
+
+// raw_clients_set_round sets the threshold, sends, and duration of the next round on every shard.
+// Call it before raw_clients_go; the epoch store orders the plain writes.
+raw_clients_set_round :: proc(set: ^Raw_Client_Set, threshold: int, send_frame: []u8, send_rounds: int, send_interval: time.Duration, measure_ms: int) {
+	for s in 0 ..< len(set.shards) {
+		sh := &set.shards[s]
+		sh.threshold = threshold
+		sh.send_frame = send_frame
+		sh.send_rounds = send_rounds
+		sh.send_interval = send_interval
+		sh.measure_ms = measure_ms
+	}
+}
+
+// raw_clients_copy_messages copies the per-connection message totals into dest, by global index.
+// Memory: dest belongs to the caller and must hold one entry per connection. Failure: false on a timeout.
+raw_clients_copy_messages :: proc(set: ^Raw_Client_Set, dest: []int) -> bool {
+	for s in 0 ..< len(set.shards) {
+		set.shards[s].copy_dest = dest
+		sync.atomic_store(&set.shards[s].copy_req, 1)
+	}
+	for s in 0 ..< len(set.shards) { if !sync.sema_wait_with_timeout(&set.shards[s].copy_done, 30 * time.Second) { return false } }
+	return true
+}
+
+// raw_clients_max_gap returns the largest gap between two messages of one connection in the last round.
+raw_clients_max_gap :: proc(set: ^Raw_Client_Set) -> time.Duration {
+	best: time.Duration = 0
+	for s in 0 ..< len(set.shards) {
+		if set.shards[s].max_gap > best {
+			best = set.shards[s].max_gap
+		}
+	}
+	return best
 }

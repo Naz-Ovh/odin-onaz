@@ -272,6 +272,9 @@ Rx_Conn :: struct {
 	exp_tail:      [32]u8,
 	exp_tail_len:  int,
 	msg_missed:    bool,
+	prev_at:       time.Tick,
+	seen_at:       bool,
+	max_gap:       time.Duration,
 	messages:      int,
 	payload_bytes: int,
 	missed:        int,
@@ -376,6 +379,14 @@ rx_frame_done :: proc(c: ^Rx_Conn) {
 		}
 		c.messages += 1
 		c.ev_messages += 1
+		now := time.tick_now()
+		if c.seen_at {
+			if gap := time.tick_diff(c.prev_at, now); gap > c.max_gap {
+				c.max_gap = gap
+			}
+		}
+		c.prev_at = now
+		c.seen_at = true
 		c.payload_bytes += int(c.msg_bytes)
 		c.ev_bytes += int(c.msg_bytes)
 		if c.msg_missed {

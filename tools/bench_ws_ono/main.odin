@@ -12,9 +12,11 @@ package main
 //     turns at 1 and 4 loops (topic.odin);
 //   presence: 1,000 members, 100 senders call set_me every 100 ms for 3 s (presence.odin);
 //   realtime-quiet: heap and resident bytes per quiet connection by realtime
-//     feature, as the difference to a plain ws connection (realtime_quiet.odin).
+//     feature, as the difference to a plain ws connection (realtime_quiet.odin);
+//   spaces: 1,000 spaces with 8 members, tick and move load at 4 loops and at
+//     1 loop against quiet ticks (spaces.odin).
 // Run: odin run tools/bench_ws_ono -collection:onaz=lib -o:speed -lto:thin
-// Run one case: <program> event|topic|presence|realtime-quiet|quiet
+// Run one case: <program> event|topic|presence|realtime-quiet|spaces|quiet
 
 import "core:fmt"
 import "core:net"
@@ -457,8 +459,10 @@ main :: proc() {
 			run_presence_case()
 		case "realtime-quiet":
 			run_realtime_quiet_case()
+		case "spaces":
+			run_spaces_case()
 		case:
-			fmt.printfln("unknown case %s; use event, topic, presence, realtime-quiet or quiet, or no argument for echo and ws_publish", os.args[1])
+			fmt.printfln("unknown case %s; use event, topic, presence, realtime-quiet, spaces or quiet, or no argument for echo and ws_publish", os.args[1])
 			os.exit(2)
 		}
 		return
