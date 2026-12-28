@@ -105,7 +105,7 @@ route_add :: proc (
 	handler: proc(c: ^Ctx(S)) -> Res,
 	mws: []Middleware(S),
 	name: string,
-	blocking := false,
+	mode := Route_Run_Mode.Plain,
 	run: proc(c: ^Ctx(S), data: rawptr) -> Res = nil,
 	run_data: rawptr = nil,
 ) -> bool {
@@ -177,7 +177,7 @@ route_add :: proc (
 	}
 	record := Route_Record(S){
 		handler = handler,
-		blocking = blocking,
+		run_mode = mode,
 		run = run,
 		run_data = run_data,
 		name = record_name,
@@ -391,36 +391,36 @@ options_proxy :: proc(a: ^App($S), pattern: string, cfg: middleware.Proxy, mws: 
 // Thread: the handler runs on a pool thread. Read the request first, then work on copies.
 // See: blocking, post_blocking, cancelled
 get_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "GET", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "GET", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // post_blocking registers a POST route whose handler runs on a blocking thread, as get_blocking.
 // Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 post_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "POST", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "POST", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // put_blocking registers a PUT route whose handler runs on a blocking thread, as get_blocking.
 // Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 put_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "PUT", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "PUT", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // patch_blocking registers a PATCH route whose handler runs on a blocking thread, as get_blocking.
 // Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking
 patch_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "PATCH", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "PATCH", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // delete_blocking registers a DELETE route whose handler runs on a blocking thread, as get_blocking.
 // Fails: as get. A full pool answers 503 with Retry-After: 1. See: get_blocking, blocking, del_blocking
 delete_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // del_blocking is delete_blocking with the name of del. See: delete_blocking, get_blocking
 del_blocking :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
-	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, blocking = true)
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, mode = .Blocking)
 }
 
 // on_blocking registers handler for each method on each pattern on a blocking thread, as on.
@@ -434,7 +434,60 @@ on_blocking :: proc(a: ^App($S), methods: []string, patterns: []string, handler:
 	first := name
 	for method in methods {
 		for pattern in patterns {
-			_ = route_add(a, method, false, pattern, handler, mws, first, blocking = true)
+			_ = route_add(a, method, false, pattern, handler, mws, first, mode = .Blocking)
+			first = ""
+		}
+	}
+}
+
+// get_async registers a GET route whose handler runs as a light task. Arguments as get.
+// Fails: as get. The loop answers 503 when the async limit is full, with Retry-After: 1.
+// Thread: the handler runs on a task worker and may move threads at each wait. See: async, post_async, cancelled
+get_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "GET", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// post_async registers a POST route whose handler runs as a light task, as get_async.
+// Fails: as get. A full async limit answers 503 with Retry-After: 1. See: get_async, async
+post_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "POST", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// put_async registers a PUT route whose handler runs as a light task, as get_async.
+// Fails: as get. A full async limit answers 503 with Retry-After: 1. See: get_async, async
+put_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "PUT", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// patch_async registers a PATCH route whose handler runs as a light task, as get_async.
+// Fails: as get. A full async limit answers 503 with Retry-After: 1. See: get_async, async
+patch_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "PATCH", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// delete_async registers a DELETE route whose handler runs as a light task, as get_async.
+// Fails: as get. A full async limit answers 503 with Retry-After: 1. See: get_async, async, del_async
+delete_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// del_async is delete_async with the name of del. See: delete_async, get_async
+del_async :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	_ = route_add(a, "DELETE", false, pattern, handler, mws, name, mode = .Async)
+}
+
+// on_async registers handler for each method on each pattern as a light task, as on.
+// Fails: empty methods or patterns, and each refused route, are noted for app_error.
+// See: on, get_async
+on_async :: proc(a: ^App($S), methods: []string, patterns: []string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..Middleware(S), name := "") {
+	if root := app_root(a); root != nil && (len(methods) == 0 || len(patterns) == 0) {
+		app_note(root, "route", "on_async", "it needs at least one method and one pattern")
+		return
+	}
+	first := name
+	for method in methods {
+		for pattern in patterns {
+			_ = route_add(a, method, false, pattern, handler, mws, first, mode = .Async)
 			first = ""
 		}
 	}

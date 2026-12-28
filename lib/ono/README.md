@@ -100,7 +100,7 @@ into `use`, `group` or a route call. See [Middleware pattern](#middleware-patter
 | `middleware.Request_Id` | An ID for each request, in the answer and from `middleware.request_id(c)`. |
 | `middleware.Secure_Headers` | Modern security headers; CSP, Permissions-Policy and Reporting-Endpoints when set; `secure_headers.CSP_NONCE` and `secure_headers.nonce(c)` for per-request nonces. |
 | `middleware.Session` | Encrypted cookie, bounded shared memory, or Redis session; `session.get(c, key)`, `session.set(c, key, value)` and the other session calls. |
-| `middleware.Timeout` | Limits late and blocking handlers; answers 504 Gateway Timeout by default. |
+| `middleware.Timeout` | Limits late, blocking and async handlers; answers 504 Gateway Timeout by default. |
 | `middleware.Timing` | `X-Response-Time-Us` (microseconds) and `Server-Timing`. Each can be turned off. |
 | `middleware.Zstd` | Compresses `Body` answers, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
 
@@ -575,7 +575,7 @@ before the body arrives. Put the limit outside `some`.
 
 ### Timeout
 
-`middleware.Timeout` limits late answers and blocking handlers. A handler that
+`middleware.Timeout` limits late answers and blocking and async handlers. A handler that
 computes on the loop itself cannot be interrupted. The tightest limit on a request
 wins. `seconds` 0 uses 30, `status` 0 uses 504, and an empty `message` uses
 `Gateway Timeout`. A late handler called with `defer_reply(c, 0)` uses this limit;
@@ -583,7 +583,7 @@ a positive timeout there only shortens it.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `seconds` | `30` | Time limit in seconds for late and blocking handlers. |
+| `seconds` | `30` | Time limit in seconds for late, blocking and async handlers. |
 | `status` | `504` | HTTP status of the timeout answer; 4xx or 5xx. |
 | `message` | `"Gateway Timeout"` | Text of the timeout answer. |
 | `skip` | `nil` | Do not limit the request when it returns true. |
@@ -594,8 +594,8 @@ ono.use(&app, middleware.Timeout{seconds = 5, status = 503, message = "too slow"
 
 The limit belongs to one request. A middleware in a group or on one route may set a
 tighter one. Wrong settings (negative seconds, or a status outside 4xx and 5xx) become
-an `app_error`. Put `middleware.Timeout` before any blocking middleware in the chain; a
-timeout after it cannot limit that handler and is an `app_error`.
+an `app_error`. Put `middleware.Timeout` before any blocking or async middleware in the
+chain; a timeout after it cannot limit that handler and is an `app_error`.
 
 ### Modular routes
 
@@ -1196,7 +1196,7 @@ time limit (504 as an `Http_Error`). When the client leaves while the answer wai
 `on_finish` runs, with status 499. `stream_begin`, `write` and `end` work inside `late_run`
 as in a normal handler. `shutdown` waits for late answers within its limit; `stop` ends
 them with `on_finish` and status 503, without sending a response. `middleware.Timeout` sets
-the time limit, status and message for late and blocking handlers (see [Timeout](#timeout)).
+the time limit, status and message for late, blocking and async handlers (see [Timeout](#timeout)).
 
 Memory of 10,000 waiting requests with ordinary headers (method, host, user agent, accept,
 language and connection headers): about 3.7 KB each (measured as process RSS delta, about
@@ -1205,19 +1205,20 @@ sweep, as with `Pending_Req`.
 
 ## Plain, late and blocking handlers
 
-Handlers share one signature, but there are three ways to run them. Pick by what the
+Handlers share one signature, but there are four ways to run them. Pick by what the
 handler does:
 
 | Form | Runs on | Use it for | Cost |
 | --- | --- | --- | --- |
 | Plain `proc(c)` | the loop thread | Quick work that never waits. | Fastest; nothing is copied. |
 | Late (`defer_reply`) | the loop thread now, the answer later | Waiting for a timer, a callback or another thread that answers with `late_run`. | The request moves once when it waits. |
+| Async (`get_async`, `async`) | a light task on a task worker | Waits with `task.sleep`, `task.yield` or `task.await`, over and over, at no thread each. | A handler copy and one light task; the answer is posted back to the loop. |
 | Blocking (`get_blocking`, `blocking`) | a thread from the pool | Database calls, file reads, network calls and other work that blocks. | A handler copy and one pool thread; the answer is posted back to the loop. |
 
 A slow plain handler stops every other request of its loop. A slow late handler does
-not stop the loop; its `late_run` callback must stay short. Use a blocking handler
-when the work itself waits. A handler that answers at once pays nothing for the other
-two forms.
+not stop the loop; its `late_run` callback must stay short. Use an async handler when
+the work waits in the task runtime, and a blocking handler when the work itself waits
+with blocking calls. A handler that answers at once pays nothing for the other forms.
 
 ### Plain
 
@@ -1395,6 +1396,79 @@ allowed. Their hooks run on the loop after the handler ends, so hooks added afte
 blocking step are dropped when the time limit came first. Put response middleware
 before the blocking step when it must also cover timeout and lost-client answers. A
 `get_blocking` route keeps all its middleware before the handler on the loop.
+
+### Async
+
+`get_async`, `post_async`, `put_async`, `patch_async`, `delete_async`, `del_async`
+and `on_async` take the same arguments as `get`, `post`, `put`, `patch`, `del` and
+`on`. They run the handler as a light task from `onaz:task/async` instead of on the
+loop. `async(handler)` wraps a handler as a middleware value for `use`, `group`,
+`some` and `except`, just like `blocking(handler)`. While the handler waits, its
+worker runs other tasks, so thousands of waiting handlers cost no threads. When the
+handler returns, the answer is posted back to the loop and sent there.
+
+```odin
+package main
+
+import "core:fmt"
+import "core:time"
+import "onaz:ono"
+import task "onaz:task/async"
+
+App_State :: struct {}
+
+build_report :: proc(x: int) -> int {
+	// Heavy work goes here; it runs under task.thread below.
+	return x * 2
+}
+
+show :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	task.sleep(20 * time.Millisecond)                       // uses no thread
+	data := task.await(task.thread(build_report, 42))       // heavy part on another thread
+	return ono.json(c, 200, data)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{})
+	defer ono.app_destroy(&app)
+	ono.get_async(&app, "/report", show)
+	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+	}
+}
+```
+
+| Form | Runs on | Use it when |
+| --- | --- | --- |
+| `get` | the loop thread | The handler is quick and never waits. It is the fastest form. |
+| `get_async` | a light task | The handler waits with `task.sleep`, `task.yield` or `task.await`, again and again, and each wait must hold no thread. |
+| `get_blocking` | a pool thread | The handler makes blocking calls itself, such as a database, a file or a socket call that waits without `task`. |
+
+A handler that computes for long belongs in `task.thread`: awaiting it from an async
+handler keeps the light worker free, while the heavy work runs on a pool thread. Do
+not compute for long on a light worker, and do not block a light worker with a long
+call that never waits in the task runtime.
+
+The task runtime starts at the first `listen` (or `start`, or test client) of an app
+that has an async route or an `async(...)` middleware. An app without one starts no
+task thread and takes no task memory. If the program already started the task
+runtime itself, the app uses that one, and `ono` never stops it. Such a runtime needs
+more than one worker or `own_threads`; with one worker `listen` returns `.Invalid`. While a handler
+waits it may resume on another worker thread, so nothing may keep a thread-local
+value over its run; in exchange the request stays readable after each wait, the
+request arena stays valid until the answer is sent, and `context.temp_allocator`
+inside the handler is the task's own. Memory for a request is taken from the loop
+pools when the handler starts and given back when it ends, as for a blocking handler.
+
+`App_Options.max_async` sets the most async handlers in flight per loop; 0 uses
+100,000. Over the limit the loop answers `503` with `Retry-After: 1`, and the handler
+does not run. A negative value is an `app_error`. The time limit, `cancelled(c)`,
+`on_cancel`, the error handler, hooks, a lost client, `shutdown` and `stop` behave
+exactly as for blocking handlers. The middleware order rule is the same too:
+`cache`, `metrics`, `request_id`, `idempotency` and `timeout` cannot stand after an
+`async(...)` step in one chain. A `get_async` route keeps all its middleware before
+the handler on the loop. `later()` and `streamed()` answers from an async handler
+become `500`, as with blocking handlers.
 
 ## WebSocket routes
 
@@ -2534,6 +2608,7 @@ was copied. Their license texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_L
 | `late.odin`, `late_pool.odin`, `late_move.odin`, `late_arena.odin`, `late_hook.odin` | Late replies: deferring an answer, the pooled slots, moving a request between loops, the late arena, and the optional cancel and writable hooks of a deferred answer. |
 | `proxy_run.odin`, `proxy_stream.odin` | Reverse proxy on the loop: forwarding one request through the upstream client, and answer streaming, backpressure and timeout cutting. |
 | `blocking.odin`, `blocking_loop.odin`, `blocking_cancel.odin` | Blocking handlers: `blocking`, `get_blocking` and the others, pool start, cancellation and `on_cancel`; per-loop blocking slots, order checks, cleanup and wakeups. |
+| `async.odin` | Async handlers: `async`, `get_async` and the others as light tasks, the in-flight limit, and the lazy task runtime start; the handler run itself shares the blocking slots. |
 | `ws_types.odin`, `ws_route.odin`, `ws_conn.odin` | WebSocket routes: connection types, settings and send results; registration, upgrade, origin and protocol checks; and making a connection and copying request data into it. |
 | `ws_loop.odin`, `ws_jobs.odin`, `ws_arena.odin` | Per-loop WebSocket state and connection slots, the job queue of other threads, and the request arena pool and sweep. |
 | `ws_pub.odin`, `ws_raw.odin` | Publishing one encoded frame to the subscribers of a topic on every loop, and the low layer: frames, publish refusals and send batching. |

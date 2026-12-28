@@ -415,7 +415,7 @@ late_move :: proc(w: ^Loop_Worker($S), c: ^Ctx(S), req: ^server.Request, pending
 	sync.mutex_unlock(&ll.mu)
 	locked = false
 	if slot.kind == .Blocking {
-		blocking_launch(slot, w.app)
+		detached_launch(slot, w.app)
 	}
 	return true
 }

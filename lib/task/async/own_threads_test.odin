@@ -1,5 +1,6 @@
 package async
 
+import "core:mem"
 import "core:sync"
 import "core:testing"
 import thr "core:thread"
@@ -162,5 +163,41 @@ test_own_threads_stop_still_starts_helpers :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expect_value(t, sync.atomic_load(&race.gave_up), 0)
+	})
+}
+
+@(test)
+test_runs_alone :: proc(t: ^testing.T) {
+	serial_run(t, proc(t: ^testing.T) {
+		testing.expect(t, !runs_alone(), "runs without a runtime")
+		cases := [?]struct {options: Options, alone: bool}{
+			{Options{workers = 1}, false},
+			{Options{workers = 2}, true},
+			{Options{workers = 1, own_threads = true}, true},
+		}
+		for c in cases {
+			testing.expect(t, start(c.options))
+			testing.expect_value(t, runs_alone(), c.alone)
+			stop()
+		}
+	})
+}
+
+@(test)
+test_try_detach_runs_or_refuses :: proc(t: ^testing.T) {
+	serial_run(t, proc(t: ^testing.T) {
+		sync.atomic_store(&hits, 0)
+		testing.expect(t, start(Options{workers = 2, own_threads = true}))
+		for _ in 0 ..< 1000 {
+			testing.expect(t, try_detach(proc(data: rawptr) {
+				sync.atomic_add(cast(^int)data, 1)
+			}, &hits))
+		}
+		context.allocator = mem.nil_allocator()
+		testing.expect(t, !try_detach(proc(data: rawptr) {
+			sync.atomic_add(cast(^int)data, 1)
+		}, &hits), "ran without memory")
+		stop()
+		testing.expect_value(t, sync.atomic_load(&hits), 1000)
 	})
 }

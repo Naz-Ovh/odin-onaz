@@ -43,6 +43,12 @@ main :: proc() {
   one use of `t`.
 - `detach(t)` gives up the result. It is the other one use of `t`. A
   detached task still ends before `stop` returns.
+- `try_detach(f, data)` starts a task that nobody awaits, for event loops.
+  `async` runs `f` in the caller when there is no memory for a task;
+  `try_detach` never does and returns false instead.
+- `runs_alone()` tells whether tasks run while the thread that called
+  `start` never waits in this package. It is false for a runtime whose only
+  worker is that thread.
 - `sleep(d)` waits in a light task without holding its worker. On the
   starting thread it waits while that thread runs ready light tasks. On a
   plain thread it blocks that thread.

@@ -69,6 +69,7 @@ Late_Slot_State :: enum u8 {
 @(private)
 Late_Slot :: struct {
 	kind:        Req_User_Kind,
+	async_counted: bool, // The slot counts in async_count of the loop; set by late_slot_acquire.
 	next_free:   ^Late_Slot,
 	index:       int,
 	released:    u64,
@@ -131,7 +132,8 @@ Late_Loop :: struct {
 	slots:           [dynamic]^Late_Slot, // Nil entries are holes that a new slot fills again.
 	holes:           [dynamic]int,
 	free:            ^Late_Slot,
-	active_count:    int,
+	active_count:    int, // Slots in use, without those of async handlers.
+	async_count:     int, // Slots in use by async handlers, which have a limit of their own.
 	next_generation: u64,
 	arena_free:      ^Arena_Box,
 	sweeps:          u64,
@@ -343,16 +345,18 @@ late_slot_new_locked :: proc(ll: ^Late_Loop) -> ^Late_Slot {
 	return slot
 }
 
-// late_slot_acquire takes a free slot or makes one and marks it waiting, or nil when max_late is reached.
+// late_slot_acquire takes a free slot or makes one and marks it waiting, or nil when the limit is reached.
+// Async handlers are counted apart, so many waiting ones do not refuse late and blocking answers.
 @(private, require_results)
-late_slot_acquire :: proc(ll: ^Late_Loop, max_late: int) -> ^Late_Slot {
+late_slot_acquire :: proc(ll: ^Late_Loop, max_late: int, async_mode := false) -> ^Late_Slot {
 	sync.mutex_lock(&ll.mu)
 	defer sync.mutex_unlock(&ll.mu)
 	limit := max_late
 	if limit <= 0 {
 		limit = DEFAULT_MAX_LATE
 	}
-	if ll.active_count >= limit {
+	count := &ll.async_count if async_mode else &ll.active_count
+	if count^ >= limit {
 		return nil
 	}
 	slot := ll.free
@@ -369,7 +373,8 @@ late_slot_acquire :: proc(ll: ^Late_Loop, max_late: int) -> ^Late_Slot {
 	slot.released = ll.sweeps
 	slot.state = .Waiting
 	slot.generation = late_next_generation_locked(ll)
-	ll.active_count += 1
+	slot.async_counted = async_mode
+	count^ += 1
 	return slot
 }
 
@@ -421,11 +426,12 @@ late_slot_release :: proc(slot: ^Late_Slot) {
 		block.ops = {}
 	}
 	sync.mutex_lock(&ll.mu)
+	count := &ll.async_count if slot.async_counted else &ll.active_count
 	late_slot_clear(slot)
 	slot.state = .Free
 	slot.generation = late_next_generation_locked(ll)
-	if ll.active_count > 0 {
-		ll.active_count -= 1
+	if count^ > 0 {
+		count^ -= 1
 	}
 	slot.released = ll.sweeps
 	slot.next_free = ll.free
@@ -605,4 +611,5 @@ late_loop_free_all :: proc(ll: ^Late_Loop) {
 	}
 	ll.arena_free = nil
 	ll.active_count = 0
+	ll.async_count = 0
 }

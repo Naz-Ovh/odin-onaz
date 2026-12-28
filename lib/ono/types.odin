@@ -141,10 +141,18 @@ Mw_Item :: struct($State: typeid) {
 // place in the list of all patterns, set at startup when a middleware asked for that list.
 Route_Pattern :: ono_request.Route_Pattern
 
+// Route_Run_Mode tells where the handler of one route runs.
+@(private)
+Route_Run_Mode :: enum u8 {
+	Plain,
+	Blocking,
+	Async,
+}
+
 // Internal: one registered route, with its handler, middleware ids and compiled chain.
 Route_Record :: struct($State: typeid) {
 	handler:        proc(c: ^Ctx(State)) -> Res,
-	blocking:       bool, // The handler runs on a blocking thread.
+	run_mode:       Route_Run_Mode, // Where the handler runs: loop, blocking pool or async task.
 	name:           string, // The name given to the route, owned by the app's named list, or "".
 	run:            proc(c: ^Ctx(State), data: rawptr) -> Res, // A mounted route runs this instead of handler.
 	run_data:       rawptr,
@@ -234,6 +242,7 @@ App_Options :: struct {
 	max_late:               int, // Waiting late answers per loop. 0 = 10,000.
 	blocking_threads:       int, // Most blocking handler threads. 0 uses the pool default.
 	blocking_waiting:       int, // Most blocking requests waiting for a thread. 0 uses the pool default.
+	max_async:              int, // Most async handlers in flight per loop. 0 = 100,000.
 	max_file_uploads:       int, // Most post_files uploads running at once. 0 = 1024.
 	cors:                   middleware.Cors, // Settings for middleware.cors. Empty allows every origin.
 	zstd:                   middleware.Zstd, // Settings for middleware.zstd. Empty compresses from 256 bytes.

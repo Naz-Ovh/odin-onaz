@@ -46,8 +46,10 @@ compile_chain :: proc(
 	chain_put(root, chain, &pos, route.mw_ids[:])
 	if route.run != nil {
 		chain[pos] = Chain_Entry(S){run = route.run, data = route.run_data}
-	} else if route.blocking {
+	} else if route.run_mode == .Blocking {
 		chain[pos] = Chain_Entry(S){run = blocking_route_run, data = rawptr(route)}
+	} else if route.run_mode == .Async {
+		chain[pos] = Chain_Entry(S){run = async_route_run, data = rawptr(route)}
 	} else {
 		chain[pos] = Chain_Entry(S){plain = route.handler}
 	}

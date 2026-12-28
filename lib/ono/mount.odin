@@ -26,6 +26,7 @@ Mount_Record :: struct($State: typeid) {
 	compile:        proc(root: ^App(State), m: ^Mount_Record(State), alloc: mem.Allocator) -> bool,
 	reaches:        proc(sub_raw, target: rawptr) -> bool,
 	mark_started:   proc(sub_raw: rawptr, change: int),
+	has_async:      proc(sub_raw: rawptr) -> bool,
 	loop_tree:      proc(sub_raw: rawptr) -> []Loop_Part_Entry,
 	ws_state:       proc(sub_raw: rawptr) -> rawptr,
 	label_parts:    proc(sub_raw: rawptr, patterns: []string) -> string,
@@ -164,6 +165,9 @@ mount :: proc(a: ^App($S), prefix: string, sub: ^App($T), mws: ..Middleware(S)) 
 	}
 	m.mark_started = proc(sub_raw: rawptr, change: int) {
 		mount_mark_started((^App(T))(sub_raw), change)
+	}
+	m.has_async = proc(sub_raw: rawptr) -> bool {
+		return app_has_async((^App(T))(sub_raw))
 	}
 	m.loop_tree = proc(sub_raw: rawptr) -> []Loop_Part_Entry {
 		return (^App(T))(sub_raw)._loop_tree[:]

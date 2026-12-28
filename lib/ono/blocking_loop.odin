@@ -12,6 +12,7 @@ Block_Loop :: struct {
 	ll:           ^Late_Loop,
 	slots:        [dynamic]^Late_Slot,
 	active_works: int,
+	async_active: int, // Async handlers in flight on this loop; guarded by mu.
 	closing:      bool,
 	done_head:    ^Late_Slot, // Finished works that wait for the loop, oldest first.
 	done_tail:    ^Late_Slot,
@@ -122,13 +123,16 @@ blocking_ctrl_unlink :: proc(ctrl: ^Block_Loop, slot: ^Late_Slot) {
 	block.block_index = -1
 }
 
-// blocking_work_finished counts one finished pool work on its loop control block.
+// blocking_work_finished counts one finished handler work on its loop control block.
 @(private)
-blocking_work_finished :: proc(ctrl: ^Block_Loop) {
+blocking_work_finished :: proc(ctrl: ^Block_Loop, async_mode := false) {
 	if ctrl == nil {
 		return
 	}
 	sync.mutex_lock(&ctrl.mu)
+	if async_mode && ctrl.async_active > 0 {
+		ctrl.async_active -= 1
+	}
 	if ctrl.active_works > 0 {
 		ctrl.active_works -= 1
 	}
@@ -185,18 +189,19 @@ blocking_mw_name_after :: proc(run: proc(c: ^Ctx($S), data: rawptr) -> Res) -> s
 }
 
 // blocking_entries_scan checks one chain of entries and records a forbidden middleware after
-// a blocking entry. seen_blocking tells if a blocking entry was already in the chain.
+// a detached entry (blocking or async). seen_detached tells if one was already in the chain.
 @(private)
-blocking_entries_scan :: proc(root: ^App($S), entries: []Chain_Entry(S), seen_blocking: ^bool) -> bool {
+blocking_entries_scan :: proc(root: ^App($S), entries: []Chain_Entry(S), seen_detached: ^bool) -> bool {
 	for entry in entries {
 		blocking: proc(c: ^Ctx(S), data: rawptr) -> Res = blocking_run
-		if entry.run == blocking {
-			seen_blocking^ = true
+		async_mw: proc(c: ^Ctx(S), data: rawptr) -> Res = async_run_mw
+		if entry.run == blocking || entry.run == async_mw {
+			seen_detached^ = true
 			continue
 		}
-		if seen_blocking^ {
+		if seen_detached^ {
 			if name := blocking_mw_name_after(entry.run); len(name) > 0 {
-				app_note(root, "middleware", name, "put it before a blocking middleware in the chain")
+				app_note(root, "middleware", name, "put it before a blocking or async middleware in the chain")
 				return false
 			}
 		}
@@ -213,23 +218,23 @@ blocking_entries_scan :: proc(root: ^App($S), entries: []Chain_Entry(S), seen_bl
 	return true
 }
 
-// blocking_chain_check checks one chain for middleware that needs the loop after blocking.
+// blocking_chain_check checks one chain for middleware that needs the loop after a detached entry.
 @(private)
 blocking_chain_check :: proc(root: ^App($S), chain: []Chain_Entry(S)) -> bool {
-	seen_blocking := false
-	return blocking_entries_scan(root, chain, &seen_blocking)
+	seen_detached := false
+	return blocking_entries_scan(root, chain, &seen_detached)
 }
 
 // blocking_ids_check checks middleware lists in chain order, for the registration calls.
 @(private)
 blocking_ids_check :: proc(root: ^App($S), lists: ..[]int) -> bool {
-	seen_blocking := false
+	seen_detached := false
 	for list in lists {
 		for id in list {
 			if id < 0 || id >= len(root.mw_items) {
 				continue
 			}
-			if !blocking_entries_scan(root, root.mw_items[id].entries, &seen_blocking) {
+			if !blocking_entries_scan(root, root.mw_items[id].entries, &seen_detached) {
 				return false
 			}
 		}

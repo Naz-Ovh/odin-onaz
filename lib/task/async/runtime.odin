@@ -204,6 +204,18 @@ start :: proc(options := Options{}) -> bool {
 	return true
 }
 
+// runs_alone tells whether tasks run while the thread that called start never waits in this package.
+// It is false without a runtime, and with one worker that is the starting thread itself.
+runs_alone :: proc() -> bool {
+	sync.mutex_lock(&lifecycle_lock)
+	defer sync.mutex_unlock(&lifecycle_lock)
+	// Seq_Cst state load pairs with Seq_Cst state stores in start and stop.
+	if sync.atomic_load_explicit(&rt.state, .Seq_Cst) != STATE_RUNNING {
+		return false
+	}
+	return rt.own_threads || rt.max_workers > 1
+}
+
 // ensure_started starts the runtime with defaults when needed. Spawns take this fast path.
 ensure_started :: proc() -> bool {
 	// Acquire state load pairs with the Seq_Cst state store at the end of start.

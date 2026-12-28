@@ -177,6 +177,9 @@ start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_
 	if cerr := app_compile_error(root); cerr != .None {
 		return rs, cerr
 	}
+	if aerr := async_runtime_start_for(root); aerr != .None {
+		return rs, aerr
+	}
 	count, reuse := resolve_launch_count(loops)
 	ep, ep_ok := endpoint_from_host(host, port)
 	if !ep_ok {

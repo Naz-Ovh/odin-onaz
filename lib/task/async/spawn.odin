@@ -213,6 +213,31 @@ free_inline_box :: proc(h: ^Header) {
 	free_box(h)
 }
 
+// try_detach starts a light task that nobody awaits. Unlike async it never runs f in the caller:
+// without memory or a runtime it returns false. It is for event loops, which must not wait.
+@(require_results)
+try_detach :: proc(f: proc(data: rawptr), data: rawptr) -> bool {
+	raw := alloc_box(size_of(Box1V(rawptr)), align_of(Box1V(rawptr)), context.allocator)
+	if raw == nil {
+		return false
+	}
+	box := cast(^Box1V(rawptr))raw
+	box.f = f
+	box.a0 = data
+	box.hdr.run = proc(rec: rawptr) {
+		b := cast(^Box1V(rawptr))rec
+		b.f(b.a0)
+	}
+	init_header(&box.hdr, context)
+	// Relaxed word store: nobody else sees the box before it is queued. The finisher frees a detached box.
+	sync.atomic_store_explicit(&box.hdr.word, WORD_DETACHED, .Relaxed)
+	if !submit_light(&box.hdr) {
+		free_box(&box.hdr)
+		return false
+	}
+	return true
+}
+
 // alloc_box allocates a box of a type without zeroing it. It returns nil when the allocator fails.
 alloc_box :: proc(size: int, alignment: int, allocator: mem.Allocator) -> rawptr {
 	raw, e := mem.alloc_bytes_non_zeroed(size, alignment, allocator)

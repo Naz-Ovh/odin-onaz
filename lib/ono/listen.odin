@@ -60,6 +60,9 @@ start_unix :: proc(
 		return rs, .Invalid
 	}
 	app_compile(root)
+	if aerr := async_runtime_start_for(root); aerr != .None {
+		return rs, aerr
+	}
 	count, _ := resolve_launch_count(loops)
 	if !loop.UNIX_SHARED {
 		count = 1

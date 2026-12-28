@@ -451,7 +451,7 @@ late_post_slot :: proc(slot: ^Late_Slot, $S: typeid) {
 			late_apply_inner(slot, c)
 		}
 		if launch {
-			blocking_launch(slot, root)
+			detached_launch(slot, root)
 		}
 		return
 	}

@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:sync"
 import "onaz:net/loop"
 import ono_request "onaz:ono/request"
+import task "onaz:task/async"
 import work_pool "onaz:task/work_pool"
 
 // Blocking_Middleware is what blocking() returns: a middleware value whose handler runs on a blocking thread.
@@ -41,13 +42,14 @@ Cancel_Node :: struct {
 	data: rawptr,
 }
 
-// Block_State is the blocking side of one Late_Slot. It stays with the slot between requests.
-// The loop owns the answer side slot.ctx; the pool thread owns hctx and the handler arena while
-// its work runs.
+// Block_State is the detached side of one Late_Slot: a blocking handler on a pool thread, or an
+// async handler as a light task (async_mode). It stays with the slot between requests. The loop
+// owns the answer side slot.ctx; the handler thread owns hctx and the handler arena while it runs.
 @(private)
 Block_State :: struct {
 	guard:            ono_request.Block_Guard,
 	handler:          Blocking_Proc,
+	async_mode:       bool, // True for an async handler (light task); false for a blocking handler.
 	ops:              Block_Ops,
 	hctx:             Ctx(Empty),
 	arena_box:        ^Arena_Box,
@@ -72,6 +74,7 @@ Block_State :: struct {
 @(private)
 blocking_block_reset :: proc(block: ^Block_State) {
 	block.handler = nil
+	block.async_mode = false
 	block.ops = {}
 	block.arena_box = nil
 	block.arena_alloc = {}
@@ -97,44 +100,49 @@ Blocking_Data :: struct($State: typeid) {
 	handler: proc(c: ^Ctx(State)) -> Res,
 }
 
-// blocking_mw_add adds the entry of blocking(handler) to a chain.
+// blocking_mw_add adds the entry of blocking(handler), or of async(handler) when async_mode is
+// true, to a chain. The prepared data shape is the same for both.
 @(private)
 blocking_mw_add :: proc(
 	root: ^App($S),
 	out: ^[dynamic]Chain_Entry(S),
 	env: ^Prepare_Env,
 	handler: proc(c: ^Ctx(S)) -> Res,
+	async_mode := false,
+	name := "blocking",
 ) -> bool {
 	if handler == nil {
-		app_note(root, "middleware", "blocking", "the handler is nil")
+		app_note(root, "middleware", name, "the handler is nil")
 		return false
 	}
 	data, p := prepared_new(env, Blocking_Data(S))
 	if data == nil {
-		app_note(root, "middleware", "blocking", p.problem)
+		app_note(root, "middleware", name, p.problem)
 		return false
 	}
 	data.handler = handler
-	return mw_add(root, out, "blocking", blocking_run, Prepared{data = data})
+	run: proc(c: ^Ctx(S), data: rawptr) -> Res = async_run_mw if async_mode else blocking_run
+	return mw_add(root, out, name, run, Prepared{data = data})
 }
 
 @(private)
 blocking_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 	d := (^Blocking_Data(S))(data)
-	return blocking_dispatch(c, d.handler)
+	return detached_dispatch(c, d.handler, false)
 }
 
 // blocking_route_run runs the handler of a get_blocking route on a blocking thread.
 @(private)
 blocking_route_run :: proc(c: ^Ctx($S), data: rawptr) -> Res {
 	route := (^Route_Record(S))(data)
-	return blocking_dispatch(c, route.handler)
+	return detached_dispatch(c, route.handler, false)
 }
 
-// blocking_dispatch reserves a blocking answer for the current request. The chain returns Later
-// and late_move moves the request into its slot, where blocking_launch starts it.
+// detached_dispatch reserves a detached answer for the current request: a blocking handler on a
+// pool thread, or an async handler as a light task when async_mode is true. The chain returns
+// Later and late_move moves the request into its slot, where detached_launch starts it.
 @(private)
-blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res {
+detached_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res, async_mode: bool) -> Res {
 	if c == nil || handler == nil {
 		return Http_Error{status = 500, message = "blocking handler is nil"}
 	}
@@ -146,9 +154,11 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 		_ = header(c, "Retry-After", "1")
 		return Http_Error{status = 503, message = "busy"}
 	}
-	max_late := 0
+	limit := 0
 	if ll.options != nil {
-		max_late = ll.options.max_late
+		limit = async_limit(ll.options) if async_mode else ll.options.max_late
+	} else if async_mode {
+		limit = DEFAULT_MAX_ASYNC
 	}
 	ms, status, message := timeout_late_plan(c, ll.options, 0)
 	if ms <= 0 {
@@ -160,10 +170,10 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 		reuse := cur.ctrl == ll && cur.landed && cur.state == .Running && cur.kind != .Blocking
 		sync.mutex_unlock(&ll.mu)
 		if reuse {
-			return blocking_reuse_slot(c, cur, handler, ms, status, message)
+			return detached_reuse_slot(c, cur, handler, async_mode, ms, status, message)
 		}
 	}
-	slot := late_slot_acquire(ll, max_late)
+	slot := late_slot_acquire(ll, limit, async_mode)
 	if slot == nil {
 		_ = header(c, "Retry-After", "1")
 		return Http_Error{status = 503, message = "busy"}
@@ -185,6 +195,7 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 		slot.block = block
 	}
 	blocking_block_reset(block)
+	block.async_mode = async_mode
 	block.handler = transmute(Blocking_Proc)handler
 	block.ops.finish = proc(slot: ^Late_Slot, res: Res) {
 		late_finish_ctx(slot, blocking_ctx_of(&slot.ctx, S), res)
@@ -203,10 +214,10 @@ blocking_dispatch :: proc(c: ^Ctx($S), handler: proc(c: ^Ctx(S)) -> Res) -> Res 
 	return later()
 }
 
-// blocking_reuse_slot turns the landed slot that is running a late callback into the blocking
-// slot of this handler. late_post_slot launches the handler after the callback has returned.
+// detached_reuse_slot turns the landed slot running a late callback into this handler's slot.
+// late_post_slot launches the handler after the callback has returned.
 @(private)
-blocking_reuse_slot :: proc(c: ^Ctx($S), slot: ^Late_Slot, handler: proc(c: ^Ctx(S)) -> Res, ms: i64, status: u16, message: string) -> Res {
+detached_reuse_slot :: proc(c: ^Ctx($S), slot: ^Late_Slot, handler: proc(c: ^Ctx(S)) -> Res, async_mode: bool, ms: i64, status: u16, message: string) -> Res {
 	slot.saved_chain = transmute(runtime.Raw_Slice)c._chain
 	slot.saved_cursor = c._cursor
 	slot.saved_frame = rawptr(c._frame)
@@ -222,6 +233,7 @@ blocking_reuse_slot :: proc(c: ^Ctx($S), slot: ^Late_Slot, handler: proc(c: ^Ctx
 		slot.block = block
 	}
 	blocking_block_reset(block)
+	block.async_mode = async_mode
 	block.handler = transmute(Blocking_Proc)handler
 	block.ops.finish = proc(slot2: ^Late_Slot, res: Res) {
 		late_finish_ctx(slot2, blocking_ctx_of(&slot2.ctx, S), res)
@@ -237,6 +249,15 @@ blocking_reuse_slot :: proc(c: ^Ctx($S), slot: ^Late_Slot, handler: proc(c: ^Ctx
 	// An old Late value of this request must not reach the slot while the handler runs.
 	slot.generation = late_next_generation_locked(slot.ctrl)
 	slot.state = .Waiting
+	if slot.async_counted != async_mode {
+		from, to := &slot.ctrl.active_count, &slot.ctrl.async_count
+		if slot.async_counted {
+			from, to = to, from
+		}
+		from^ -= 1
+		to^ += 1
+		slot.async_counted = async_mode
+	}
 	sync.mutex_unlock(&slot.ctrl.mu)
 	return later()
 }
@@ -303,59 +324,81 @@ blocking_copy_hctx :: proc(hc: ^Ctx(Empty), src: ^Ctx(Empty), slot: ^Late_Slot, 
 	return true
 }
 
-// blocking_launch prepares the handler context and submits one slot to the app pool. Loop thread only.
+// detached_launch prepares the handler context and starts one slot: on the app pool for a
+// blocking handler, or as a detached light task for an async one. Loop thread only.
 @(private)
-blocking_launch :: proc(slot: ^Late_Slot, root: ^App($S)) {
+detached_launch :: proc(slot: ^Late_Slot, root: ^App($S)) {
 	block := slot.block
 	if block == nil {
 		return
 	}
 	ll := slot.ctrl
 	slot.ctx._block = &block.guard
-	pool, pool_ok := blocking_pool_get(root)
-	if !pool_ok {
-		blocking_fail(slot, Http_Error{status = 500, message = "blocking pool unavailable"}, false)
-		return
+	pool: ^work_pool.Pool
+	// The start of the server started the task runtime, so an async handler needs nothing here.
+	if !block.async_mode {
+		p, pool_ok := blocking_pool_get(root)
+		if !pool_ok {
+			detached_fail(slot, Http_Error{status = 500, message = "blocking pool unavailable"}, false)
+			return
+		}
+		pool = p
 	}
 	box, box_ok := late_arena_take(ll)
 	if !box_ok {
-		blocking_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
+		detached_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
 		return
 	}
 	block.arena_box = box
 	block.arena_alloc = req_arena_allocator(&box.arena)
 	hc := &block.hctx
 	if !blocking_copy_hctx(hc, &slot.ctx, slot, block.arena_alloc) {
-		blocking_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
+		detached_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
 		return
 	}
 	ctrl, ctrl_ok := blocking_ctrl_get(ll)
 	if !ctrl_ok {
-		blocking_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
+		detached_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
 		return
 	}
 	block.loop = ctrl
 	sync.mutex_lock(&ctrl.mu)
+	if block.async_mode && ctrl.async_active >= async_limit(ll.options) {
+		sync.mutex_unlock(&ctrl.mu)
+		detached_fail(slot, Http_Error{status = 503, message = "busy"}, true)
+		return
+	}
 	block.block_index = len(ctrl.slots)
 	if _, aerr := append(&ctrl.slots, slot); aerr != nil {
 		block.block_index = -1
 		sync.mutex_unlock(&ctrl.mu)
-		blocking_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
+		detached_fail(slot, Http_Error{status = 500, message = "out of memory"}, false)
 		return
 	}
 	ctrl.active_works += 1
+	if block.async_mode {
+		ctrl.async_active += 1
+	}
 	sync.mutex_unlock(&ctrl.mu)
+	if block.async_mode {
+		if !task.try_detach(async_run_slot, rawptr(slot)) {
+			blocking_ctrl_unlink(ctrl, slot)
+			blocking_work_finished(ctrl, true)
+			detached_fail(slot, Http_Error{status = 503, message = "busy"}, true)
+		}
+		return
+	}
 	block.work = work_pool.Work{run = blocking_work_run, data = rawptr(slot)}
 	if err := work_pool.pool_submit(pool, &block.work); err != .None {
 		blocking_ctrl_unlink(ctrl, slot)
-		blocking_work_finished(ctrl)
-		blocking_fail(slot, Http_Error{status = 503, message = "busy"}, true)
+		blocking_work_finished(ctrl, false)
+		detached_fail(slot, Http_Error{status = 503, message = "busy"}, true)
 	}
 }
 
-// blocking_fail answers a request whose handler never started, then releases its slot on the loop.
+// detached_fail answers a request whose handler never started, then releases its slot on the loop.
 @(private)
-blocking_fail :: proc(slot: ^Late_Slot, err: Http_Error, retry_after: bool) {
+detached_fail :: proc(slot: ^Late_Slot, err: Http_Error, retry_after: bool) {
 	block := slot.block
 	if block == nil {
 		return
@@ -379,14 +422,24 @@ blocking_fail :: proc(slot: ^Late_Slot, err: Http_Error, retry_after: bool) {
 	late_slot_release(slot)
 }
 
-// blocking_work_run runs the handler on a pool thread and queues its result for the loop.
+// blocking_work_run is the pool entry point: it runs the handler through the shared detached core.
 @(private)
 blocking_work_run :: proc(work: ^work_pool.Work) {
-	slot := cast(^Late_Slot)work.data
+	detached_run_slot(cast(^Late_Slot)work.data)
+}
+
+// detached_run_slot runs one handler (pool thread, or async task worker) and queues its result
+// for the loop. No lock is held over the handler run, so an async handler may suspend and move
+// threads freely. After the result is queued it touches only the loop block, which waits for
+// the work-finished call: the slot may already belong to another request.
+@(private)
+detached_run_slot :: proc(slot: ^Late_Slot) {
 	block := slot.block
 	if block == nil {
 		return
 	}
+	// Read now: once the result is queued, the loop may give the block to another request.
+	async_mode := block.async_mode
 	res: Res
 	if sync.atomic_load_explicit(&block.cancel_flag, .Acquire) == 0 {
 		res = block.handler(rawptr(&block.hctx))
@@ -395,9 +448,11 @@ blocking_work_run :: proc(work: ^work_pool.Work) {
 		case Body:
 		case Http_Error:
 		case Later:
-			res = Http_Error{status = 500, message = "deferred reply in a blocking handler"}
+			msg := "deferred reply in an async handler" if async_mode else "deferred reply in a blocking handler"
+			res = Http_Error{status = 500, message = msg}
 		case Streamed:
-			res = Http_Error{status = 500, message = "stream not supported in a blocking handler"}
+			msg := "stream not supported in an async handler" if async_mode else "stream not supported in a blocking handler"
+			res = Http_Error{status = 500, message = msg}
 		}
 	}
 	sync.mutex_lock(&block.guard.mu)
@@ -432,7 +487,7 @@ blocking_work_run :: proc(work: ^work_pool.Work) {
 			}
 		}
 	}
-	blocking_work_finished(ctrl)
+	blocking_work_finished(ctrl, async_mode)
 }
 
 // blocking_done_job drains all finished blocking handlers of a loop in one loop callback.

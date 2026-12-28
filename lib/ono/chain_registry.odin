@@ -20,6 +20,7 @@ Middleware :: union($State: typeid) {
 	middleware.Access_Log,
 	middleware.Basic,
 	middleware.Bearer,
+	Async_Middleware(State),
 	Blocking_Middleware(State),
 	middleware.Body_Limit,
 	middleware.Cache,
@@ -58,6 +59,8 @@ mw_prepare_one :: proc(root: ^App($S), mw: Middleware(S), env: ^Prepare_Env, out
 		return mw_add(root, out, "basic", basic_run, middleware.basic_prepare(v, env))
 	case middleware.Bearer:
 		return mw_add(root, out, "bearer", bearer_run, middleware.bearer_prepare(v, env))
+	case Async_Middleware(S):
+		return blocking_mw_add(root, out, env, v.handler, true, "async")
 	case Blocking_Middleware(S):
 		return blocking_mw_add(root, out, env, v.handler)
 	case middleware.Body_Limit:

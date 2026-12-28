@@ -56,6 +56,7 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	a._url_redirect_statuses = make([dynamic]u16, 0, 0, allocator)
 	a._url_rewrite_targets = make([dynamic]string, 0, 0, allocator)
 	blocking_options_check(&a)
+	async_options_check(&a)
 	files_options_check(&a)
 	a._files_track.limit = a.options.max_file_uploads
 	options_prepare(&a)

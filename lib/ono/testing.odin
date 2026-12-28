@@ -313,6 +313,10 @@ test_client :: proc(a: ^App($S), opts := Test_Options{}, allocator := context.al
 	if cerr := app_compile_and_start(root); cerr != .None {
 		return nil, cerr
 	}
+	if aerr := async_runtime_start_for(root); aerr != .None {
+		mount_mark_started(root, -1)
+		return nil, aerr
+	}
 	alloc := allocator
 	if alloc.procedure == nil {
 		alloc = context.allocator
