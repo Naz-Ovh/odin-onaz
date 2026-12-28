@@ -1,6 +1,6 @@
 key: ono-protect
 title: "Protect the app"
-brief: "You can limit rates and body size, filter client addresses, send security headers, allow other sites to call you, and replay a repeated request once."
+brief: "Limit rates and body size, filter client addresses, send security headers, allow other sites to call you, and replay a repeated request once."
 see:
   - ono-settings
   - ono-login

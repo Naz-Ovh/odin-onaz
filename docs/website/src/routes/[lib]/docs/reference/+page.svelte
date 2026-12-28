@@ -1,6 +1,6 @@
 <script lang="ts">
 	import DocsLayout from '$lib/components/DocsLayout.svelte';
-	import { packageRoute } from '$lib/data';
+	import LinkCards from '$lib/components/LinkCards.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -18,13 +18,6 @@
 			<h1>Reference</h1>
 			<p class="doc-brief">{data.menu.tagline}</p>
 		</header>
-		<ul class="link-list">
-			{#each data.menu.packages as pkg}
-				<li>
-					<a href={packageRoute(data.lib, pkg.import)}><code>{pkg.import}</code></a>
-					<span> — {pkg.title}</span>
-				</li>
-			{/each}
-		</ul>
+		<LinkCards items={data.cards} />
 	</article>
 </DocsLayout>

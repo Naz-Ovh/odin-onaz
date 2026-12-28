@@ -1,0 +1,62 @@
+import: "onaz:ono/middleware/redis_store"
+name: "redis_store"
+path: "lib/ono/middleware/redis_store"
+brief: "Keeps sessions and idempotency keys in Redis or Valkey, with connections that never block a loop."
+details: >-
+  One Store holds the settings and is shared by all loops. Each loop opens
+  its own connections at the first command. Commands of one loop turn go out
+  in one write per connection. The session and idempotency middleware use the
+  package; you can send commands of your own with command_send.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:db/redis", "onaz:net/loop"]
+guide: "ono-login"
+ai:
+  purpose: "A shared, non-blocking Redis connection layer for the middleware of onaz:ono."
+  use_when: "Several server processes share sessions or idempotency keys."
+  not_when: "Not as a general Redis client; use onaz:db/redis. It has no TLS."
+  memory: "The Store stays at one address while clients use it. The caller owns each Command until its callback runs. The callback destroys the reply with redis.reply_destroy."
+  errors: "command_send returns false when it does not take the command. The callback gets Ok, Timeout, Closed, Full or Bad_Reply."
+  example_runs: false
+  example: |
+    package main
+
+    import redis "onaz:db/redis"
+    import "onaz:net/loop"
+    import "onaz:ono/middleware/redis_store"
+
+    store := redis_store.Store{
+    	options = redis.Connect_Options{host = "127.0.0.1", port = 6379},
+    }
+
+    on_reply :: proc(cmd: ^redis_store.Command, result: redis_store.Result, reply: ^redis.Owned_Reply, user_data: rawptr) {
+    	defer redis.reply_destroy(reply)
+    	(^bool)(user_data)^ = true
+    }
+
+    main :: proc() {
+    	l: loop.Loop
+    	if loop.loop_init(&l) != .None {
+    		return
+    	}
+    	defer loop.loop_destroy(&l)
+    	client, ok := redis_store.client_create(&store, &l, context.allocator)
+    	if !ok {
+    		return
+    	}
+    	defer redis_store.client_destroy(client)
+
+    	cmd: redis_store.Command
+    	done := false
+    	if !redis_store.command_send(client, &cmd, []string{"GET", "session:42"}, on_reply, &done) {
+    		return
+    	}
+    	for !done {
+    		_ = loop.loop_run_once(&l, 10)
+    	}
+    }
+  mistakes:
+    - "Copying the Store or changing it after clients exist -> keep one Store at a fixed address and set it up first."
+    - "Freeing a Command before its callback ran -> cancel it with command_cancel or wait for the callback."
+    - "Waiting in a handler for the reply -> continue in the callback; the loop must not block."

@@ -1,6 +1,6 @@
 key: ono-login
 title: "Logins and sessions"
-brief: "You can protect routes with Basic, Bearer or JWT login, or with a session cookie, and refuse cross-site posts."
+brief: "Protect routes with Basic, Bearer or JWT login, or with a session cookie, and refuse cross-site posts."
 see:
   - ono-settings
   - ono-middleware

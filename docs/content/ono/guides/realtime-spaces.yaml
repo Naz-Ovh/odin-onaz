@@ -1,6 +1,6 @@
 key: ono-realtime-spaces
 title: "Games and shared documents"
-brief: "You can run one game or document at one path, with its own state, and update every member from one owner loop."
+brief: "Run one game or document at one path, with its own state, and update every member from one owner loop."
 see:
   - ono-realtime
   - ono-realtime-presence

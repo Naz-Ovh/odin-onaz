@@ -1,6 +1,6 @@
 key: ono-production
 title: "Run in production"
-brief: "You can set the app limits that matter, run one loop per thread, sit behind a TLS proxy, and stop cleanly."
+brief: "Set the app limits that matter, run one loop per thread, sit behind a TLS proxy, and stop cleanly."
 see:
   - ono-settings
   - ono-slow-work

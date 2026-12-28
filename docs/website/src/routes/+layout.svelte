@@ -4,6 +4,7 @@
 	import '$lib/styles/layout.css';
 	import '$lib/styles/prose.css';
 	import '$lib/styles/components.css';
+	import '$lib/styles/cards.css';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
 	import type { LayoutProps } from './$types';

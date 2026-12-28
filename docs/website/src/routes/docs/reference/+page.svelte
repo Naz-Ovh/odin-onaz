@@ -1,5 +1,6 @@
 <script lang="ts">
 	import DocsLayout from '$lib/components/DocsLayout.svelte';
+	import LinkCards from '$lib/components/LinkCards.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -20,24 +21,13 @@
 		{#if data.referencePages.length}
 			<section class="index-section">
 				<h2>Pages</h2>
-				<ul class="link-list">
-					{#each data.referencePages as page}
-						<li><a href={page.path}>{page.title}</a></li>
-					{/each}
-				</ul>
+				<LinkCards items={data.referencePages.map((page) => ({ title: page.title, href: page.path, brief: page.brief }))} />
 			</section>
 		{/if}
 
 		<section class="index-section">
 			<h2>Packages</h2>
-			<ul class="link-list">
-				{#each data.packages as pkg}
-					<li>
-						<a href={pkg.path}><code>{pkg.import}</code></a>
-						{#if pkg.brief}<span> — {pkg.brief}</span>{/if}
-					</li>
-				{/each}
-			</ul>
+			<LinkCards items={data.packages.map((pkg) => ({ title: pkg.import, href: pkg.path, brief: pkg.brief, mono: true }))} />
 		</section>
 	</article>
 </DocsLayout>

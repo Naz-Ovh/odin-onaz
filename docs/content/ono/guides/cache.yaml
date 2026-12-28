@@ -1,6 +1,6 @@
 key: ono-cache
 title: "Cache, ETag, compression"
-brief: "You can keep answers in memory, let clients revalidate with ETag, and compress answers by what the client accepts."
+brief: "Keep answers in memory, let clients revalidate with ETag, and compress answers by what the client accepts."
 see:
   - ono-settings
   - ono-protect

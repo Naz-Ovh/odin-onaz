@@ -1,6 +1,6 @@
 key: ono-realtime-users
 title: "Message one user"
-brief: "You can send one event to every open connection of one user, on a phone and a laptop at once."
+brief: "Send one event to every open connection of one user, on a phone and a laptop at once."
 see:
   - ono-realtime
   - ono-realtime-presence

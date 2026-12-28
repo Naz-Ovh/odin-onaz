@@ -2,6 +2,7 @@
 	import type { Block } from '$lib/data';
 	import CodeBlock from './CodeBlock.svelte';
 	import FileTreeBlock from './FileTreeBlock.svelte';
+	import LinkCards from './LinkCards.svelte';
 	import TabsBlock from './TabsBlock.svelte';
 
 	let { block }: { block: Block } = $props();
@@ -69,21 +70,7 @@
 	{:else if b.type === 'file_tree'}
 		<FileTreeBlock nodes={b.nodes} />
 	{:else if b.type === 'cards'}
-		<ul class="link-list">
-			{#each b.items as card}
-				{#if card.href}
-					<li>
-						<a href={card.href}>{card.title}</a>
-						{#if card.description}<span> — {card.description}</span>{/if}
-					</li>
-				{:else}
-					<li>
-						<strong>{card.title}</strong>
-						{#if card.description}<span> — {card.description}</span>{/if}
-					</li>
-				{/if}
-			{/each}
-		</ul>
+		<LinkCards items={b.items.map((card) => ({ title: card.title, href: card.href, brief: card.description }))} />
 	{:else if b.type === 'accordions'}
 		<div class="accordions">
 			{#each b.items as item}

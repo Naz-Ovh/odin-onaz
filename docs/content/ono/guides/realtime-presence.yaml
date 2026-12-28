@@ -1,6 +1,6 @@
 key: ono-realtime-presence
 title: "Show who is online"
-brief: "You can keep one member list for a topic, and tell every member who joined, changed, or left."
+brief: "Keep one member list for a topic, and tell every member who joined, changed, or left."
 see:
   - ono-realtime
   - ono-chat

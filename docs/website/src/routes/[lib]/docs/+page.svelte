@@ -1,6 +1,6 @@
 <script lang="ts">
 	import DocsLayout from '$lib/components/DocsLayout.svelte';
-	import type { MenuItem } from '$lib/data';
+	import LinkCards from '$lib/components/LinkCards.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -11,33 +11,16 @@
 	<meta name="description" content={data.menu.tagline} />
 </svelte:head>
 
-{#snippet indexItem(item: MenuItem)}
-	<li>
-		<a href={item.path}>{item.title}</a>
-		{#if item.items?.length}
-			<ul>
-				{#each item.items as child}
-					{@render indexItem(child)}
-				{/each}
-			</ul>
-		{/if}
-	</li>
-{/snippet}
-
 <DocsLayout part={data.lib} menu={data.menu} currentPath={`/${data.lib}/docs`}>
 	<article>
 		<header class="doc-header">
 			<h1>{data.menu.name} docs</h1>
 			<p class="doc-brief">{data.menu.tagline}</p>
 		</header>
-		{#each data.menu.menu as section}
+		{#each data.sections as section, index}
 			<section class="index-section">
 				<h2>{section.title}</h2>
-				<ul class="link-list">
-					{#each section.items as item}
-						{@render indexItem(item)}
-					{/each}
-				</ul>
+				<LinkCards items={section.cards} lead={index === 0 && section.cards.length > 1} />
 			</section>
 		{/each}
 	</article>

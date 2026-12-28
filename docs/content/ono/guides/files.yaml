@@ -1,6 +1,6 @@
 key: ono-files
 title: "Files: serve and save"
-brief: "You can serve a folder or one file, save uploads to disk, and take uploads in pieces."
+brief: "Serve a folder or one file, save uploads to disk, and take uploads in pieces."
 see:
   - ono-settings
   - ono-protect

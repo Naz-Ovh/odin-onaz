@@ -1,6 +1,6 @@
 key: ono-websocket
 title: "WebSocket routes"
-brief: "You can open a WebSocket route, send and receive messages, broadcast to rooms, and set the limits."
+brief: "Open a WebSocket route, send and receive messages, broadcast to rooms, and set the limits."
 see:
   - ono-realtime
   - ono-realtime-users

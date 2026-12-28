@@ -4,5 +4,7 @@ description: "Embedded HTTP serving with trie routing and middleware, zero-refle
 packages:
   - "onaz:ono"
   - "onaz:ono/middleware"
+  - "onaz:ono/realtime"
+  - "onaz:ono/middleware/redis_store"
   - "onaz:valo"
   - "onaz:ratelimit"

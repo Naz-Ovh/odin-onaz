@@ -1,6 +1,6 @@
 key: ono-slow-work
 title: "Slow work: late answers"
-brief: "You can keep a loop free while work waits: answer later, run on a pool thread, and stop work that is too late."
+brief: "Keep a loop free while work waits: answer later, run on a pool thread, and stop work that is too late."
 see:
   - ono-streaming
   - ono-settings

@@ -1,6 +1,6 @@
 key: ono-streaming
 title: "Streaming answers"
-brief: "You can send an answer in pieces, send server-sent events, and keep a stream open for later events."
+brief: "Send an answer in pieces, send server-sent events, and keep a stream open for later events."
 see:
   - ono-slow-work
   - ono-live-prices

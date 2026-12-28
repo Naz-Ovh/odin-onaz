@@ -1,6 +1,6 @@
 key: ono-proxy
 title: "Reverse proxy"
-brief: "You can pass requests to another HTTP server on the same loop, with kept connections and streamed answers."
+brief: "Pass requests to another HTTP server on the same loop, with kept connections and streamed answers."
 see:
   - ono-settings
   - ono-production

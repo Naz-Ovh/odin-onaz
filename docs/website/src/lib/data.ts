@@ -29,6 +29,14 @@ export interface MenuItem {
 	items: MenuItem[];
 }
 
+// LinkCard is one entry of a card list; without href it is plain text, mono shows an import path.
+export interface LinkCard {
+	title: string;
+	href?: string;
+	brief?: string;
+	mono?: boolean;
+}
+
 export interface MenuSection {
 	title: string;
 	items: MenuItem[];

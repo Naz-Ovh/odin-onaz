@@ -1,6 +1,6 @@
 key: ono-openapi
 title: "OpenAPI document"
-brief: "You can describe routes with the same rules the handler checks, and serve the OpenAPI document at a path."
+brief: "Describe routes with the same rules the handler checks, and serve the OpenAPI document at a path."
 see:
   - ono-json-api
   - ono-login

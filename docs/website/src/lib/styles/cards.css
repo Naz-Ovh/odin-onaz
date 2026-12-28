@@ -1,0 +1,103 @@
+/* ---------- Link cards: index pages and card blocks ---------- */
+
+.link-cards {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	max-width: 860px;
+}
+
+.link-cards li {
+	display: flex;
+	min-width: 0;
+}
+
+.link-cards .lead {
+	grid-column: 1 / -1;
+}
+
+.link-card {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	padding: 14px 16px;
+	color: var(--text);
+	background: var(--raised);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	text-decoration: none;
+	transition:
+		border-color 120ms ease,
+		background-color 120ms ease;
+}
+
+.link-card-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 15px;
+	font-weight: 620;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
+.link-card-title.mono {
+	font-family: var(--font-mono);
+	font-size: 13.5px;
+	font-weight: 600;
+}
+
+.link-card-title svg {
+	flex: none;
+	color: var(--muted);
+	transition: color 120ms ease;
+}
+
+.link-card-brief {
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 1.55;
+}
+
+a.link-card,
+.prose a.link-card {
+	color: var(--text);
+}
+
+a.link-card:hover {
+	border-color: var(--accent);
+	background: var(--code-bg);
+}
+
+a.link-card:hover svg {
+	color: var(--accent);
+}
+
+.lead .link-card {
+	padding: 18px 20px;
+	background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+	border-color: color-mix(in srgb, var(--accent) 35%, var(--bg));
+}
+
+.lead .link-card-title {
+	font-size: 18px;
+}
+
+.lead .link-card-title svg {
+	color: var(--accent);
+}
+
+.lead a.link-card:hover {
+	background: color-mix(in srgb, var(--accent) 11%, var(--bg));
+	border-color: var(--accent);
+}
+
+@media (max-width: 639px) {
+	.link-cards {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

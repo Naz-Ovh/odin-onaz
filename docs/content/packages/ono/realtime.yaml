@@ -1,0 +1,63 @@
+import: "onaz:ono/realtime"
+name: "realtime"
+path: "lib/ono/realtime"
+brief: "Typed WebSocket events, topics with history, messages to one user, presence, and spaces with their own state."
+details: >-
+  Browser and server exchange small JSON messages with an event name. A
+  handler gets the decoded value. A topic sends one event to every
+  subscriber on all loops and can keep history for a client that comes back.
+  A space is one game or document with its own state; one loop owns it, so
+  its handlers need no lock.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:ono", "onaz:encoding/njson"]
+guide: "ono-realtime"
+ai:
+  purpose: "Typed events, questions with answers, topics, users, presence and spaces over the WebSocket routes of onaz:ono."
+  use_when: "A chat, live prices, notifications, a shared document or a multiplayer game needs messages in both directions."
+  not_when: "Not for raw frames or your own protocol; use ono.ws. For events in one direction only, server-sent events of onaz:ono are enough."
+  memory: "A decoded value is valid during the handler call; clone what you keep. A sent value is encoded in the call and nothing of it is kept."
+  errors: "A wrong route, topic or space setting stops start and listen; ono.app_error gives the text. publish returns false for an empty name or a refused loop queue. join returns a Join_Result."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ono"
+    import "onaz:ono/realtime"
+
+    State :: struct {}
+    Conn :: struct {}
+
+    Chat :: struct {
+    	text: string,
+    }
+
+    opened :: proc(ws: ^ono.Ws(State)) {
+    	result := realtime.join(ws, "room/1")
+    	if result == .Full || result == .Unavailable {
+    		ono.ws_close(ws, 1013, "try again later")
+    	}
+    }
+
+    on_chat :: proc(ws: ^ono.Ws(State), m: Chat) {
+    	_ = realtime.publish(ws, "room/1", "chat", m)
+    }
+
+    main :: proc() {
+    	app := ono.app_init(State, State{})
+    	defer ono.app_destroy(&app)
+    	realtime.topic(&app, "room/*", realtime.Topic{history = 100})
+    	realtime.events(&app, "/live", realtime.Events(State) {
+    		open = opened,
+    		on = {realtime.on("chat", on_chat)},
+    	}, ono.Ws_Options{})
+    	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+    		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+    	}
+    }
+  mistakes:
+    - "Keeping a decoded string after the handler returns -> clone it into memory you own."
+    - "Locking the state of a space -> only its owner loop runs the handlers; use space_call from another thread."
+    - "Registering topics or routes after start -> register them before start or listen."

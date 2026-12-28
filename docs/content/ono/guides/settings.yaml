@@ -1,6 +1,6 @@
 key: ono-settings
 title: "Built-in middleware settings"
-brief: "You can pick a built-in middleware, set the fields most people change, and put the chain in a safe order."
+brief: "Pick a built-in middleware, set the fields most people change, and put the chain in a safe order."
 see:
   - ono-middleware
   - ono-login
