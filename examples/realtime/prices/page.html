@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prices</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--fg:#17202a;--muted:#667;--line:#d8dde3}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#12161c;--fg:#e7edf4;--muted:#93a3b5;--line:#2b3442}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:480px;margin:0 auto;padding:1rem}
+h1{font-size:1.2rem}
+p{color:var(--muted)}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:.6rem;overflow:hidden}
+th,td{padding:.6rem .9rem;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+td.price{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Prices</h1>
+<p id="status">Connecting…</p>
+<table>
+<thead><tr><th>Symbol</th><th style="text-align:right">Price</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</main>
+<script>
+const SYMS = ["AAPL", "MSFT", "GOOG", "AMZN"];
+const rowsEl = document.getElementById("rows");
+const statusEl = document.getElementById("status");
+const priceCells = {};
+for (const sym of SYMS) {
+  const tr = document.createElement("tr");
+  const tdSym = document.createElement("td");
+  tdSym.textContent = sym;
+  const tdPrice = document.createElement("td");
+  tdPrice.className = "price";
+  tdPrice.textContent = "—";
+  tr.append(tdSym, tdPrice);
+  rowsEl.appendChild(tr);
+  priceCells[sym] = tdPrice;
+}
+let ws = null, delay = 1000, generation = 0;
+const seqByTopic = {};
+function applyPrice(sym, cents) {
+  if (priceCells[sym]) priceCells[sym].textContent = "$" + (cents / 100).toFixed(2);
+}
+function clearPrices() {
+  for (const sym of SYMS) priceCells[sym].textContent = "—";
+}
+function onMessage(ev) {
+  let m;
+  try { m = JSON.parse(ev.data); } catch { return; }
+  if (m.event === "reset") {
+    seqByTopic[m.topic] = m.seq;
+    clearPrices(); // The newest price of the topic follows.
+    return;
+  }
+  if (m.event === "missed") { seqByTopic[m.topic] = m.seq; return; }
+  if (m.event === "tick" && m.data && m.topic) {
+    seqByTopic[m.topic] = m.seq;
+    applyPrice(m.topic.split("/")[1], m.data.cents);
+  }
+}
+function connect() {
+  const my = ++generation;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(proto + "://" + location.host + "/live");
+  ws.onopen = () => {
+    if (my !== generation) return;
+    delay = 1000;
+    statusEl.textContent = "Live";
+    for (const sym of SYMS) {
+      const topic = "prices/" + sym;
+      ws.send(JSON.stringify({event: "join", data: {topic: topic, since: seqByTopic[topic] || 0}}));
+    }
+  };
+  ws.onmessage = onMessage;
+  ws.onclose = () => {
+    if (my !== generation) return;
+    statusEl.textContent = "Reconnecting…";
+    setTimeout(() => { if (my === generation) connect(); }, delay);
+    delay = Math.min(delay * 2, 30000);
+  };
+}
+connect();
+</script>
+</body>
+</html>

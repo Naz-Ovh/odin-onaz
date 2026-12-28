@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--fg:#17202a;--muted:#667;--line:#d8dde3;--accent:#2563eb;--world:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#12161c;--fg:#e7edf4;--muted:#93a3b5;--line:#2b3442;--world:#161c26}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:.8rem 1rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+h1{font-size:1.1rem;margin:0 .4rem 0 0}
+input,button{font:inherit;padding:.35rem .6rem;border-radius:.5rem;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
+#status{color:var(--muted)}
+.wrap{padding:0 1rem 1rem}
+canvas{display:block;max-width:100%;height:auto;background:var(--world);border:1px solid var(--line);border-radius:.6rem}
+p.hint{color:var(--muted);margin:.5rem 0 0}
+</style>
+</head>
+<body>
+<header>
+<h1>Game</h1>
+<label>Room <input id="room" size="10"></label>
+<button id="go" type="button">Join</button>
+<span id="status"></span>
+</header>
+<div class="wrap">
+<canvas id="world" width="640" height="400"></canvas>
+<p class="hint">Arrow keys or WASD move your dot. The server owns the position and speed.</p>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const roomEl = document.getElementById("room");
+roomEl.value = q.get("room") || "main";
+const cv = document.getElementById("world"), ctx = cv.getContext("2d");
+const statusEl = document.getElementById("status");
+let ws = null, delay = 1000, generation = 0, own = 0;
+const dots = new Map(); // id -> {fx, fy, x, y, at}
+const held = new Set();
+function currentDir() {
+  const l = held.has("ArrowLeft") || held.has("KeyA"), r = held.has("ArrowRight") || held.has("KeyD");
+  const u = held.has("ArrowUp") || held.has("KeyW"), d = held.has("ArrowDown") || held.has("KeyS");
+  return {dx: (r ? 1 : 0) - (l ? 1 : 0), dy: (d ? 1 : 0) - (u ? 1 : 0)};
+}
+let sentDir = {dx: 0, dy: 0};
+function sendDir() {
+  const d = currentDir();
+  if (d.dx === sentDir.dx && d.dy === sentDir.dy) return;
+  sentDir = d;
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({event: "move", data: d}));
+}
+addEventListener("keydown", (e) => { if (e.code.startsWith("Arrow")) e.preventDefault(); held.add(e.code); sendDir(); });
+addEventListener("keyup", (e) => { held.delete(e.code); sendDir(); });
+addEventListener("blur", () => { held.clear(); sendDir(); });
+function onPlayers(data) {
+  const now = performance.now();
+  if (data.you) {
+    own = data.you;
+    dots.clear();
+    statusEl.textContent = "you are dot " + own;
+  }
+  for (const p of data.players || []) {
+    const old = dots.get(p.id);
+    let fx = p.x, fy = p.y;
+    if (old) {
+      const t = Math.min(1, (now - old.at) / 50);
+      fx = old.fx + (old.x - old.fx) * t;
+      fy = old.fy + (old.y - old.fy) * t;
+    }
+    dots.set(p.id, {fx: fx, fy: fy, x: p.x, y: p.y, at: now});
+  }
+}
+function draw() {
+  const now = performance.now();
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  ctx.fillStyle = dark ? "#161c26" : "#ffffff";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.textAlign = "center";
+  ctx.font = "12px system-ui, sans-serif";
+  for (const [id, d] of dots) {
+    const t = Math.min(1, (now - d.at) / 50);
+    const x = d.fx + (d.x - d.fx) * t, y = d.fy + (d.y - d.fy) * t;
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = id === own ? "#22c55e" : "#3b82f6";
+    ctx.fill();
+    ctx.fillStyle = dark ? "#e7edf4" : "#17202a";
+    ctx.fillText(String(id), x, y - 14);
+  }
+  requestAnimationFrame(draw);
+}
+function connect() {
+  const my = ++generation;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(proto + "://" + location.host + "/game/" + encodeURIComponent(roomEl.value));
+  ws.onopen = () => {
+    if (my !== generation) return;
+    delay = 1000;
+    statusEl.textContent = "connected";
+    sentDir = {dx: 9, dy: 9}; // Force a fresh direction send below.
+    sendDir();
+  };
+  ws.onmessage = (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.event === "players" && m.data) onPlayers(m.data);
+  };
+  ws.onclose = () => {
+    if (my !== generation) return;
+    own = 0;
+    dots.clear();
+    statusEl.textContent = "reconnecting…";
+    setTimeout(() => { if (my === generation) connect(); }, delay);
+    delay = Math.min(delay * 2, 30000);
+  };
+}
+document.getElementById("go").onclick = () => {
+  location.search = "?room=" + encodeURIComponent(roomEl.value);
+};
+connect();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

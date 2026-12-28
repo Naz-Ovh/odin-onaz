@@ -194,6 +194,18 @@ blocks:
       tick positions. Use `.Close` when a missed message breaks the
       state, as with document edits. Then the member reconnects, and
       `open` must send the whole state again.
+  - p: >-
+      One message may be skippable whatever the route says: pass `true` as
+      the last argument of `space_send_all`, `space_send` or the `_bytes`
+      forms. A slow member then misses just that message, and nobody
+      closes, also when a loop queue refuses it. A whiteboard is the
+      case: keep the default `.Close` for segments, and send cursors
+      skippable.
+  - code:
+      lang: odin
+      title: "Skippable cursors on a Close whiteboard"
+      code: |
+        _ = realtime.space_send_all_bytes(sp, cursor, m.id, true)
   - h2: "Save and load outside the loop"
   - p: >-
       `start` and `stop` run on the owner loop. A file read there

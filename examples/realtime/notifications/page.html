@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notifications</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--fg:#17202a;--muted:#667;--line:#d8dde3;--accent:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#12161c;--fg:#e7edf4;--muted:#93a3b5;--line:#2b3442;--accent:#3b82f6}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:560px;margin:0 auto;padding:1rem;display:grid;gap:.8rem}
+h1{font-size:1.2rem;margin:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:.6rem;padding:.9rem;display:grid;gap:.6rem}
+label{display:grid;gap:.3rem;color:var(--muted)}
+input,button{font:inherit;padding:.45rem .7rem;border-radius:.5rem;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
+#status{color:var(--muted)}
+.note{padding:.35rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.note:last-child{border-bottom:0}
+.sys{color:var(--muted);font-style:italic}
+</style>
+</head>
+<body>
+<main>
+<h1>Notifications</h1>
+<div class="card">
+<label>Name <input id="name" autocomplete="off" placeholder="alice"></label>
+<button id="login" type="button">Log in</button>
+<span id="status">Not logged in.</span>
+</div>
+<div class="card">
+<label>Note to me <input id="text" autocomplete="off" placeholder="hello"></label>
+<button id="send" type="button">Send by HTTP POST</button>
+<p>Open this page in a second tab with the same name: both tabs get every note.</p>
+</div>
+<section class="card" id="notes"></section>
+</main>
+<script>
+const nameEl = document.getElementById("name");
+const textEl = document.getElementById("text");
+const statusEl = document.getElementById("status");
+const notesEl = document.getElementById("notes");
+let ws = null, delay = 1000, generation = 0, name = "";
+function addLine(text, cls) {
+  const div = document.createElement("div");
+  div.className = "note" + (cls ? " " + cls : "");
+  div.textContent = text;
+  notesEl.appendChild(div);
+  while (notesEl.children.length > 100) notesEl.firstChild.remove();
+}
+function sendLogin() {
+  if (ws && ws.readyState === 1 && name) ws.send(JSON.stringify({event: "login", data: {name: name}}));
+}
+function connect() {
+  const my = ++generation;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(proto + "://" + location.host + "/live");
+  ws.onopen = () => {
+    if (my !== generation) return;
+    delay = 1000;
+    statusEl.textContent = "Connected.";
+    sendLogin(); // Re-login after a reconnect.
+  };
+  ws.onmessage = (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.event === "welcome") statusEl.textContent = "Logged in as " + m.data.name + ".";
+    else if (m.event === "note") addLine(m.data.text);
+    else if (m.event === "error" && m.data) addLine(m.data.text, "sys");
+    else if (m.event === "error" && m.error) addLine(m.error.code + ": " + m.error.message, "sys");
+  };
+  ws.onclose = () => {
+    if (my !== generation) return;
+    statusEl.textContent = "Reconnecting…";
+    setTimeout(() => { if (my === generation) connect(); }, delay);
+    delay = Math.min(delay * 2, 30000);
+  };
+}
+document.getElementById("login").onclick = () => {
+  name = nameEl.value;
+  if (!ws || ws.readyState > 1) connect();
+  else sendLogin();
+};
+document.getElementById("send").onclick = () => {
+  if (!name) { statusEl.textContent = "Log in first."; return; }
+  fetch("/notify", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({user: name, text: textEl.value}),
+  }).then((r) => {
+    statusEl.textContent = r.ok ? "Sent." : "Send failed (" + r.status + ").";
+  }).catch(() => { statusEl.textContent = "Send failed."; });
+};
+connect();
+</script>
+</body>
+</html>

@@ -40,6 +40,47 @@ Ws_App :: struct {
 	publish_refusals:    u64, // Atomic count of loop queue refusals during publish.
 }
 
+// ws_state returns the WebSocket state that belongs to from: the app, a handler connection
+// or an HTTP handler context all name the same tree state, so one proc body serves all three.
+// Fails: nil for a nil app, context or connection, or an app with no WebSocket state yet.
+// Memory: the state belongs to the app; threads still use it only through the usual locked or
+// atomic accessors of each caller. Thread: any thread reading a live app, connection or context.
+// Use: state := ono.ws_state(from)
+ws_state :: proc{ws_state_app, ws_state_ctx, ws_state_ws}
+
+// ws_state_app is the app form of ws_state.
+@(private)
+ws_state_app :: proc(app: ^App($S)) -> ^Ws_App {
+	root := app_root(app)
+	if root == nil {
+		return nil
+	}
+	return root._ws
+}
+
+// ws_state_ctx is the HTTP handler form of ws_state.
+@(private)
+ws_state_ctx :: proc(c: ^Ctx($S)) -> ^Ws_App {
+	if c == nil {
+		return nil
+	}
+	root := app_root(c._root)
+	if root == nil {
+		return nil
+	}
+	return root._ws
+}
+
+// ws_state_ws is the connection form of ws_state; a closing connection still names its state,
+// so publishing from a close handler works. The state is valid while the handler runs.
+@(private)
+ws_state_ws :: proc(ws: ^Ws($S)) -> ^Ws_App {
+	if ws == nil || ws._loop == nil {
+		return nil
+	}
+	return ws._loop.app
+}
+
 // ws_app_ensure returns the state of root, making it on first use.
 @(private)
 ws_app_ensure :: proc(root: ^App($S)) -> ^Ws_App {

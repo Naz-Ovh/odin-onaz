@@ -44,16 +44,17 @@ ws_space_call_run :: proc(_l: ^Ws_Loop, call: ^Ws_Space_Call) {
 	ws_space_call_free(call)
 }
 
-// ws_space_call queues run for the space at path, on its owner loop.
+// ws_space_call queues run for the space at path, on its owner loop. The first argument may
+// be the app, a connection of a handler, or the context of an HTTP handler.
 // Fails: false without calling run when no such space lives at path, or its queue refuses the job.
 // Memory: run is called exactly once after a true return, with a nil live value if the space ended first.
 // Thread: any thread. Use: realtime.space_call wraps this proc.
-ws_space_call :: proc(app: ^App($S), path: string, run: rawptr, data: rawptr) -> bool {
-	root := app_root(app)
-	if root == nil || root._ws == nil || run == nil || len(path) == 0 {
+ws_space_call :: proc(from: $P, path: string, run: rawptr, data: rawptr) -> bool {
+	state := ws_state(from)
+	if state == nil || run == nil || len(path) == 0 {
 		return false
 	}
-	sp := ws_space_registry_lookup(root._ws, path)
+	sp := ws_space_registry_lookup(state, path)
 	if sp == nil {
 		return false
 	}

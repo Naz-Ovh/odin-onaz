@@ -69,6 +69,7 @@ Ws_Topic_Slow :: enum u8 {
 // Ws_Topic_Rule is the rule of one topic pattern. Zero fields take the defaults in their trailing comments.
 Ws_Topic_Rule :: struct {
 	history:         int, // Messages kept per topic. 0 keeps none.
+	recent:          int, // Newest kept messages a join without since (or after a reset) gets first. 0 = none.
 	history_bytes:   int, // Bytes of kept messages per topic. 0 = 64 KiB.
 	history_seconds: int, // Age limit of kept messages, in seconds. 0 is no limit.
 	slow:            Ws_Topic_Slow, // .Close (0) by default.
@@ -306,6 +307,9 @@ ws_topic_pattern_problem :: proc(pattern: string, rule: Ws_Topic_Rule) -> string
 	if rule.history < 0 || rule.history > WS_TOPIC_HISTORY_LIMIT {
 		return "history is out of range"
 	}
+	if rule.recent < 0 || rule.recent > rule.history {
+		return "recent is out of range"
+	}
 	if rule.history_bytes < 0 || rule.history_bytes > WS_TOPIC_HISTORY_BYTES_LIMIT {
 		return "history_bytes is out of range"
 	}
@@ -440,17 +444,18 @@ ws_topic_holder_done :: proc(info: ^Ws_Topic_Info) {
 	sync.mutex_unlock(&info.state.topics_mu)
 }
 
-// ws_topic_publish publishes one ruled message to topic on all loops.
+// ws_topic_publish publishes one ruled message to topic on all loops. The first argument may be
+// the app, a connection of a handler, or the context of an HTTP handler; all three name the same tree.
 // Fails: .Ruled_Failed when a loop refused or the message could not be made; .Not_Ruled when the topic is not ruled.
 // Thread: any thread. The encoder runs under the topic lock, so sequence assignment, history and
 // the queueing of the per-loop jobs agree in sequence order.
-// Use: ono.ws_topic_publish(&app, "prices/AAPL", "AAPL", encode, data)
-ws_topic_publish :: proc(app: ^App($S), topic: string, key: string, encode: Ws_Topic_Encode, data: rawptr) -> Ws_Topic_Publish_Result {
-	root := app_root(app)
-	if root == nil || root._ws == nil {
+// Use: ono.ws_topic_publish(&app, "prices/AAPL", "AAPL", encode, data) or ono.ws_topic_publish(ws, ...)
+ws_topic_publish :: proc(from: $P, topic: string, key: string, encode: Ws_Topic_Encode, data: rawptr) -> Ws_Topic_Publish_Result {
+	state := ws_state(from)
+	if state == nil {
 		return .Not_Ruled
 	}
-	tree := ws_topic_tree_of(root._ws)
+	tree := ws_topic_tree_of(state)
 	if sync.atomic_load_explicit(&tree.topic_patterns_n, .Relaxed) == 0 {
 		return .Not_Ruled
 	}

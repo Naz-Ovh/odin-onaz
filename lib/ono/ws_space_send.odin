@@ -73,12 +73,12 @@ ws_space_part_walk_next :: #force_inline proc(part: ^Ws_Space_Part) -> ^Ws_Space
 
 // ws_space_deliver_one sends one frame to the one named member.
 @(private)
-ws_space_deliver_one :: proc(m: ^Ws_Space_Member, frame: ^Ws_Frame_Data, before: u64) {
+ws_space_deliver_one :: proc(m: ^Ws_Space_Member, frame: ^Ws_Frame_Data, before: u64, skippable: bool) {
 	id := ws_space_member_id_load(m)
 	if id == 0 || id >= before {
 		return
 	}
-	if ws_space_try_send(m, frame) == .Full && m.space.route.slow == .Close {
+	if ws_space_try_send(m, frame) == .Full && !skippable && m.space.route.slow == .Close {
 		ws_space_end_conn(m, 1013, "slow reader")
 	}
 }
@@ -111,6 +111,9 @@ ws_space_deliver_chain :: proc(m: ^Ws_Space_Member, buf: [dynamic]u64, head: i32
 		}
 		sent += 1
 		result := ws_space_try_send(m, rec.frame)
+		if result == .Full && rec.skippable {
+			continue // A skippable message is missed, not retried and never closes the member.
+		}
 		if result == .Full && slow == .Close {
 			ws_space_end_conn(m, 1013, "slow reader")
 		}
@@ -187,7 +190,7 @@ ws_space_close_part_told :: proc(sp: ^Ws_Space, part: ^Ws_Space_Part) {
 
 // ws_space_send_all_t shares data with every part; owner loop only, sp valid in a callback.
 @(private)
-ws_space_send_all_t :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except_id: u64) -> bool {
+ws_space_send_all_t :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except_id: u64, skippable: bool) -> bool {
 	if ws_current_loop != sp.owner || ws_space_ended_t(sp) {
 		return false
 	}
@@ -200,10 +203,10 @@ ws_space_send_all_t :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except_id:
 	accepted := false
 	refused := false
 	for part in sp.parts {
-		rec := Ws_Space_Record{kind = .Send_All, space = sp, part = part, frame = frame, before = before, except = except_id}
+		rec := Ws_Space_Record{kind = .Send_All, space = sp, part = part, frame = frame, before = before, except = except_id, skippable = skippable}
 		if ws_space_append_record(part.loop, rec, nil, false) {
 			accepted = true
-		} else {
+		} else if !skippable {
 			refused = true
 			if sp.route.slow == .Close {
 				ws_space_close_part_told(sp, part)
@@ -215,7 +218,7 @@ ws_space_send_all_t :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except_id:
 
 // ws_space_send_one_t shares data with the one named member; owner loop only.
 @(private)
-ws_space_send_one_t :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8) -> bool {
+ws_space_send_one_t :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8, skippable: bool) -> bool {
 	if ws_current_loop != sp.owner || ws_space_ended_t(sp) {
 		return false
 	}
@@ -225,29 +228,29 @@ ws_space_send_one_t :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, d
 	}
 	defer ws_frame_release(frame)
 	before := sp.next_id
-	rec := Ws_Space_Record{kind = .Send_One, space = sp, member = m, frame = frame, before = before}
+	rec := Ws_Space_Record{kind = .Send_One, space = sp, member = m, frame = frame, before = before, skippable = skippable}
 	if ws_space_append_record(m.loop, rec, nil, false) {
 		return true
 	}
-	if sp.route.slow == .Close {
+	if !skippable && sp.route.slow == .Close {
 		_ = ws_space_close_member(sp, m, 1013, "slow reader")
 	}
 	return false
 }
 
 // Internal: shares one message with every member except the skipped id, through realtime.space_send_all.
-// Thread: owner loop only. Use: realtime.space_send_all(sp, event, value, except_id)
-ws_space_send_all_data :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except: u64) -> bool {
-	return ws_space_send_all_t(sp, kind, data, except)
+// Thread: owner loop only. Use: realtime.space_send_all(sp, event, value, except_id, skippable)
+ws_space_send_all_data :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except: u64, skippable := false) -> bool {
+	return ws_space_send_all_t(sp, kind, data, except, skippable)
 }
 
 // Internal: shares one message with one member, through realtime.space_send.
-// Thread: owner loop only. Use: realtime.space_send(sp, m, event, value)
-ws_space_send_one_data :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8) -> bool {
+// Thread: owner loop only. Use: realtime.space_send(sp, m, event, value, skippable)
+ws_space_send_one_data :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8, skippable := false) -> bool {
 	if m.space != sp || ws_space_member_id_load(m) == 0 {
 		return false
 	}
-	return ws_space_send_one_t(sp, m, kind, data)
+	return ws_space_send_one_t(sp, m, kind, data, skippable)
 }
 
 // Internal: shares one message with the member itself, for realtime error frames.

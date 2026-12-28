@@ -38,15 +38,16 @@ user :: proc(ws: ^ono.Ws($S)) -> string {
 }
 
 // publish_user sends one event with data to every connection of user_id on all loops.
-// The envelope is encoded once and shared by all receiving connections.
+// The envelope is encoded once and shared by all receiving connections. The first argument
+// may be the app, a connection of a handler, or the context of an HTTP handler.
 // Fails: false when nobody is connected as user_id or a loop refused the job. It never waits.
 // Memory: value is encoded in this call; nothing of it is kept. Thread: any thread.
-// Use: if !realtime.publish_user(&app, "alice", "note", n) { ... }
-publish_user :: proc(app: ^ono.App($S), user_id, event: string, value: $T) -> bool {
-	if app == nil || len(user_id) == 0 || len(user_id) > USER_ID_MAX_BYTES || len(event) == 0 {
+// Use: if !realtime.publish_user(&app, "alice", "note", n) { ... } or realtime.publish_user(ws, ...)
+publish_user :: proc(from: $P, user_id, event: string, value: $T) -> bool {
+	if len(user_id) == 0 || len(user_id) > USER_ID_MAX_BYTES || len(event) == 0 {
 		return false
 	}
-	if ono.ws_user_count(app, user_id) == 0 {
+	if ono.ws_user_count(from, user_id) == 0 {
 		return false
 	}
 	env := Event_Data(T){event = event, data = value}
@@ -55,12 +56,13 @@ publish_user :: proc(app: ^ono.App($S), user_id, event: string, value: $T) -> bo
 		return false
 	}
 	defer delete(data, context.allocator)
-	return ono.ws_user_publish(app, user_id, .Text, data)
+	return ono.ws_user_publish(from, user_id, .Text, data)
 }
 
-// online returns how many connections of user_id are open now.
+// online returns how many connections of user_id are open now. The first argument may be
+// the app, a connection of a handler, or the context of an HTTP handler.
 // Thread: any thread. It allocates nothing and reads zero for a user nobody holds.
 // Use: n := realtime.online(&app, "alice")
-online :: proc(app: ^ono.App($S), user_id: string) -> int {
-	return ono.ws_user_count(app, user_id)
+online :: proc(from: $P, user_id: string) -> int {
+	return ono.ws_user_count(from, user_id)
 }

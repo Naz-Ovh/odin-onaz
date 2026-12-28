@@ -28,6 +28,7 @@ Ws_Space_Record :: struct {
 	before:   u64, // next_id at send time; members with this id or higher skip the record.
 	except:   u64, // Send_All only: the one member to skip, 0 for none.
 	pend_next: i32, // Send_All only during a batch run: next pending record offset + 1 in words, 0 for none.
+	skippable: bool, // Send_All/Send_One only: a slow member misses this message instead of the slow rule.
 	space:    ^Ws_Space,
 	member:   ^Ws_Space_Member,
 	part:     ^Ws_Space_Part,

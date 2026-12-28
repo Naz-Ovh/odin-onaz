@@ -27,6 +27,7 @@ Slow :: enum u8 {
 // Topic configures one topic pattern. A zero field takes the default in its trailing comment.
 Topic :: struct {
 	history:         int, // Messages kept per topic. 0 keeps none.
+	recent:          int, // Newest kept messages a join without since (or after a reset) gets first. 0 = none.
 	history_bytes:   int, // Bytes of kept messages per topic. 0 = 64 KiB.
 	history_seconds: int, // Age limit of kept messages, in seconds. 0 is no limit.
 	slow:            Slow, // .Close (0) by default.
@@ -71,6 +72,7 @@ Topic_Encode_Ctx :: struct {
 topic_rule :: #force_inline proc(cfg: Topic) -> ono.Ws_Topic_Rule {
 	return ono.Ws_Topic_Rule{
 		history         = cfg.history,
+		recent          = cfg.recent,
 		history_bytes   = cfg.history_bytes,
 		history_seconds = cfg.history_seconds,
 		slow            = ono.Ws_Topic_Slow(cfg.slow),
@@ -97,7 +99,8 @@ topic :: proc(app: ^ono.App($S), pattern: string, cfg: Topic) {
 	}
 }
 
-// join adds ws to topic on its loop. since is the last sequence the client kept, or nil for live only.
+// join adds ws to topic on its loop. since is the last sequence the client kept, or nil for live only
+// plus the newest kept messages of the topic rule (recent; after a reset the same recent messages follow).
 // Thread: loop thread of ws. Use: result := realtime.join(ws, "room/7", since)
 join :: proc(ws: ^ono.Ws($S), name: string, since: Maybe(u64) = nil) -> Join_Result {
 	result := ono.ws_topic_join(ws, name, since)
@@ -125,13 +128,14 @@ leave :: proc(ws: ^ono.Ws($S), name: string) -> bool {
 }
 
 // publish sends one event with data to every subscriber of topic on all loops. The envelope is encoded once.
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
 // On a ruled topic the message also carries its sequence, and key picks the newest slot of a slow
 // member under the Newest rule. Without a pattern it behaves like the plain publish of ono.
-// Fails: false for a nil app, an empty name or event, an over-long key, or a refused loop queue.
-// Memory: value is encoded in this call; nothing of it is kept. Thread: any thread.
-// Use: realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL")
-publish :: proc(app: ^ono.App($S), name, event: string, value: $T, key := "") -> bool {
-	if app == nil || len(name) == 0 || len(event) == 0 || len(key) > TOPIC_MAX_KEY_BYTES {
+// Fails: false for a nil first argument, an empty name or event, an over-long key, or a refused loop queue.
+// Memory: value is encoded in this call; nothing of it is kept. Thread: any thread, also in open and close handlers.
+// Use: realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL") or realtime.publish(ws, "room/7", "chat", v)
+publish :: proc(from: $P, name, event: string, value: $T, key := "") -> bool {
+	if len(name) == 0 || len(event) == 0 || len(key) > TOPIC_MAX_KEY_BYTES {
 		return false
 	}
 	v := value
@@ -146,11 +150,9 @@ publish :: proc(app: ^ono.App($S), name, event: string, value: $T, key := "") ->
 		bytes, err := njson.marshal(env, njson.MARSHAL_DEFAULT, alloc)
 		return bytes, err == .None
 	}
-	result := ono.ws_topic_publish(app, name, key, encode, rawptr(&ctx))
-	switch result {
+	switch ono.ws_topic_publish(from, name, key, encode, rawptr(&ctx)) {
 	case .Not_Ruled:
-		env := Event_Data(T){event = event, data = value}
-		return ono.ws_publish_json(app, name, env)
+		return ono.ws_publish_json(from, name, Event_Data(T){event = event, data = value})
 	case .Ruled_Ok:
 		return true
 	case .Ruled_Failed:

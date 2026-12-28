@@ -23,7 +23,7 @@ symbols:
   set_me:
     trap:
       wrong: "realtime.set_me(ws, \"room/general\", Pos{x, y}) on every mouse move"
-      right: "realtime.publish(app, \"room/general\", \"pos\", p, realtime.user(ws)) with slow = .Newest"
+      right: "realtime.publish(ws, \"room/general\", \"pos\", p, realtime.user(ws)) with slow = .Newest"
       why: "Each flush sends every changed member in full to every member. A keyed publish keeps only the newest position of each sender."
   space_send_all:
     trap:

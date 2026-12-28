@@ -142,12 +142,12 @@ ws_room_pick :: proc(first, second, fallback: int) -> int {
 }
 
 // ws_room_count returns the number of members of topic on all loops of the app and its mounts.
-ws_room_count :: proc(app: ^App($S), topic: string) -> int {
-	root := app_root(app)
-	if root == nil || root._ws == nil {
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
+ws_room_count :: proc(from: $P, topic: string) -> int {
+	state := ws_state(from)
+	if state == nil {
 		return 0
 	}
-	state := root._ws
 	total := ws_room_members(state, topic)
 	for other in state.all {
 		if other != state {
@@ -158,12 +158,12 @@ ws_room_count :: proc(app: ^App($S), topic: string) -> int {
 }
 
 // ws_publish_json marshals value with njson and publishes it to topic on all loops, joining the room history when topic is a room; a loop with a full queue refuses and its members miss it, counted only by ws_publish_refusals.
-ws_publish_json :: proc(app: ^App($S), topic: string, value: $T) -> bool {
-	root := app_root(app)
-	if root == nil || root._ws == nil {
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
+ws_publish_json :: proc(from: $P, topic: string, value: $T) -> bool {
+	state := ws_state(from)
+	if state == nil {
 		return false
 	}
-	state := root._ws
 	data, err := njson.marshal(value, njson.MARSHAL_DEFAULT, state.allocator)
 	if err != .None {
 		return false

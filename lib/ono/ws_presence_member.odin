@@ -289,15 +289,16 @@ ws_presence_member_drain :: proc(member: ^Ws_Topic_Member) {
 }
 
 // ws_presence_members returns the members of a presence topic in id order, over all loops.
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
 // Fails: nil for a topic without presence, an unknown topic, or out of memory.
 // Memory: the slice and its texts belong to allocator; the caller frees them with the same allocator.
 // Thread: any thread. Use: list := ono.ws_presence_members(&app, "room/7", alloc)
-ws_presence_members :: proc(app: ^App($S), topic: string, allocator: mem.Allocator) -> []Ws_Presence_Member {
-	root := app_root(app)
-	if root == nil || root._ws == nil || allocator.procedure == nil {
+ws_presence_members :: proc(from: $P, topic: string, allocator: mem.Allocator) -> []Ws_Presence_Member {
+	state := ws_state(from)
+	if state == nil || allocator.procedure == nil {
 		return nil
 	}
-	tree := ws_topic_tree_of(root._ws)
+	tree := ws_topic_tree_of(state)
 	if sync.atomic_load_explicit(&tree.topic_patterns_n, .Relaxed) == 0 {
 		return nil
 	}

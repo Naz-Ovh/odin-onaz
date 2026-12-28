@@ -181,7 +181,8 @@ blocks:
       message carries a `seq` number that only grows. `realtime.join`
       replays kept messages after the client's last `seq`, then live
       messages follow. When the next needed message is gone, the join
-      reports `Joined_Gap` and the client first gets a `reset` event.
+      reports `Joined_Gap` and the client first gets a `reset` event,
+      followed by the newest `recent` messages when the topic sets them.
   - code:
       lang: odin
       title: "Price ticks with replay and newest-wins"
@@ -207,6 +208,7 @@ blocks:
         }
 
         tick :: proc(ws: ^ono.Ws(State), p: Price) {
+        	_ = realtime.publish(ws, "prices/AAPL", "tick", p, "AAPL")
         }
 
         use_prices :: proc(app: ^ono.App(State)) {
@@ -227,6 +229,9 @@ blocks:
         - - "`history`"
           - "0"
           - "Messages kept per topic for a replay."
+        - - "`recent`"
+          - "0"
+          - "Newest kept messages a join without `since` gets first."
         - - "`history_bytes`"
           - "64 KiB"
           - "Byte limit of the kept messages of one topic."
@@ -242,6 +247,24 @@ blocks:
         - - "`max_members`"
           - "no limit"
           - "Members of one topic."
+  - h2: "A newcomer gets the last messages"
+  - p: >-
+      Set `recent` on the topic, at most `history`. A join without `since`
+      then gets the newest `recent` kept messages right after joining, in
+      order and with their `seq` numbers, then live messages follow: none
+      twice, none missing. After a `reset` the same `recent` messages
+      follow, so the client only clears its state. On a `.Newest` topic
+      only the newest message of each key counts, so a price page has every
+      price at once. Kept messages go out as the stored frames, with no
+      second encoding.
+  - p: >-
+      Publish with a key for `.Newest`:
+      `realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL")`. Inside
+      a handler, `realtime.publish(ws, ...)` names the app from the
+      connection itself, and an HTTP handler passes its context the same
+      way. The envelope is encoded once for all subscribers on all loops.
+      Without a topic pattern, `publish` needs no key and messages carry
+      no `seq`.
   - h2: "Slow readers"
   - table:
       headers:
@@ -255,10 +278,11 @@ blocks:
         - - "`.Newest`"
           - "Only the newest message of each key waits."
   - p: >-
-      Publish with a key for `.Newest`:
-      `realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL")`. The
-      envelope is encoded once for all subscribers on all loops. Without a
-      topic pattern, `publish` needs no key and messages carry no `seq`.
+      A slow member under `.Newest` keeps only the newest message of each
+      key, in sequence order, instead of every message in between.
+      Publishing needs no open connection: `publish(ws, ...)` also works
+      in `open` and in `close`, so a chat can announce a member leaving
+      from its close handler.
   - code:
       lang: js
       title: "Browser code with reconnect"
@@ -266,7 +290,7 @@ blocks:
         let seq = 0;
         function onMessage(text) {
           const m = JSON.parse(text);
-          if (m.event === "reset") { seq = m.seq; loadStateAgain(); return; }
+          if (m.event === "reset") { seq = m.seq; clearState(); return; } // recent messages follow
           if (m.event === "missed") { seq = m.seq; loadStateAgain(); return; }
           if (m.seq !== undefined) seq = m.seq;
           handle(m);
@@ -291,4 +315,5 @@ blocks:
           }
         note: >-
           A `since` that the history no longer holds is a gap. The client
-          gets `reset` and loads its state again from its own source.
+          gets `reset`, clears its state, and the newest `recent` messages
+          follow when the topic sets `recent`.

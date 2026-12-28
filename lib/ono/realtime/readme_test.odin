@@ -260,38 +260,110 @@ test_realtime_readme_presence_program :: proc(t: ^testing.T) {
 
 // Rd_Game is the space state of the README game program.
 Rd_Game :: struct {
-	xs: [16]i32, // One position slot per player, by member id.
+	players: [64]Rd_Game_Player,
 }
 
-// Rd_Game_Move is one move of the README game program.
+// Rd_Game_Player is one dot in a players message of the README game program.
+Rd_Game_Player :: struct {
+	id: u64,
+	x:  i32,
+	y:  i32,
+}
+
+// Rd_Game_Pos is the per-member data of one player of the README game program.
+Rd_Game_Pos :: struct {
+	x, y:   f32,
+	dx, dy: i32,
+}
+
+// Rd_Game_Move is one direction of the README game program.
 Rd_Game_Move :: struct {
 	dx: i32,
+	dy: i32,
 }
 
-// Rd_Game_Moved is one position report of the README game program.
-Rd_Game_Moved :: struct {
-	x: i32,
-}
-
-// Rd_Game_Players is the positions message of the README game program.
+// Rd_Game_Players is the tick message of the README game program.
 Rd_Game_Players :: struct {
-	xs: []i32,
+	you:     u64,
+	players: []Rd_Game_Player,
 }
 
-// rd_game_moved applies one move and reports the position to the others.
+// rd_fill_players copies the positions of all members into the scratch list.
+rd_fill_players :: proc(sp: ^Live_Space(Rd_State, Rd_Game)) -> []Rd_Game_Player {
+	n := 0
+	for m in sp.members {
+		pos := member_data(m, Rd_Game_Pos)
+		if pos == nil {
+			continue
+		}
+		sp.state.players[n] = Rd_Game_Player{id = m.id, x = i32(pos.x), y = i32(pos.y)}
+		n += 1
+	}
+	return sp.state.players[:n]
+}
+
+// rd_game_opened spawns the member and tells it its own id.
+rd_game_opened :: proc(sp: ^Live_Space(Rd_State, Rd_Game), m: ^Space_Member(Rd_State, Rd_Game)) -> bool {
+	pos := member_data(m, Rd_Game_Pos)
+	if pos == nil {
+		return false
+	}
+	slot := 0
+	for other, i in sp.members {
+		if other == m {
+			slot = i
+			break
+		}
+	}
+	pos.x = f32(60 + (slot % 8) * 70)
+	pos.y = 200
+	_ = space_send(sp, m, "players", Rd_Game_Players{you = m.id, players = rd_fill_players(sp)})
+	return true
+}
+
+// rd_game_moved stores the clamped direction of one member.
 rd_game_moved :: proc(sp: ^Live_Space(Rd_State, Rd_Game), m: ^Space_Member(Rd_State, Rd_Game), v: Rd_Game_Move) {
-	idx := int(m.id) - 1
-	if idx < 0 || idx >= len(sp.state.xs) {
+	_ = sp
+	pos := member_data(m, Rd_Game_Pos)
+	if pos == nil {
 		return
 	}
-	sp.state.xs[idx] += v.dx
-	_ = space_send_all(sp, "moved", Rd_Game_Moved{x = sp.state.xs[idx]}, m.id)
+	pos.dx = clamp(v.dx, -1, 1)
+	pos.dy = clamp(v.dy, -1, 1)
 }
 
-// rd_game_tick broadcasts the positions of all players.
+// rd_game_tick moves every dot and broadcasts all positions.
 rd_game_tick :: proc(sp: ^Live_Space(Rd_State, Rd_Game), dt: time.Duration) {
-	_ = dt
-	_ = space_send_all(sp, "players", Rd_Game_Players{xs = sp.state.xs[:]})
+	secs := f32(time.duration_seconds(dt))
+	for m in sp.members {
+		pos := member_data(m, Rd_Game_Pos)
+		if pos == nil {
+			continue
+		}
+		pos.x = clamp(pos.x + f32(pos.dx) * 140 * secs, 0, 640)
+		pos.y = clamp(pos.y + f32(pos.dy) * 140 * secs, 0, 400)
+	}
+	_ = space_send_all(sp, "players", Rd_Game_Players{players = rd_fill_players(sp)})
+}
+
+// rd_player_x reads the x of one player id in a players frame.
+rd_player_x :: proc(frame: string, id: u64) -> (i64, bool) {
+	id_text := rt_u64_text(id)
+	defer delete(id_text)
+	marker := strings.concatenate({`"id":`, id_text, `,"x":`})
+	defer delete(marker)
+	idx := strings.index(frame, marker)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := frame[idx + len(marker):]
+	n: i64 = 0
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		n = n * 10 + i64(rest[digits] - '0')
+		digits += 1
+	}
+	return n, digits > 0
 }
 
 @(test)
@@ -299,10 +371,12 @@ test_realtime_readme_spaces_game_program :: proc(t: ^testing.T) {
 	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
 	defer ono.app_destroy(&app)
 	space(&app, "/game/:id", Space(Rd_State, Rd_Game){
-		on      = {space_on("move", rd_game_moved)},
-		tick    = rd_game_tick,
-		tick_ms = 50,
-		slow    = .Drop,
+		open        = rd_game_opened,
+		on          = {space_on("move", rd_game_moved)},
+		tick        = rd_game_tick,
+		tick_ms     = 50,
+		max_members = 64,
+		slow        = .Drop,
 	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 	testing.expect_value(t, ono.app_error(&app), "")
 	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
@@ -318,22 +392,33 @@ test_realtime_readme_spaces_game_program :: proc(t: ^testing.T) {
 	if !aok || !bok {
 		return
 	}
-	// The first tick shows that b joined: a member never gets what was sent before it came.
-	first := rt_next_text(t, &b)
-	testing.expectf(t, strings.contains(first, `"event":"players"`), "first message of b: %s", first)
-	rt_send_text(t, &a, `{"event":"move","data":{"dx":5}}`)
-	saw_moved := false
-	for steps in 0 ..< 40 {
-		_ = steps
-		text := rt_next_text(t, &b)
-		if strings.contains(text, `"event":"moved"`) {
-			x, xok := rt_field_i64(text, "x")
-			testing.expectf(t, xok && x >= 5, "moved position %d", x)
-			saw_moved = true
+	you_a: u64
+	for _ in 0 ..< 40 {
+		if you, yok := rt_field_u64(rt_next_text(t, &a), "you"); yok && you > 0 {
+			you_a = you
 			break
 		}
 	}
-	testing.expect(t, saw_moved, "the moved report arrived")
+	testing.expectf(t, you_a > 0, "a learned its id")
+	x0: i64
+	found_x0 := false
+	for _ in 0 ..< 40 {
+		if x, xok := rd_player_x(rt_next_text(t, &b), you_a); xok {
+			x0 = x
+			found_x0 = true
+			break
+		}
+	}
+	testing.expect(t, found_x0, "b saw the start position of a")
+	rt_send_text(t, &a, `{"event":"move","data":{"dx":1,"dy":0}}`)
+	saw_move := false
+	for _ in 0 ..< 40 {
+		if x, xok := rd_player_x(rt_next_text(t, &b), you_a); xok && x > x0 {
+			saw_move = true
+			break
+		}
+	}
+	testing.expect(t, saw_move, "the tick moved a to the right")
 }
 
 // Rd_Doc is the space state of the README document program.
@@ -455,6 +540,8 @@ rd_doc_stopped :: proc(sp: ^Live_Space(Rd_State, Rd_Doc)) {
 	text, terr := strings.clone(sp.state.text, runtime.heap_allocator())
 	if terr != nil {
 		fmt.eprintln("document save skipped: out of memory")
+		delete(sp.state.text, runtime.heap_allocator())
+		sp.state.text = ""
 		return
 	}
 	job := new(Rd_Job, runtime.heap_allocator())

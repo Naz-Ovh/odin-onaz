@@ -18,18 +18,19 @@ ws_conn :: proc(ws: ^Ws($S)) -> ^ws_server.Conn {
 }
 
 // ws_frame_make encodes a message once, with the compressed form when the app shares deflate.
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
 // It fails for invalid UTF-8 text or when memory runs out.
 @(require_results)
-ws_frame_make :: proc(app: ^App($S), kind: Ws_Kind, data: []u8) -> (frame: Ws_Frame, ok: bool) {
-	root := app_root(app)
-	if root == nil {
+ws_frame_make :: proc(from: $P, kind: Ws_Kind, data: []u8) -> (frame: Ws_Frame, ok: bool) {
+	if from == nil {
 		return {}, false
 	}
-	allocator := root.allocator
-	if allocator.procedure == nil {
-		allocator = context.allocator
+	state := ws_state(from)
+	allocator := context.allocator
+	if state != nil {
+		allocator = state.allocator
 	}
-	fd, fok := ws_frame_data_new(root._ws, allocator, kind, data)
+	fd, fok := ws_frame_data_new(state, allocator, kind, data)
 	if !fok {
 		return {}, false
 	}
@@ -56,15 +57,12 @@ ws_send_frame :: proc(ws: ^Ws($S), frame: Ws_Frame) -> Ws_Result {
 }
 
 // ws_publish_frame publishes a frame made by ws_frame_make to every subscriber of topic on all loops; a loop with a full queue refuses and its subscribers miss it, counted only by ws_publish_refusals.
-ws_publish_frame :: proc(app: ^App($S), topic: string, frame: Ws_Frame) -> bool {
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
+ws_publish_frame :: proc(from: $P, topic: string, frame: Ws_Frame) -> bool {
 	if frame._p == nil {
 		return false
 	}
-	root := app_root(app)
-	if root == nil || root._ws == nil {
-		return false
-	}
-	return ws_publish_frame_data(root._ws, topic, frame._p)
+	return ws_publish_frame_data(ws_state(from), topic, frame._p)
 }
 
 // ws_publish_frame_data publishes an already encoded frame to all active loops.
@@ -92,12 +90,13 @@ ws_publish_frame_data :: proc(state: ^Ws_App, topic: string, frame_data: ^Ws_Fra
 }
 
 // ws_publish_refusals returns how many loop queue refusals happened during publishes on app; a refused loop's subscribers or room members miss that message, so this counter is the only record of it.
-ws_publish_refusals :: proc(app: ^App($S)) -> u64 {
-	root := app_root(app)
-	if root == nil || root._ws == nil {
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
+ws_publish_refusals :: proc(from: $P) -> u64 {
+	state := ws_state(from)
+	if state == nil {
 		return 0
 	}
-	return sync.atomic_load(&root._ws.publish_refusals)
+	return sync.atomic_load(&state.publish_refusals)
 }
 
 // ws_batch_begin starts batching the output of several sends on ws. Call it and ws_batch_end on

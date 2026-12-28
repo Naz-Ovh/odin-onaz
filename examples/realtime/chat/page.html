@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#17202a;--muted:#667;--line:#d8dde3;--accent:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--fg:#e7edf4;--muted:#93a3b5;--line:#2b3442;--accent:#6aa5ff}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:.8rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+h1{font-size:1.1rem;margin:0 .5rem 0 0}
+input,button{font:inherit;padding:.35rem .6rem;border-radius:.5rem;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
+main{display:grid;grid-template-columns:190px 1fr;min-height:calc(100vh - 120px)}
+aside{border-right:1px solid var(--line);padding:.8rem 1rem}
+aside h2{font-size:.85rem;color:var(--muted);margin:.2rem 0 .5rem}
+aside ul{list-style:none;margin:0;padding:0}
+aside li{padding:.12rem 0}
+#msgs{padding:.8rem 1rem;overflow:auto}
+.msg{padding:.22rem 0;overflow-wrap:anywhere}
+.msg b{color:var(--accent)}
+.sys{color:var(--muted);font-style:italic}
+form{padding:.7rem 1rem;border-top:1px solid var(--line);display:flex;gap:.5rem}
+form input{flex:1}
+@media(max-width:640px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+<h1>Chat</h1>
+<label>Room <input id="room" size="10"></label>
+<label>Name <input id="name" size="12"></label>
+<button id="go" type="button">Join</button>
+<span id="status"></span>
+</header>
+<main>
+<aside><h2>Online</h2><ul id="online"></ul></aside>
+<section id="msgs"></section>
+</main>
+<form id="send"><input id="text" autocomplete="off" placeholder="Message" maxlength="500"><button type="submit">Send</button></form>
+<script>
+const q = new URLSearchParams(location.search);
+const roomEl = document.getElementById("room"), nameEl = document.getElementById("name");
+roomEl.value = q.get("room") || "general";
+nameEl.value = q.get("name") || "";
+const msgs = document.getElementById("msgs"), online = document.getElementById("online");
+const statusEl = document.getElementById("status");
+let seq = 0, delay = 1000, generation = 0, ws = null;
+const people = new Map();
+function renderPeople() {
+  online.replaceChildren();
+  for (const name of people.values()) {
+    const li = document.createElement("li");
+    li.textContent = name;
+    online.appendChild(li);
+  }
+}
+function addLine(text, cls) {
+  const div = document.createElement("div");
+  div.className = "msg" + (cls ? " " + cls : "");
+  div.textContent = text;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  while (msgs.children.length > 200) msgs.firstChild.remove();
+}
+function clearMsgs() { msgs.replaceChildren(); }
+function applyPresence(d) {
+  if (!d) return;
+  if (Array.isArray(d)) { // full members list
+    people.clear();
+    for (const m of d) people.set(m.id, (m.me && m.me.name) || m.user || String(m.id));
+  } else {
+    for (const m of d.joined || []) people.set(m.id, (m.me && m.me.name) || m.user || String(m.id));
+    for (const m of d.changed || []) people.set(m.id, (m.me && m.me.name) || m.user || String(m.id));
+    for (const id of d.left || []) people.delete(id);
+  }
+  renderPeople();
+}
+function onMessage(ev) {
+  let m;
+  try { m = JSON.parse(ev.data); } catch { return; }
+  if (m.event === "reset") { seq = m.seq; clearMsgs(); addLine("Resynced.", "sys"); return; } // Recent messages follow.
+  if (m.event === "members") { applyPresence(m.data); return; }
+  if (m.event === "presence") { applyPresence(m.data); return; }
+  if (m.event === "you") { return; }
+  if (m.seq !== undefined) seq = m.seq;
+  if (m.event === "chat" && m.data) addLine(m.data.name + ": " + m.data.text);
+  else if (m.event === "error" && m.data) addLine(m.data.text, "sys");
+  else if (m.event === "error" && m.error) addLine(m.error.code + ": " + m.error.message, "sys");
+}
+function connect() {
+  const my = ++generation;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(proto + "://" + location.host + "/live/" + encodeURIComponent(roomEl.value));
+  ws.onopen = () => {
+    if (my !== generation) return;
+    delay = 1000;
+    statusEl.textContent = "connected";
+    ws.send(JSON.stringify({event: "join", data: {name: nameEl.value, since: seq}}));
+  };
+  ws.onmessage = onMessage;
+  ws.onclose = () => {
+    if (my !== generation) return;
+    statusEl.textContent = "reconnecting…";
+    setTimeout(() => { if (my === generation) connect(); }, delay);
+    delay = Math.min(delay * 2, 30000);
+  };
+}
+document.getElementById("go").onclick = () => {
+  location.search = "?room=" + encodeURIComponent(roomEl.value) + "&name=" + encodeURIComponent(nameEl.value);
+};
+document.getElementById("send").onsubmit = (e) => {
+  e.preventDefault();
+  const text = document.getElementById("text").value;
+  if (ws && ws.readyState === 1 && text) {
+    ws.send(JSON.stringify({event: "chat", data: {text: text}}));
+    e.target.reset();
+  }
+};
+connect();
+</script>
+</body>
+</html>

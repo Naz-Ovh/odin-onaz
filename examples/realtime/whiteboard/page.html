@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Whiteboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--fg:#17202a;--muted:#667;--line:#d8dde3;--accent:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#12161c;--fg:#e7edf4;--muted:#93a3b5;--line:#2b3442}}
+*{box-sizing:border-box} body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:.8rem 1rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center} h1{font-size:1.1rem;margin:0 .4rem 0 0}
+input,button{font:inherit;padding:.35rem .6rem;border-radius:.5rem;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+button{cursor:pointer} button.go{background:var(--accent);border-color:var(--accent);color:#fff} #status{color:var(--muted)}
+.wrap{padding:0 1rem 1rem} .toolbar{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem}
+.swatch{width:2rem;height:2rem;padding:0;border-radius:50%}
+canvas.main{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:.6rem;touch-action:none}
+p.hint{color:var(--muted);margin:.5rem 0 0}
+</style>
+</head>
+<body>
+<header>
+<h1>Whiteboard</h1>
+<label>Board <input id="room" size="10"></label>
+<button id="go" class="go" type="button">Join</button>
+<span id="status"></span>
+</header>
+<div class="wrap">
+<div class="toolbar" id="palette"></div>
+<canvas id="board" class="main" width="800" height="500"></canvas>
+<p class="hint">Draw together: segments are kept for newcomers, cursors are live only.</p>
+</div>
+<script>
+const COLORS = ["#17202a", "#e11d48", "#f59e0b", "#16a34a", "#2563eb", "#7c3aed", "#db2777", "#64748b"];
+const q = new URLSearchParams(location.search);
+const roomEl = document.getElementById("room");
+roomEl.value = q.get("room") || "main";
+const cv = document.getElementById("board"), ctx = cv.getContext("2d");
+const off = document.createElement("canvas");
+off.width = 800; off.height = 500;
+const octx = off.getContext("2d");
+octx.lineWidth = 3; octx.lineCap = "round"; octx.lineJoin = "round";
+const statusEl = document.getElementById("status");
+let ws = null, delay = 1000, generation = 0, colorIdx = 0, drawing = false, last = null, lastCursor = 0;
+const cursors = new Map(); // member id -> {x, y, at}
+const paletteEl = document.getElementById("palette"), swatches = [];
+COLORS.forEach((c, i) => {
+  const b = document.createElement("button");
+  b.className = "swatch"; b.style.background = c; b.setAttribute("aria-label", "color " + i);
+  b.onclick = () => { colorIdx = i; paintSwatches(); };
+  paletteEl.appendChild(b); swatches.push(b);
+});
+const clearBtn = document.createElement("button"); clearBtn.textContent = "Clear";
+clearBtn.onclick = () => {
+  if (ws && ws.readyState === 1) ws.send(new Uint8Array([120]));
+  octx.clearRect(0, 0, off.width, off.height);
+};
+paletteEl.appendChild(clearBtn);
+function paintSwatches() { swatches.forEach((b, i) => { b.style.opacity = i === colorIdx ? "1" : "0.45"; }); }
+paintSwatches();
+function drawSeg(c, x0, y0, x1, y1, idx) {
+  c.strokeStyle = COLORS[idx] || COLORS[0]; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+}
+function segBytes(x0, y0, x1, y1, idx) {
+  const b = new Uint8Array(10), v = new DataView(b.buffer);
+  b[0] = 115; // 's'
+  v.setUint16(1, x0, false); v.setUint16(3, y0, false); v.setUint16(5, x1, false); v.setUint16(7, y1, false);
+  b[9] = idx;
+  return b;
+}
+function cursorBytes(x, y) {
+  const b = new Uint8Array(5), v = new DataView(b.buffer);
+  b[0] = 99; v.setUint16(1, x, false); v.setUint16(3, y, false);
+  return b;
+}
+function posOf(e) {
+  const r = cv.getBoundingClientRect();
+  const inside = (v, max) => Math.min(max, Math.max(0, Math.round(v)));
+  return {x: inside((e.clientX - r.left) * cv.width / r.width, cv.width), y: inside((e.clientY - r.top) * cv.height / r.height, cv.height)};
+}
+cv.addEventListener("pointerdown", (e) => {
+  cv.setPointerCapture(e.pointerId); drawing = true; last = posOf(e);
+  drawSeg(octx, last.x, last.y, last.x, last.y, colorIdx);
+});
+cv.addEventListener("pointermove", (e) => {
+  const p = posOf(e);
+  if (drawing && last && ws && ws.readyState === 1) {
+    drawSeg(octx, last.x, last.y, p.x, p.y, colorIdx);
+    ws.send(segBytes(last.x, last.y, p.x, p.y, colorIdx));
+    last = p;
+  }
+  const now = performance.now();
+  if (now - lastCursor >= 50 && ws && ws.readyState === 1) { lastCursor = now; ws.send(cursorBytes(p.x, p.y)); }
+});
+cv.addEventListener("pointerup", () => { drawing = false; last = null; });
+cv.addEventListener("pointercancel", () => { drawing = false; last = null; });
+function render() {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  ctx.fillStyle = dark ? "#161c26" : "#ffffff";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(off, 0, 0);
+  const now = performance.now();
+  ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
+  for (const [id, c] of cursors) {
+    if (now - c.at > 4000) { cursors.delete(id); continue; }
+    ctx.beginPath(); ctx.arc(c.x, c.y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS[id % COLORS.length]; ctx.fill();
+    ctx.fillStyle = dark ? "#e7edf4" : "#17202a";
+    ctx.fillText(String(id), c.x, c.y - 9);
+  }
+  requestAnimationFrame(render);
+}
+function onBinary(buf) {
+  const u = new Uint8Array(buf);
+  if (u.length === 0) return;
+  const v = new DataView(buf);
+  if (u[0] === 100 && u.length >= 3) { // 'd' drawing: count, then 9-byte records
+    const n = v.getUint16(1, false);
+    for (let i = 0; i < n; i++) {
+      const b = 3 + i * 9;
+      if (b + 9 <= u.length) drawSeg(octx, v.getUint16(b, false), v.getUint16(b + 2, false), v.getUint16(b + 4, false), v.getUint16(b + 6, false), u[b + 8]);
+    }
+  } else if (u[0] === 115 && u.length === 10) drawSeg(octx, v.getUint16(1, false), v.getUint16(3, false), v.getUint16(5, false), v.getUint16(7, false), u[9]);
+  else if (u[0] === 99 && u.length === 7) cursors.set(v.getUint16(1, false), {x: v.getUint16(3, false), y: v.getUint16(5, false), at: performance.now()});
+  else if (u[0] === 120) octx.clearRect(0, 0, off.width, off.height);
+}
+function connect() {
+  const my = ++generation;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(proto + "://" + location.host + "/board/" + encodeURIComponent(roomEl.value));
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    if (my !== generation) return;
+    delay = 1000; statusEl.textContent = "connected";
+    octx.clearRect(0, 0, off.width, off.height); // The replay follows.
+    cursors.clear();
+  };
+  ws.onmessage = (ev) => { if (ev.data instanceof ArrayBuffer) onBinary(ev.data); };
+  ws.onclose = () => {
+    if (my !== generation) return;
+    statusEl.textContent = "reconnecting…";
+    setTimeout(() => { if (my === generation) connect(); }, delay);
+    delay = Math.min(delay * 2, 30000);
+  };
+}
+document.getElementById("go").onclick = () => { location.search = "?room=" + encodeURIComponent(roomEl.value); };
+connect();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

@@ -233,7 +233,7 @@ ws_space_record_run :: proc(rec: ^Ws_Space_Record, inline: []u8) {
 	case .Send_All:
 		// Sent with its chain by ws_space_pend_flush.
 	case .Send_One:
-		ws_space_deliver_one(rec.member, rec.frame, rec.before)
+		ws_space_deliver_one(rec.member, rec.frame, rec.before, rec.skippable)
 	case .Close_Member:
 		ws_space_end_conn(rec.member, rec.code, string(inline))
 	case .Close_Part:

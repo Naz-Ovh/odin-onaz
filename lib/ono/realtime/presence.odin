@@ -58,15 +58,16 @@ set_me :: proc(ws: ^ono.Ws($S), name: string, me: $T) -> bool {
 	return ono.ws_topic_set_me(ws, name, data)
 }
 
-// members returns the members of a presence topic over all loops, in id order.
+// members returns the members of a presence topic over all loops, in id order. The first
+// argument may be the app, a connection of a handler, or the context of an HTTP handler.
 // Fails: nil for a topic without presence, an unknown topic, or out of memory.
 // Memory: the slice and its texts belong to allocator; members_destroy frees them.
 // Thread: any thread. Use: list := realtime.members(&app, "room/7", context.allocator)
-members :: proc(app: ^ono.App($S), name: string, allocator: mem.Allocator) -> []Member {
-	if app == nil || allocator.procedure == nil {
+members :: proc(from: $P, name: string, allocator: mem.Allocator) -> []Member {
+	if from == nil || allocator.procedure == nil {
 		return nil
 	}
-	list := ono.ws_presence_members(app, name, allocator)
+	list := ono.ws_presence_members(from, name, allocator)
 	if list == nil {
 		return nil
 	}

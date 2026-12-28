@@ -53,7 +53,7 @@ Space :: struct($S: typeid, $G: typeid) {
 	idle_seconds:         int, // Seconds an empty space keeps its state. 0 = 30.
 	max_spaces:           int, // Spaces alive at once for this route. 0 = 10,000.
 	max_members:          int, // Members of one space. 0 = 1000.
-	slow:                 Slow, // .Close (0) by default. .Newest is a startup error.
+	slow:                 Slow, // .Close (0) by default. .Newest is a startup error. A send with skippable = true ignores this.
 	limit:                Limit, // Incoming token bucket per connection. Zero = no limit.
 	max_user_connections: int, // Open connections of one user. 0 is no limit.
 }
@@ -198,13 +198,14 @@ member_data :: proc(m: ^Space_Member($S, $G), $T: typeid) -> ^T {
 	return p
 }
 
-// space_call queues run for the space at path, on its owner loop.
+// space_call queues run for the space at path, on its owner loop. The first argument may
+// be the app, a connection of a handler, or the context of an HTTP handler.
 // Fails: false without calling run when no such space lives at path, or its queue refuses the job.
 // Memory: run is called exactly once after a true return, with sp nil if the space ended first.
 // Thread: any thread. Use: if !realtime.space_call(&app, "/game/7", loaded, rawptr(job)) { ... }
-space_call :: proc(a: ^ono.App($S), path: string, run: proc(sp: ^Live_Space(S, $G), data: rawptr), data: rawptr) -> bool {
-	if a == nil || run == nil {
+space_call :: proc(from: $P, path: string, run: proc(sp: ^Live_Space($S, $G), data: rawptr), data: rawptr) -> bool {
+	if from == nil || run == nil {
 		return false
 	}
-	return ono.ws_space_call(a, path, rawptr(run), data)
+	return ono.ws_space_call(from, path, rawptr(run), data)
 }

@@ -13,6 +13,76 @@ ws_topic_clone_key :: proc(key: string, allocator: mem.Allocator) -> (string, bo
 	return cloned, err == nil
 }
 
+// ws_topic_replay_append acquires one kept entry into a replay snapshot; caller holds the topic lock.
+// Fails: false (nothing appended) when the key copy or the snapshot slice cannot be made.
+@(private)
+ws_topic_replay_append :: proc(entry: ^Ws_Topic_Entry, replay: ^[dynamic]Ws_Topic_Entry, allocator: mem.Allocator) -> bool {
+	ws_frame_acquire(entry.frame)
+	key_copy := ""
+	if len(entry.key) > 0 {
+		cloned, cok := ws_topic_clone_key(entry.key, allocator)
+		if !cok {
+			ws_frame_release(entry.frame)
+			return false
+		}
+		key_copy = cloned
+	}
+	if _, aerr := append(replay, Ws_Topic_Entry{seq = entry.seq, frame = entry.frame, key = key_copy, bytes = entry.bytes}); aerr != nil {
+		ws_frame_release(entry.frame)
+		if len(key_copy) > 0 {
+			delete(key_copy, allocator)
+		}
+		return false
+	}
+	return true
+}
+
+// ws_topic_replay_clear releases every frame reference and key copy of a replay snapshot and empties it.
+@(private)
+ws_topic_replay_clear :: proc(replay: ^[dynamic]Ws_Topic_Entry, allocator: mem.Allocator) {
+	for entry in replay^ {
+		ws_frame_release(entry.frame)
+		if len(entry.key) > 0 {
+			delete(entry.key, allocator)
+		}
+	}
+	clear(replay)
+}
+
+// ws_topic_append_recent_locked fills an empty replay snapshot with the newest kept messages, in sequence order.
+// Under the Newest rule only the newest message of each key counts.
+// Fails: false with an empty snapshot when memory runs out. The caller holds the topic lock.
+@(private)
+ws_topic_append_recent_locked :: proc(info: ^Ws_Topic_Info, slow: Ws_Topic_Slow, recent: int, replay: ^[dynamic]Ws_Topic_Entry, allocator: mem.Allocator) -> bool {
+	picked, perr := make([]int, min(recent, info.ring_len), allocator)
+	if perr != nil {
+		return false
+	}
+	defer delete(picked, allocator)
+	seen := make(map[string]struct{}, 0, allocator)
+	defer delete(seen)
+	count := 0
+	for i := info.ring_len - 1; i >= 0 && count < len(picked); i -= 1 {
+		at := (info.ring_head + i) % len(info.ring)
+		if slow == .Newest {
+			key := info.ring[at].key
+			if key in seen {
+				continue
+			}
+			seen[key] = {}
+		}
+		picked[count] = at
+		count += 1
+	}
+	#reverse for at in picked[:count] {
+		if !ws_topic_replay_append(&info.ring[at], replay, allocator) {
+			ws_topic_replay_clear(replay, allocator)
+			return false
+		}
+	}
+	return true
+}
+
 // ws_topic_maybe_reset_expired starts an expired empty topic over when no delivery is in flight.
 @(private)
 ws_topic_maybe_reset_expired :: proc(info: ^Ws_Topic_Info) {
@@ -167,28 +237,21 @@ ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json:
 					if entry.seq <= want {
 						continue
 					}
-					ws_frame_acquire(entry.frame)
-					key_copy := ""
-					if len(entry.key) > 0 {
-						cloned, cok := ws_topic_clone_key(entry.key, ws._loop.allocator)
-						if !cok {
-							ws_frame_release(entry.frame)
-							gap = true
-							break
-						}
-						key_copy = cloned
-					}
-					if _, aerr := append(&replay, Ws_Topic_Entry{seq = entry.seq, frame = entry.frame, key = key_copy, bytes = entry.bytes}); aerr != nil {
-						ws_frame_release(entry.frame)
-						if len(key_copy) > 0 {
-							delete(key_copy, ws._loop.allocator)
-						}
+					if !ws_topic_replay_append(entry, &replay, ws._loop.allocator) {
 						gap = true
 						break
 					}
 				}
 			}
 		} else {
+			gap = true
+		}
+	}
+	if gap {
+		ws_topic_replay_clear(&replay, ws._loop.allocator)
+	}
+	if pattern.rule.recent > 0 && (since == nil || gap) {
+		if !ws_topic_append_recent_locked(info, pattern.rule.slow, pattern.rule.recent, &replay, ws._loop.allocator) {
 			gap = true
 		}
 	}
@@ -252,7 +315,9 @@ ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json:
 			}
 		}
 	}
+	result := Ws_Topic_Join_Result.Joined
 	if gap {
+		result = .Joined_Gap
 		sent := ws_topic_send_control(tree, topic, joined_seq, true, 0, conn)
 		if ws_topic_member_is_dead(member) {
 			return .Closed
@@ -268,10 +333,6 @@ ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json:
 			}
 			ws_topic_record_missed(member, joined_seq, 1, false)
 		}
-		if has_pres_prep {
-			ws_presence_arm(info, ws._loop)
-		}
-		return .Joined_Gap
 	}
 	for i in 0 ..< len(replay) {
 		sent := ws_topic_try_send(conn, replay[i].frame)
@@ -297,7 +358,7 @@ ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json:
 	if has_pres_prep {
 		ws_presence_arm(info, ws._loop)
 	}
-	return .Joined
+	return result
 }
 
 // ws_topic_leave removes ws from topic and tells whether it was a member. Without a pattern it unsubscribes like ws_leave.

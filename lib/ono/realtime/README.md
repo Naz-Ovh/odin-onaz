@@ -6,6 +6,20 @@ connection, presence for topics, and spaces with their own state. An event
 handler gets one decoded value, a question handler gets one decoded value and
 its return value answers the question.
 
+## Programs
+
+Six small programs in `examples/realtime` show each feature with a browser page.
+Each `main.odin` is under 150 lines, and each page is one file with no build step.
+
+| What do you want to build | What you use | Program |
+| --- | --- | --- |
+| Chat rooms with history and who is online | Topic with history and presence | `examples/realtime/chat` |
+| A multiplayer game with a server tick | Space with `tick`, position in `member_data` | `examples/realtime/game` |
+| A shared whiteboard | Space with binary messages | `examples/realtime/whiteboard` |
+| Live prices for many symbols | Topic `.Newest` with keys | `examples/realtime/prices` |
+| A note to one user on every tab | `identify`, `publish_user`, HTTP POST `/notify` | `examples/realtime/notifications` |
+| Questions with late answers and limits | `ask`, `answer_later`, limits | `examples/realtime/questions` |
+
 A complete small program:
 
 ```odin
@@ -146,6 +160,9 @@ _ = realtime.emit(ws, "moved", Moved{x = 1, y = 2})
 
 // To every subscriber of a topic on all loops; the envelope is encoded once.
 ok := realtime.publish(&app, "scores", "point", Point{player = "ada", score = 3})
+
+// Inside a handler the connection (or an HTTP context) names the app itself:
+ok2 := realtime.publish(ws, "scores", "point", Point{player = "ada", score = 4})
 ```
 
 Subscribers join a topic with `ono.ws_join(ws, topic)` in `open`, for example.
@@ -164,6 +181,7 @@ this section.
 | Field of `Topic` | Default | Meaning |
 | --- | --- | --- |
 | `history` | 0 | Messages kept per topic for a replay. 0 keeps none. |
+| `recent` | 0 | Newest kept messages a join without `since` gets right after joining (and after a reset). 0 keeps none. More than `history` is a startup error. |
 | `history_bytes` | 64 KiB | Byte limit of the kept messages of one topic. |
 | `history_seconds` | 0 | Age limit of kept messages in seconds. 0 is no age limit. |
 | `slow` | `.Close` | What a member whose output waits gets: `.Close`, `.Drop` or `.Newest`. |
@@ -177,8 +195,9 @@ this section.
 
 `join(ws, topic, since)` returns `Joined`, `Joined_Gap`, `Full`, `Invalid`,
 `Closed` or `Unavailable`. `leave(ws, topic)` returns whether the connection
-was a member. `publish(app, topic, event, value, key)` keeps its old form and
-gains the optional key. Wrong patterns and settings are startup errors in
+was a member. `publish(first, topic, event, value, key)` takes the app, a
+handler connection or an HTTP context as its first argument, and gains the
+optional key. Wrong patterns and settings are startup errors in
 `ono.app_error`, like every other route.
 
 On a ruled topic every message carries a sequence number. One number only
@@ -199,11 +218,14 @@ not kept any more, the join reports `Joined_Gap` and the client first gets:
 {"event":"reset","topic":"prices/AAPL","seq":12}
 ```
 
-`seq` in a reset is the newest sequence of the topic. The client loads
-its state again from its own source, then continues from that sequence. A
-`since` is known only when it equals the newest sequence or lies in the kept
-history; everything else — older, newer, or from before a restart of the
-server — is a gap with a reset.
+`seq` in a reset is the newest sequence of the topic. The client clears its
+state, then the newest `recent` kept messages follow as normal messages with
+their sequences, and live messages continue from there. A `since` is known
+only when it equals the newest sequence or lies in the kept history;
+everything else — older, newer, or from before a restart of the server — is a
+gap with a reset. A join without `since` gets the same newest `recent`
+messages right after joining, then live ones: none twice, none missing. On a
+`.Newest` topic only the newest message of each key counts for `recent`.
 
 The `slow` rule applies per member when its socket output waits:
 
@@ -223,7 +245,7 @@ After a reconnect, the client joins with the last sequence it handled:
 let seq = 0;
 function onMessage(text) {
   const m = JSON.parse(text);
-  if (m.event === "reset") { seq = m.seq; loadStateAgain(); return; }
+  if (m.event === "reset") { seq = m.seq; clearState(); return; } // The recent messages follow.
   if (m.event === "missed") { seq = m.seq; loadStateAgain(); return; }
   if (m.seq !== undefined) seq = m.seq;
   handle(m);
@@ -311,10 +333,13 @@ its members must not be kept after a callback returns.
 | `max_members` | 1000 | Members of one space. More closes with 1008. |
 | `slow` | `.Close` | What a member whose output waits more than the route `max_waiting` gets: 1013 close, or the message skipped with `.Drop`. `.Newest` is a startup error. |
 | `limit` | zero | Incoming token bucket per connection (messages and bytes per second), like at `events`. |
-| `max_user_connections` | 0 | Most open connections of one user on all loops. 0 is no limit. |
+| `max_user_connections` | 0 | Most open connections of one user on all loops (only connections that call `identify` in `enter` count). 0 is no limit. |
 
 `space_send_all(sp, event, value, except_id)` and `space_send(sp, m, event,
-value)` send typed events; the `*_bytes` forms send binary. `space_kick(sp,
+value)` send typed events; the `*_bytes` forms send binary. Their last
+argument `skippable = true` makes a slow member miss just this message,
+whatever the route `slow` rule says, and a refused skippable message closes
+nobody. `space_kick(sp,
 m, code, reason)` closes one member, `space_end(sp)` ends the space (1001 for
 every member, then `stop`). Sends, kick and end run on the owner loop only
 and return false at once on any other thread; other threads use `space_call`.
@@ -338,33 +363,86 @@ import "onaz:ono/realtime"
 State :: struct {}
 
 Game :: struct {
-	xs: [16]i32, // One position slot per player, by member id.
+	players: [64]Player,
+}
+
+Player :: struct {
+	id: u64,
+	x:  i32,
+	y:  i32,
+}
+
+Pos :: struct {
+	x, y:   f32,
+	dx, dy: i32,
 }
 
 Move :: struct {
 	dx: i32,
-}
-
-Moved :: struct {
-	x: i32,
+	dy: i32,
 }
 
 Players :: struct {
-	xs: []i32,
+	you:     u64,
+	players: []Player,
 }
 
+// fill_players copies the positions of all members into the scratch list.
+fill_players :: proc(sp: ^realtime.Live_Space(State, Game)) -> []Player {
+	n := 0
+	for m in sp.members {
+		pos := realtime.member_data(m, Pos)
+		if pos == nil {
+			continue
+		}
+		sp.state.players[n] = Player{id = m.id, x = i32(pos.x), y = i32(pos.y)}
+		n += 1
+	}
+	return sp.state.players[:n]
+}
+
+// opened spawns the member on a grid and tells it its own id in a players message.
+opened :: proc(sp: ^realtime.Live_Space(State, Game), m: ^realtime.Space_Member(State, Game)) -> bool {
+	pos := realtime.member_data(m, Pos)
+	if pos == nil {
+		return false
+	}
+	slot := 0
+	for other, i in sp.members {
+		if other == m {
+			slot = i
+			break
+		}
+	}
+	pos.x = f32(60 + (slot % 8) * 70)
+	pos.y = 200
+	_ = realtime.space_send(sp, m, "players", Players{you = m.id, players = fill_players(sp)})
+	return true
+}
+
+// moved stores the clamped direction of one member; the tick does the moving.
 moved :: proc(sp: ^realtime.Live_Space(State, Game), m: ^realtime.Space_Member(State, Game), v: Move) {
-	idx := int(m.id) - 1
-	if idx < 0 || idx >= len(sp.state.xs) {
+	_ = sp
+	pos := realtime.member_data(m, Pos)
+	if pos == nil {
 		return
 	}
-	sp.state.xs[idx] += v.dx
-	_ = realtime.space_send_all(sp, "moved", Moved{x = sp.state.xs[idx]}, m.id)
+	pos.dx = clamp(v.dx, -1, 1)
+	pos.dy = clamp(v.dy, -1, 1)
 }
 
+// tick moves every dot by its direction and sends all positions in one message.
 tick :: proc(sp: ^realtime.Live_Space(State, Game), dt: time.Duration) {
-	_ = dt
-	_ = realtime.space_send_all(sp, "players", Players{xs = sp.state.xs[:]})
+	secs := f32(time.duration_seconds(dt))
+	for m in sp.members {
+		pos := realtime.member_data(m, Pos)
+		if pos == nil {
+			continue
+		}
+		pos.x = clamp(pos.x + f32(pos.dx) * 140 * secs, 0, 640)
+		pos.y = clamp(pos.y + f32(pos.dy) * 140 * secs, 0, 400)
+	}
+	_ = realtime.space_send_all(sp, "players", Players{players = fill_players(sp)})
 }
 
 main :: proc() {
@@ -372,10 +450,12 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 
 	realtime.space(&app, "/game/:id", realtime.Space(State, Game){
-		on      = {realtime.space_on("move", moved)},
-		tick    = tick,
-		tick_ms = 50,
-		slow    = .Drop,
+		open        = opened,
+		on          = {realtime.space_on("move", moved)},
+		tick        = tick,
+		tick_ms     = 50,
+		max_members = 64,
+		slow        = .Drop,
 	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 
 	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
@@ -511,6 +591,8 @@ stopped :: proc(sp: ^realtime.Live_Space(State, Doc)) {
 	text, terr := strings.clone(sp.state.text, runtime.heap_allocator())
 	if terr != nil {
 		fmt.eprintln("document save skipped: out of memory")
+		delete(sp.state.text, runtime.heap_allocator())
+		sp.state.text = ""
 		return
 	}
 	job := new(Job, runtime.heap_allocator())

@@ -516,21 +516,15 @@ ws_publish_raw :: proc(state: ^Ws_App, topic: string, kind: Ws_Kind, data: []u8,
 }
 
 // ws_publish sends text to every subscriber of topic on all loops; a loop with a full queue refuses and its subscribers miss it, counted only by ws_publish_refusals.
-ws_publish :: proc(app: ^App($S), topic: string, data: string) -> bool {
-	root := app_root(app)
-	if root == nil {
-		return false
-	}
-	return ws_publish_raw(root._ws, topic, .Text, transmute([]u8)data, nil)
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler; a connection sender is included, unlike ws_publish_from.
+ws_publish :: proc(from: $P, topic: string, data: string) -> bool {
+	return ws_publish_raw(ws_state(from), topic, .Text, transmute([]u8)data, nil)
 }
 
 // ws_publish_binary sends binary to every subscriber of topic on all loops; a loop with a full queue refuses and its subscribers miss it, counted only by ws_publish_refusals.
-ws_publish_binary :: proc(app: ^App($S), topic: string, data: []u8) -> bool {
-	root := app_root(app)
-	if root == nil {
-		return false
-	}
-	return ws_publish_raw(root._ws, topic, .Binary, data, nil)
+// The first argument may be the app, a connection of a handler, or the context of an HTTP handler.
+ws_publish_binary :: proc(from: $P, topic: string, data: []u8) -> bool {
+	return ws_publish_raw(ws_state(from), topic, .Binary, data, nil)
 }
 
 // ws_publish_from sends text to all subscribers of topic except the sender; a loop with a full queue refuses and its subscribers miss it, counted only by ws_publish_refusals.
