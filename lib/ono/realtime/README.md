@@ -1,11 +1,8 @@
 # onaz:ono/realtime
 
-Typed events over the WebSocket routes of `onaz:ono`. An event handler gets one
-decoded value, a question handler gets one decoded value and its return value
-answers the question. This package is the first realtime piece: typed events
-and questions, plus topics with history and rules for slow readers, direct
-messages to one user on every connection, and presence for topics. Spaces come
-later.
+Typed events over the WebSocket routes of `onaz:ono`, with topics that keep
+history and rules for slow readers, direct messages to one user on every
+connection, and presence for topics.
 
 A complete small program:
 

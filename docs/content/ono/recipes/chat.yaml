@@ -4,7 +4,7 @@ brief: "A complete chat over a realtime topic with history and replay after a re
 see:
   - ono-realtime
   - ono-websocket
-  - ono-live-prices
+  - ono-realtime-presence
 blocks:
   - p: >-
       This program shows a chat on a ruled realtime topic: typed events, a

@@ -54,7 +54,7 @@ menu:
   - title: Middleware
     pages: [guides/middleware, guides/settings, guides/own-middleware, guides/login, guides/protect, guides/cache, guides/openapi, guides/proxy]
   - title: Real time
-    pages: [guides/websocket, guides/realtime]
+    pages: [guides/websocket, guides/realtime, guides/realtime-users, guides/realtime-presence]
   - title: Operation
     pages: [guides/production]
   - title: Recipes

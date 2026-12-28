@@ -160,9 +160,10 @@ ws_user_loop_move :: proc(l: ^Ws_Loop, node: ^Ws_User_Node, entry: ^Ws_User_Entr
 	return false
 }
 
-// ws_user_identify identifies ws as user_id on its loop, replacing a previous id. It returns false
-// for an invalid id, a closed connection, a refused limit or a memory failure, leaving any
-// previous identity unchanged. Call it on the loop thread, in open, a handler or drain.
+// ws_user_identify identifies ws as user_id on its loop, replacing a previous id.
+// Fails: false for an invalid id, a closed connection, a refused limit or out of memory.
+// A failed identify keeps the previous identity unchanged.
+// Thread: loop thread, in open, a handler or drain. See: ws_user_current, ws_user_count
 ws_user_identify :: proc(ws: ^Ws($S), user_id: string, limit: int) -> bool {
 	if ws == nil || ws._closed || ws._conn == nil || ws._loop == nil || ws._loop.app == nil ||
 		!ws_user_valid_id(user_id) || limit < 0 {
@@ -196,8 +197,9 @@ ws_user_identify :: proc(ws: ^Ws($S), user_id: string, limit: int) -> bool {
 	return true
 }
 
-// ws_user_current returns the user id ws identified as, or "" when it never identified. The text
-// is valid until the connection closes or identifies again. Call it on the loop thread.
+// ws_user_current returns the user id ws identified as, or "" when it never identified.
+// Memory: valid until the connection closes or identifies again.
+// Thread: loop thread. See: ws_user_identify
 ws_user_current :: proc(ws: ^Ws($S)) -> string {
 	if ws == nil || ws._loop == nil {
 		return ""

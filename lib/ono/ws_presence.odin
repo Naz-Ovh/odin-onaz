@@ -15,11 +15,11 @@ WS_TOPIC_DEFAULT_MAX_ME_BYTES :: 1024
 // WS_TOPIC_DEFAULT_PRESENCE_MAX is the member limit of a full list when the rule leaves it at zero.
 WS_TOPIC_DEFAULT_PRESENCE_MAX :: 1000
 
-// Ws_Presence_Member is one member of a presence topic as members returns it: me is the JSON text.
+// Ws_Presence_Member is one member of a presence topic as ws_presence_members returns it.
 Ws_Presence_Member :: struct {
-	id:   u64,
-	user: string,
-	me:   string,
+	id:   u64, // Topic id of the member, from 1 up.
+	user: string, // Identified id of the connection, or "".
+	me:   string, // JSON text of the last value, or "null".
 }
 
 // Ws_Presence_Record is one immutable version of a presence member: identity, user and me JSON.

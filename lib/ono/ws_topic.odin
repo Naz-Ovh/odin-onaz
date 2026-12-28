@@ -59,45 +59,47 @@ WS_TOPIC_MEMBER_CLOSE :: u32(1 << 29)
 WS_TOPIC_MEMBER_LAST_SKIP :: u32(1 << 30)
 
 // Ws_Topic_Slow tells what happens to a member of a ruled topic whose output waits.
+// .Close ends it with 1013. .Drop sends one missed notice later. .Newest keeps the newest message of each key.
 Ws_Topic_Slow :: enum u8 {
 	Close,
 	Drop,
 	Newest,
 }
 
-// Ws_Topic_Rule is the rule of one topic pattern. Zero fields take the safe defaults documented in realtime.
+// Ws_Topic_Rule is the rule of one topic pattern. Zero fields take the defaults in their trailing comments.
 Ws_Topic_Rule :: struct {
-	history:         int,
-	history_bytes:   int,
-	history_seconds: int,
-	slow:            Ws_Topic_Slow,
-	max_topics:      int,
-	max_members:     int,
-	keep_seconds:    int,
-	presence:        bool,
-	presence_ms:     int,
-	max_me_bytes:    int,
-	presence_max:    int,
+	history:         int, // Messages kept per topic. 0 keeps none.
+	history_bytes:   int, // Bytes of kept messages per topic. 0 = 64 KiB.
+	history_seconds: int, // Age limit of kept messages, in seconds. 0 is no limit.
+	slow:            Ws_Topic_Slow, // .Close (0) by default.
+	max_topics:      int, // Topics alive at once for this pattern. 0 = 10,000.
+	max_members:     int, // Members of one topic. 0 is no limit.
+	keep_seconds:    int, // Seconds an empty topic stays. 0 uses history_seconds, else 60.
+	presence:        bool, // Turn on presence for the topic.
+	presence_ms:     int, // Presence flush period, in milliseconds. 0 = 50.
+	max_me_bytes:    int, // Largest encoded presence value, in bytes. 0 = 1024.
+	presence_max:    int, // Most members a full list may name. 0 = 1000.
 }
 
 // Ws_Topic_Join_Result is the outcome of joining a topic, ruled or plain.
 Ws_Topic_Join_Result :: enum u8 {
-	Joined,
-	Joined_Gap,
-	Full,
-	Invalid,
-	Closed,
-	Unavailable,
+	Joined, // Joined; any replay went out in order.
+	Joined_Gap, // Joined, but a reset goes out first.
+	Full, // The topic or pattern is at its member or topic limit.
+	Invalid, // Bad name, or a presence value over the limit.
+	Closed, // The connection is closed.
+	Unavailable, // Out of memory, or the engine refused the join.
 }
 
 // Ws_Topic_Publish_Result tells whether a publish used a topic rule, and how it ended.
 Ws_Topic_Publish_Result :: enum u8 {
-	Not_Ruled,
-	Ruled_Ok,
-	Ruled_Failed,
+	Not_Ruled, // No pattern matches; the caller publishes plainly.
+	Ruled_Ok, // The ruled publish was queued on every loop.
+	Ruled_Failed, // A loop refused, or the message could not be made.
 }
 
 // Ws_Topic_Encode builds the wire payload of one ruled message for its sequence.
+// Memory: the returned bytes belong to allocator; the caller frees them.
 Ws_Topic_Encode :: proc(data: rawptr, seq: u64, allocator: mem.Allocator) -> ([]u8, bool)
 
 // Ws_Topic_Pattern is one registered topic pattern with its resolved rule.
@@ -438,8 +440,11 @@ ws_topic_holder_done :: proc(info: ^Ws_Topic_Info) {
 	sync.mutex_unlock(&info.state.topics_mu)
 }
 
-// ws_topic_publish publishes one ruled message to topic on all loops. The encoder runs under the topic
-// lock, so sequence assignment, history and the queueing of the per-loop jobs agree in sequence order.
+// ws_topic_publish publishes one ruled message to topic on all loops.
+// Fails: .Ruled_Failed when a loop refused or the message could not be made; .Not_Ruled when the topic is not ruled.
+// Thread: any thread. The encoder runs under the topic lock, so sequence assignment, history and
+// the queueing of the per-loop jobs agree in sequence order.
+// Use: ono.ws_topic_publish(&app, "prices/AAPL", "AAPL", encode, data)
 ws_topic_publish :: proc(app: ^App($S), topic: string, key: string, encode: Ws_Topic_Encode, data: rawptr) -> Ws_Topic_Publish_Result {
 	root := app_root(app)
 	if root == nil || root._ws == nil {

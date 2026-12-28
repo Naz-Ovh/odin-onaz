@@ -20,8 +20,9 @@ Conn_State :: enum u8 {
 	Backoff,
 }
 
-// Client holds the connections of one loop. The caller owns it and uses it
-// only on its loop thread.
+// Client holds the connections of one loop. The caller owns it.
+// Memory: freed by client_destroy. Thread: its loop thread only; all client calls run there.
+// See: client_create, client_destroy, command_send
 Client :: struct {
 	store:         ^Store,
 	home:          ^loop.Loop,
@@ -48,6 +49,7 @@ Entry :: struct {
 }
 
 // Slot is one connection of a client, with its queues and buffers.
+// Leave its fields alone: only the client on its loop thread touches them.
 Slot :: struct {
 	client:         ^Client,
 	index:          int,
@@ -74,8 +76,11 @@ Slot :: struct {
 	out_dead:       int,
 }
 
-// client_create makes a client without opening any connection. The first
-// command starts the first connection attempt.
+// client_create makes a client without opening any connection.
+// The first command starts the first connection attempt.
+// Fails: nil and false for a nil store or loop, or out of memory.
+// Memory: the caller owns the client; free it with client_destroy.
+// Thread: the loop thread of l. Use: client, ok := redis_store.client_create(&store, &l, context.allocator)
 client_create :: proc(s: ^Store, l: ^loop.Loop, allocator: mem.Allocator = context.allocator) -> (^Client, bool) {
 	if s == nil || l == nil {
 		return nil, false
@@ -120,9 +125,10 @@ client_create :: proc(s: ^Store, l: ^loop.Loop, allocator: mem.Allocator = conte
 	return c, true
 }
 
-// client_destroy closes every connection. Every waiting command gets its
-// callback with Closed before memory is freed. Call on the loop thread and
-// outside command callbacks.
+// client_destroy closes every connection.
+// Every waiting command gets its callback with Closed before memory is freed.
+// Memory: frees the client and its buffers. Thread: loop thread, outside command callbacks.
+// Use: redis_store.client_destroy(client)
 client_destroy :: proc(c: ^Client) {
 	if c == nil || c.destroying {
 		return

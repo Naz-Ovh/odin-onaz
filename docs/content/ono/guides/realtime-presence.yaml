@@ -1,0 +1,215 @@
+key: ono-realtime-presence
+title: "Show who is online"
+brief: "You can keep one member list for a topic, and tell every member who joined, changed, or left."
+see:
+  - ono-realtime
+  - ono-chat
+  - ono-realtime-users
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: one room with presence"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:ono/realtime"
+
+        State :: struct {}
+
+        Me :: struct {
+        	name: string,
+        }
+
+        opened :: proc(ws: ^ono.Ws(State)) {
+        	id := ono.ws_basic_user(ws)
+        	if len(id) == 0 {
+        		ono.ws_close(ws, 1008, "log in first")
+        		return
+        	}
+        	if !realtime.identify(ws, id) {
+        		ono.ws_close(ws, 1008, "too many connections")
+        		return
+        	}
+        	result := realtime.join_as(ws, "room/general", Me{name = id})
+        	if result == .Full || result == .Unavailable {
+        		ono.ws_close(ws, 1013, "try again later")
+        	}
+        }
+
+        set_name :: proc(ws: ^ono.Ws(State), n: Me) {
+        	if !realtime.set_me(ws, "room/general", n) {
+        		fmt.eprintln("not a member, or the value is too large")
+        		return
+        	}
+        	if realtime.emit(ws, "named", n) != .Sent {
+        		return // The connection is gone.
+        	}
+        }
+
+        main :: proc() {
+        	app := ono.app_init(State, State{})
+        	defer ono.app_destroy(&app)
+
+        	password := os.get_env("USER_PASSWORD", context.allocator)
+        	defer delete(password)
+        	if len(password) == 0 {
+        		fmt.eprintln("USER_PASSWORD is empty")
+        		return
+        	}
+        	users := []middleware.Basic_User{{name = "alice", password = password}}
+
+        	realtime.topic(&app, "room/*", realtime.Topic{presence = true})
+        	realtime.events(&app, "/live", realtime.Events(State){
+        		on = {realtime.on("set_name", set_name)},
+        		open = opened,
+        	}, ono.Ws_Options{}, middleware.Basic{users = users})
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      A topic with `presence = true` keeps one record per member: a
+      number id from 1 up, the identified user of the connection, and
+      one value `me`, encoded as JSON once. `realtime.join_as(ws,
+      topic, me)` joins with a value. `realtime.set_me(ws, topic, me)`
+      replaces it later. Both run on the loop thread of the
+      connection. The value is gone when the member leaves. A plain
+      `realtime.join` is a member with `me` null. Identifying again
+      refreshes the user at once.
+  - table:
+      headers:
+        - "Server sends"
+        - "Meaning"
+      rows:
+        - - "`you`"
+          - "Right after the join: your own id, as `{\"id\":1}`."
+        - - "`members`"
+          - "The whole list, itself included: id, user and me for each member."
+        - - "`presence` with `joined`, `changed`, `left`"
+          - "What changed since the last list or presence frame."
+        - - "`presence` with `count`"
+          - "Only the number of members, over `presence_max`."
+  - h2: "Keep the list in the browser"
+  - code:
+      lang: js
+      title: "Browser code for the list"
+      code: |
+        const members = new Map();
+        let you = 0;
+        let count = null;
+        function draw() { /* Show members, or "count members" when count is set. */ }
+        const ws = new WebSocket("ws://" + location.host + "/live");
+        ws.onmessage = e => {
+          const m = JSON.parse(e.data);
+          if (m.event === "you") you = m.data.id;
+          if (m.event === "members") {
+            members.clear();
+            for (const x of m.data) members.set(x.id, x);
+            count = null;
+          }
+          if (m.event === "presence") {
+            if (m.data.count !== undefined) count = m.data.count;
+            for (const x of m.data.joined || []) members.set(x.id, x);
+            for (const x of m.data.changed || []) members.set(x.id, x);
+            for (const id of m.data.left || []) members.delete(id);
+          }
+          draw();
+        };
+  - p: >-
+      `members` replaces the list. `joined` and `changed` add or
+      replace one member. `left` removes one id. A `count` frame
+      carries no list, so show only the number until the next
+      `members` frame.
+  - h2: "Settings"
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`presence`"
+          - "false"
+          - "Turn presence on for the topic pattern."
+        - - "`presence_ms`"
+          - "50"
+          - "Flush period in milliseconds. Changes in one period go out as one frame."
+        - - "`max_me_bytes`"
+          - "1024"
+          - "Largest encoded `me` value of one member, in bytes. Over it, join is `Invalid` and `set_me` is false."
+        - - "`presence_max`"
+          - "1000"
+          - "Most members a full list may name. Over it, only `count` goes out."
+  - code:
+      lang: text
+      title: "Many changes, one flush"
+      code: |
+        one period (presence_ms):
+
+          join A ---+
+          join B ---+-- one flush --> one presence frame to every member
+          set_me C -+                joined:[A,B] changed:[C] left:[D]
+          leave D --+
+
+        join E and leave E in the same period: no frame mentions E.
+  - p: >-
+      Changes are coalesced into one flush per period. A burst of
+      joins costs one list or one presence frame, not one per join.
+      Joined and changed inside one period appears only in `joined`,
+      with the new value. Raise `presence_ms` for a room with many
+      joins. Lower it for a personal `me` value that must show at
+      once. Over `presence_max`, only the count goes out. When the
+      topic shrinks to the limit again, everybody gets a list.
+  - h2: "Read the list on the server"
+  - code:
+      lang: odin
+      title: "Snapshot of the members, from any thread"
+      code: |
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        show_members :: proc(app: ^ono.App(State)) {
+        	list := realtime.members(app, "room/general", context.allocator)
+        	defer realtime.members_destroy(list, context.allocator)
+        	for member in list {
+        		fmt.printfln("%d %s %s", member.id, member.user, member.me)
+        	}
+        }
+  - p: >-
+      `realtime.members` returns the members in id order, over all
+      loops. It returns nil for a topic without presence, an unknown
+      topic, or a memory failure. The slice and its texts belong to
+      the allocator you pass. `realtime.members_destroy` frees them.
+  - do_dont:
+      - title: "Do not put a mouse position in set_me on every move"
+        lang: odin
+        dont: |
+          // Wrong: positions are events, not identity.
+          on_move_wrong :: proc(ws: ^ono.Ws(State), p: Pos) {
+          	if !realtime.set_me(ws, "room/general", p) {
+          		return
+          	}
+          }
+        do: |
+          import "core:fmt"
+
+          // Right: publish with a key, on a topic with slow = .Newest.
+          on_move_right :: proc(app: ^ono.App(State), ws: ^ono.Ws(State), p: Pos) {
+          	if !realtime.publish(app, "room/general", "pos", p, realtime.user(ws)) {
+          		fmt.eprintln("position not published")
+          	}
+          }
+        note: >-
+          Each `set_me` encodes the value as JSON and clones user and
+          value into a new record. Each flush encodes one frame with
+          every changed member in full and sends it to every member.
+          With many moving members the frame grows with the topic and
+          goes to the whole topic. A position publish with a key
+          keeps only the newest position of each sender for a slow
+          member. Use `set_me` for a value that changes rarely, such
+          as a name.

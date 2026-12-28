@@ -7,10 +7,11 @@ import "onaz:ono"
 @(private)
 USER_ID_MAX_BYTES :: ono.WS_USER_ID_MAX_BYTES
 
-// identify marks ws as one connection of user_id, replacing any earlier id of this connection. It
-// returns false for an empty or over-long id, a closed connection, a user already at the
-// max_user_connections of its route, or a memory failure; a failed identify keeps the old id.
-// Call it on the loop thread, in open, in a handler or in drain.
+// identify marks ws as one connection of user_id, replacing any earlier id of this connection.
+// Fails: false for an empty or over-long id, a closed connection, a user already at the
+// max_user_connections of its route, or out of memory. A failed identify keeps the old id.
+// Thread: loop thread, in open, a handler or drain.
+// Use: if !realtime.identify(ws, name) { ono.ws_close(ws, 1008, "log in first") }
 identify :: proc(ws: ^ono.Ws($S), user_id: string) -> bool {
 	if ws == nil || len(user_id) == 0 || len(user_id) > USER_ID_MAX_BYTES {
 		return false
@@ -22,15 +23,18 @@ identify :: proc(ws: ^ono.Ws($S), user_id: string) -> bool {
 	return ono.ws_user_identify(ws, user_id, limit)
 }
 
-// user returns the id ws identified as, or "" when it never identified. The text stays valid
-// until the connection closes or identifies again. Call it on the loop thread.
+// user returns the id ws identified as, or "" when it never identified.
+// Memory: valid until the connection closes or identifies again.
+// Thread: loop thread; also in close. Use: name := realtime.user(ws)
 user :: proc(ws: ^ono.Ws($S)) -> string {
 	return ono.ws_user_current(ws)
 }
 
-// publish_user sends one event with data to every connection of user_id on all loops, from any
-// thread. The envelope is encoded once and shared by all receiving connections. It returns false
-// when nobody is connected as user_id or a loop refused the job, and never waits.
+// publish_user sends one event with data to every connection of user_id on all loops.
+// The envelope is encoded once and shared by all receiving connections.
+// Fails: false when nobody is connected as user_id or a loop refused the job. It never waits.
+// Memory: value is encoded in this call; nothing of it is kept. Thread: any thread.
+// Use: if !realtime.publish_user(&app, "alice", "note", n) { ... }
 publish_user :: proc(app: ^ono.App($S), user_id, event: string, value: $T) -> bool {
 	if app == nil || len(user_id) == 0 || len(user_id) > USER_ID_MAX_BYTES || len(event) == 0 {
 		return false
@@ -47,8 +51,9 @@ publish_user :: proc(app: ^ono.App($S), user_id, event: string, value: $T) -> bo
 	return ono.ws_user_publish(app, user_id, .Text, data)
 }
 
-// online returns how many connections of user_id are open now, from any thread. It allocates
-// nothing and reads zero for a user nobody holds.
+// online returns how many connections of user_id are open now.
+// Thread: any thread. It allocates nothing and reads zero for a user nobody holds.
+// Use: n := realtime.online(&app, "alice")
 online :: proc(app: ^ono.App($S), user_id: string) -> int {
 	return ono.ws_user_count(app, user_id)
 }

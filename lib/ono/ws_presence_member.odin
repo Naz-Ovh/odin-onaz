@@ -165,8 +165,9 @@ ws_presence_update_entry :: proc(l: ^Ws_Loop, entry: ^Ws_Presence_Entry, user_te
 	return true
 }
 
-// ws_topic_set_me replaces the me JSON of ws in a presence topic. It returns false when ws is not
-// a member, the topic has no presence or the JSON is over the limit. Call it on the loop thread.
+// ws_topic_set_me replaces the me JSON of ws in a presence topic.
+// Fails: false when ws is not a member, the topic has no presence, or the JSON is over the limit. The old value stays.
+// Thread: loop thread. Use: if !ono.ws_topic_set_me(ws, "room/7", me_json) { ... }
 ws_topic_set_me :: proc(ws: ^Ws($S), topic: string, me_json: []u8) -> bool {
 	if ws == nil || ws._closed || ws._conn == nil || ws._loop == nil || len(topic) == 0 || len(topic) > WS_TOPIC_MAX_NAME_BYTES {
 		return false
@@ -288,6 +289,9 @@ ws_presence_member_drain :: proc(member: ^Ws_Topic_Member) {
 }
 
 // ws_presence_members returns the members of a presence topic in id order, over all loops.
+// Fails: nil for a topic without presence, an unknown topic, or out of memory.
+// Memory: the slice and its texts belong to allocator; the caller frees them with the same allocator.
+// Thread: any thread. Use: list := ono.ws_presence_members(&app, "room/7", alloc)
 ws_presence_members :: proc(app: ^App($S), topic: string, allocator: mem.Allocator) -> []Ws_Presence_Member {
 	root := app_root(app)
 	if root == nil || root._ws == nil || allocator.procedure == nil {

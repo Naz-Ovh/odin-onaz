@@ -289,7 +289,9 @@ ws_user_app_decr :: proc(entry: ^Ws_User_Entry, loop_ptr: ^Ws_Loop) {
 	}
 }
 
-// ws_user_count returns the open connections of user_id on all loops of the app, allocating nothing.
+// ws_user_count returns the open connections of user_id on all loops of the app.
+// Thread: any thread. It allocates nothing and reads zero for an unknown user.
+// Use: n := ono.ws_user_count(&app, "alice")
 ws_user_count :: proc(app: ^App($S), user_id: string) -> int {
 	root := app_root(app)
 	if root == nil || root._ws == nil || !ws_user_valid_id(user_id) {
@@ -464,7 +466,10 @@ ws_user_publish_data :: proc(state: ^Ws_App, user_id: string, kind: Ws_Kind, dat
 	return accepted && !refused
 }
 
-// ws_user_publish sends data to every connection of user_id on all loops, encoded once.
+// ws_user_publish sends data to every connection of user_id on all loops, encoded once by the caller.
+// Fails: false when nobody is connected as user_id or a loop refused its job. It never waits.
+// Memory: data is framed in this call; nothing of it is kept. Thread: any thread.
+// Use: if !ono.ws_user_publish(&app, "alice", .Text, data) { ... }
 ws_user_publish :: proc(app: ^App($S), user_id: string, kind: Ws_Kind, data: []u8) -> bool {
 	root := app_root(app)
 	if root == nil || root._ws == nil {

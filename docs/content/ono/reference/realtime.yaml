@@ -1,0 +1,25 @@
+package: onaz:ono/realtime
+groups:
+  - title: Events
+    names: [Error, Limit_Action, Limit, Events, Handler, on, on_checked, ask, ask_checked, events, emit, data]
+  - title: Topics
+    names: [Slow, Topic, Join_Result, topic, join, leave, publish]
+  - title: Users
+    names: [identify, user, publish_user, online]
+  - title: Presence
+    names: [Member, join_as, set_me, members, members_destroy]
+  - title: Later answers
+    names: [Answer, answer_later, answer, answer_error]
+advanced: []
+internal: []
+symbols:
+  identify:
+    trap:
+      wrong: "id, ok := ono.ws_param(ws, \"id\"); realtime.identify(ws, id)"
+      right: "name := ono.ws_basic_user(ws); realtime.identify(ws, name)"
+      why: "Anybody can write any address. The id must come from a checked login, session or token."
+  set_me:
+    trap:
+      wrong: "realtime.set_me(ws, \"room/general\", Pos{x, y}) on every mouse move"
+      right: "realtime.publish(app, \"room/general\", \"pos\", p, realtime.user(ws)) with slow = .Newest"
+      why: "Each flush sends every changed member in full to every member. A keyed publish keeps only the newest position of each sender."

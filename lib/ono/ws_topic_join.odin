@@ -36,12 +36,15 @@ ws_topic_join_plain :: proc(ws: ^Ws($S), topic: string) -> Ws_Topic_Join_Result 
 	return .Closed
 }
 
-// ws_topic_join joins ws to topic. Without a pattern it subscribes like ws_join. Call it on the loop thread.
+// ws_topic_join joins ws to topic. Without a pattern it subscribes like ws_join.
+// Thread: loop thread. Use: result := ono.ws_topic_join(ws, "room/7", since)
 ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws_Topic_Join_Result {
 	return ws_topic_join_ex(ws, topic, since, nil, false)
 }
 
-// ws_topic_join_as joins ws to topic with one me JSON text for presence topics. Call it on the loop thread.
+// ws_topic_join_as joins ws to topic with one me JSON text for presence topics.
+// Fails: Invalid when the JSON is over max_me_bytes of a presence topic; a re-join keeps the membership.
+// Thread: loop thread. Use: result := ono.ws_topic_join_as(ws, "room/7", me_json, since)
 ws_topic_join_as :: proc(ws: ^Ws($S), topic: string, me_json: []u8, since: Maybe(u64) = nil) -> Ws_Topic_Join_Result {
 	return ws_topic_join_ex(ws, topic, since, me_json, true)
 }
@@ -297,7 +300,8 @@ ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json:
 	return .Joined
 }
 
-// ws_topic_leave removes ws from topic. Without a pattern it unsubscribes like ws_leave. Call it on the loop thread.
+// ws_topic_leave removes ws from topic and tells whether it was a member. Without a pattern it unsubscribes like ws_leave.
+// Thread: loop thread. Use: if ono.ws_topic_leave(ws, "room/7") { ... }
 ws_topic_leave :: proc(ws: ^Ws($S), topic: string) -> bool {
 	if ws == nil || len(topic) == 0 || len(topic) > WS_TOPIC_MAX_NAME_BYTES {
 		return false

@@ -17,45 +17,51 @@ MAX_OPEN_QUESTIONS_LIMIT :: 1024
 @(private)
 MAX_EVENT_NAME_BYTES :: 1024
 
-// Error is a failure reported to a question: code is a short machine word, message is human text. The zero value is success.
+// Error is a failure reported to a question: code is a short machine word,
+// message is human text. The zero value is success.
 Error :: struct {
-	code:    string,
-	message: string,
+	code:    string, // Short machine word, such as "busy".
+	message: string, // Human text for the same failure.
 }
 
 // Limit_Action tells what a rate limit does when a bucket is empty.
+// .Close closes the connection with 1008. .Drop ignores the message.
 Limit_Action :: enum u8 {
 	Close,
 	Drop,
 }
 
 // Limit is the incoming token bucket of one connection. A zero field means no limit in that dimension.
+// Thread: one bucket per connection, read on its loop thread.
+// Use: limit = {messages_per_second = 50, bytes_per_second = 64 * 1024, action = .Close}
 Limit :: struct {
-	messages_per_second: int,
-	bytes_per_second:    int,
-	action:              Limit_Action,
+	messages_per_second: int, // Tokens per second; 0 is no limit.
+	bytes_per_second:    int, // Tokens per second; 0 is no limit.
+	action:              Limit_Action, // .Close (0) by default.
 }
 
 // Events configures one realtime route. on holds the handlers from on, on_checked, ask and ask_checked.
-// open and close run like the callbacks of ono.ws. limit is zero for no limit. max_open_questions 0 uses DEFAULT_MAX_OPEN_QUESTIONS.
-// max_user_connections caps the open connections of one user on all loops; 0 is no limit.
+// open and close run like the callbacks of ono.ws. limit is zero for no limit.
+// Memory: events() copies the handler names; the struct may stay on the stack.
+// Use: realtime.Events(State){on = {realtime.on("move", on_move)}}
 Events :: struct($S: typeid) {
-	on:                   []Handler(S),
+	on:                   []Handler(S), // Required; at least one handler.
 	open:                 proc(ws: ^ono.Ws(S)),
 	close:                proc(ws: ^ono.Ws(S), code: u16, reason: string),
 	drain:                proc(ws: ^ono.Ws(S)),
 	limit:                Limit,
-	max_open_questions:   int,
-	max_user_connections: int,
+	max_open_questions:   int, // Open questions per connection. 0 uses 64.
+	max_user_connections: int, // Open connections of one user on all loops. 0 is no limit.
 }
 
-// Handler is one event or question of a route, made by on, on_checked, ask or ask_checked. Build it only with those procs.
+// Handler is one event or question of a route, made by on, on_checked, ask or ask_checked.
+// Build it only with those procs; its fields are set by them.
 Handler :: struct($S: typeid) {
-	name:     string,
-	ask:      bool,
-	fn:       rawptr,
-	check_fn: rawptr,
-	call:     proc(c: ^Call),
+	name:     string, // Event name; copied by events().
+	ask:      bool, // True for a question handler from ask or ask_checked.
+	fn:       rawptr, // The handler proc, set by on or ask.
+	check_fn: rawptr, // The check proc, set by on_checked or ask_checked.
+	call:     proc(c: ^Call), // Dispatch trampoline, set by on or ask.
 }
 
 // Call_Fail tells why a handler call did not run or could not be answered.
@@ -145,6 +151,7 @@ encode_call_answer :: #force_inline proc(c: ^Call, out: $R, e: Error) {
 }
 
 // on registers a fire-and-forget event handler: no answer is sent for it.
+// Memory: name is copied at events(). Use: realtime.on("move", on_move)
 on :: proc(name: string, handler: proc(ws: ^ono.Ws($S), v: $T)) -> Handler(S) {
 	h: Handler(S)
 	h.name = name
@@ -161,6 +168,7 @@ on :: proc(name: string, handler: proc(ws: ^ono.Ws($S), v: $T)) -> Handler(S) {
 }
 
 // on_checked is on with a check proc: a value the check refuses gets an error event and the handler does not run.
+// Memory: name is copied at events(). Use: realtime.on_checked("move", on_move, check_move)
 on_checked :: proc(
 	name: string,
 	handler: proc(ws: ^ono.Ws($S), v: $T),
@@ -185,6 +193,7 @@ on_checked :: proc(
 }
 
 // ask registers a question handler: its return value answers the question, or its Error does.
+// Memory: name is copied at events(). Use: realtime.ask("save", on_save)
 ask :: proc(
 	name: string,
 	handler: proc(ws: ^ono.Ws($S), v: $T) -> ($R, Error),
@@ -206,6 +215,7 @@ ask :: proc(
 }
 
 // ask_checked is ask with a check proc: a value the check refuses gets an error answer and the handler does not run.
+// Memory: name is copied at events(). Use: realtime.ask_checked("save", on_save, check_save)
 ask_checked :: proc(
 	name: string,
 	handler: proc(ws: ^ono.Ws($S), v: $T) -> ($R, Error),
@@ -232,6 +242,9 @@ ask_checked :: proc(
 }
 
 // events registers one realtime route on app at pattern, like ono.ws with typed event handlers.
+// Fails: a wrong cfg is noted in ono.app_error; the server then does not start.
+// Thread: call before start, like every route registration.
+// Use: realtime.events(&app, "/live/:id", cfg, ono.Ws_Options{})
 events :: proc(
 	a: ^ono.App($S),
 	pattern: string,
@@ -258,7 +271,10 @@ events :: proc(
 	ono.ws(a, pattern, handlers, opts, ..mws)
 }
 
-// emit sends one event with data to one connection. Call it on the loop thread of ws, for example in a handler.
+// emit sends one event with data to one connection.
+// Fails: .Invalid for a nil ws or an empty event; other results come from ono.ws_send_json.
+// Thread: loop thread of ws, for example in a handler.
+// Use: if realtime.emit(ws, "moved", v) != .Sent { return }
 emit :: proc(ws: ^ono.Ws($S), event: string, value: $T) -> ono.Ws_Result {
 	if ws == nil || len(event) == 0 {
 		return .Invalid
@@ -268,7 +284,9 @@ emit :: proc(ws: ^ono.Ws($S), event: string, value: $T) -> ono.Ws_Result {
 }
 
 // data returns the own data of one connection, zero at first use and freed with the connection.
-// One type per connection: a later call with another type returns nil. Call it on the loop thread.
+// Fails: nil for a nil ws, a second type on the same connection, or out of memory.
+// Memory: owned by the connection; freed when it closes.
+// Thread: loop thread, in open, handlers and close. Use: conn := realtime.data(ws, Conn)
 data :: proc(ws: ^ono.Ws($S), $T: typeid) -> ^T {
 	conn := cast(^Conn(S))ono.ws_aux(ws)
 	if conn == nil {

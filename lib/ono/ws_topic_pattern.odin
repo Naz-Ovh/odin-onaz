@@ -4,6 +4,9 @@ import "core:strings"
 import "core:sync"
 
 // ws_topic_register registers one topic pattern on the app that owns it and returns a startup problem or empty.
+// Fails: the problem text for a wrong pattern or rule, a duplicate pattern, or registration after start.
+// Memory: pattern and rule are copied; they may live on the caller's stack.
+// Thread: call before start. Use: problem := ono.ws_topic_register(&app, "prices/*", rule)
 ws_topic_register :: proc(app: ^App($S), pattern: string, rule: Ws_Topic_Rule) -> string {
 	root := app_root(app)
 	if root == nil {

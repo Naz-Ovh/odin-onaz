@@ -4,7 +4,8 @@ brief: "You can take typed events and questions over a WebSocket, join topics wi
 see:
   - ono-websocket
   - ono-chat
-  - ono-live-prices
+  - ono-realtime-users
+  - ono-realtime-presence
 blocks:
   - code:
       lang: odin

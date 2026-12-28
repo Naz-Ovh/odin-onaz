@@ -1,0 +1,175 @@
+key: ono-realtime-users
+title: "Message one user"
+brief: "You can send one event to every open connection of one user, on a phone and a laptop at once."
+see:
+  - ono-realtime
+  - ono-realtime-presence
+  - ono-login
+  - ono-websocket
+blocks:
+  - code:
+      lang: odin
+      title: "Smallest program: one user, two devices"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:os"
+        import "onaz:ono"
+        import "onaz:ono/middleware"
+        import "onaz:ono/realtime"
+
+        State :: struct {
+        	app: ^ono.App(State),
+        }
+
+        Note :: struct {
+        	text: string,
+        }
+
+        opened :: proc(ws: ^ono.Ws(State)) {
+        	name := ono.ws_basic_user(ws)
+        	if len(name) == 0 || !realtime.identify(ws, name) {
+        		ono.ws_close(ws, 1008, "log in first, or too many devices")
+        	}
+        }
+
+        note :: proc(ws: ^ono.Ws(State), n: Note) {
+        	if !realtime.publish_user(ws.app.app, realtime.user(ws), "note", n) {
+        		fmt.eprintln("note not sent")
+        	}
+        }
+
+        notify :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+        	n := ono.bind_json(c, Note) or_return
+        	me := middleware.basic_user(c)
+        	if len(me) == 0 {
+        		return ono.err(401, "login first")
+        	}
+        	if !realtime.publish_user(c.app.app, me, "note", n) {
+        		return ono.err(404, "no open connection")
+        	}
+        	body := fmt.aprintf("sent to %d connections", realtime.online(c.app.app, me), allocator = c.arena)
+        	return ono.text(202, body)
+        }
+
+        main :: proc() {
+        	app := ono.app_init(State, State{})
+        	defer ono.app_destroy(&app)
+        	app.state.app = &app
+
+        	password := os.get_env("USER_PASSWORD", context.allocator)
+        	defer delete(password)
+        	if len(password) == 0 {
+        		fmt.eprintln("USER_PASSWORD is empty")
+        		return
+        	}
+        	users := []middleware.Basic_User{{name = "alice", password = password}}
+        	auth := middleware.Basic{users = users}
+
+        	realtime.events(&app, "/live", realtime.Events(State){
+        		on = {realtime.on("note", note)},
+        		open = opened,
+        		max_user_connections = 4,
+        	}, ono.Ws_Options{}, auth)
+        	ono.post(&app, "/notify", notify, auth)
+
+        	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+        		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+        	}
+        }
+  - p: >-
+      `realtime.identify(ws, user_id)` marks this connection as one
+      connection of that user. The id is 1 to 128 bytes. Identifying
+      again with another id replaces the old one. A failed identify
+      keeps the old id. `realtime.user(ws)` returns the current id, or
+      an empty string. `realtime.publish_user(app, user_id, event,
+      value)` sends one event to every open connection of the user, on
+      every loop. The envelope is encoded once.
+  - p: >-
+      `publish_user` returns false when nobody is connected as that
+      user, or when a loop queue is full. It returns false also for an
+      empty or over-long id, an empty event name, or a value that
+      cannot be encoded. True means the loops took the job. It does
+      not mean every socket took the message. A connection whose
+      output waits too long drops its copy. The other connections of
+      the user still get it. `realtime.online(app, user_id)` returns
+      how many connections are open now. It is 0 for a user nobody
+      holds.
+  - h2: "Send from any thread"
+  - p: >-
+      Send from a WebSocket handler, an HTTP handler, or a job thread.
+      `publish_user` never waits.
+  - code:
+      lang: odin
+      title: "Publish from a job thread"
+      code: |
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        send_note :: proc(app: ^ono.App(State), user_id: string, text: string) {
+        	if !realtime.publish_user(app, user_id, "note", Note{text = text}) {
+        		fmt.eprintln("note not sent to", user_id)
+        	}
+        }
+  - h2: "Who may name the user"
+  - p: >-
+      The user id must come from a login you checked. Basic gives
+      `ono.ws_basic_user(ws)`. A session gives the value you stored at
+      login. The server copied the checked value into connection
+      memory before `open` runs.
+  - code:
+      lang: odin
+      title: "Identify from a session"
+      code: |
+        import "onaz:ono"
+        import "onaz:ono/realtime"
+
+        opened_from_session :: proc(ws: ^ono.Ws(State)) {
+        	id, ok := ono.ws_session_get(ws, "user")
+        	if !ok || !realtime.identify(ws, id) {
+        		ono.ws_close(ws, 1008, "log in first")
+        	}
+        }
+  - do_dont:
+      - title: "Name the user from a checked login, not from the address"
+        lang: odin
+        dont: |
+          // Anybody can open /live/bob. The address is client text.
+          opened_wrong :: proc(ws: ^ono.Ws(State)) {
+          	id, ok := ono.ws_param(ws, "id")
+          	if !ok || !realtime.identify(ws, id) {
+          		ono.ws_close(ws, 1008, "no user")
+          	}
+          }
+        do: |
+          // The login middleware checked this name before the upgrade.
+          opened_right :: proc(ws: ^ono.Ws(State)) {
+          	name := ono.ws_basic_user(ws)
+          	if len(name) == 0 || !realtime.identify(ws, name) {
+          		ono.ws_close(ws, 1008, "log in first")
+          	}
+          }
+        note: >-
+          A client can write any address. With the address as the id,
+          anybody takes another user's messages. A checked session,
+          Basic name or token subject cannot be chosen by the client.
+  - h2: "Limits"
+  - table:
+      headers:
+        - "Setting"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "`max_user_connections`"
+          - "0 (no limit)"
+          - "Most open connections of one user on all loops. Over it, `identify` returns false."
+        - - "`id`"
+          - "1 to 128 bytes"
+          - "Empty, longer, or closed connections fail `identify` and keep the old id."
+  - p: >-
+      A route that never identifies allocates nothing for users.
+      `identify` and `user` run on the loop thread: in `open`, in
+      handlers and in `drain`. `user` also runs in `close`.
+      `publish_user` and `online` run from any thread.

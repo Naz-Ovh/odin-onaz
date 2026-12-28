@@ -13,13 +13,15 @@ Failure :: enum u8 {
 
 // Store holds settings shared by every loop client. It is owned by the caller
 // and must stay at a stable address and not be copied after first use.
+// Memory: owned by the caller for the life of its clients. Thread: settings are
+// read on client loop threads; the counters update atomically.
 Store :: struct {
-	options:              redis.Connect_Options,
+	options:              redis.Connect_Options, // Host, port, login, db and RESP version.
 	prefix:               string, // Put before every key. Empty means "ono:".
-	connections_per_loop: int,    // Zero means 1.
-	timeout_ms:           int,    // Limit for one command. Zero means 1000.
+	connections_per_loop: int,    // Connections of one loop client. Zero means 1, at most 64.
+	timeout_ms:           int,    // Limit for one command, in milliseconds. Zero means 1000.
 	max_waiting:          int,    // Commands of one loop that may wait. Zero means 4096.
-	on_failure:           Failure,
+	on_failure:           Failure, // Read by middleware when Redis does not answer.
 	// Counters for stats(). Leave them alone after first use: the package
 	// updates them from loop threads, and users must not write them.
 	stat_commands:        u64,
@@ -33,7 +35,8 @@ Stats :: struct {
 	commands, failures, timeouts, reconnects: u64,
 }
 
-// stats reads the counters. It is safe to call from any thread.
+// stats reads the counters of s. A nil store reads zero counters.
+// Thread: any thread. Memory: the result is a copy, owned by the caller.
 stats :: proc(s: ^Store) -> Stats {
 	if s == nil {
 		return {}

@@ -1,0 +1,10 @@
+package: onaz:ono/middleware/redis_store
+groups:
+  - title: Client
+    names: [Store, Failure, Stats, stats, Client, client_create, client_destroy]
+  - title: Commands
+    names: [Command, Result, command_send, command_cancel]
+  - title: Connections
+    names: [Slot]
+advanced: []
+internal: []

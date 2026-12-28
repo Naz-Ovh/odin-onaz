@@ -17,25 +17,26 @@ TOPIC_DEFAULT_MAX_TOPICS :: 10_000
 TOPIC_MAX_KEY_BYTES :: 1024
 
 // Slow tells what happens to a member of a ruled topic whose output waits.
+// .Close ends it with 1013. .Drop sends one missed notice later. .Newest keeps the newest message of each key.
 Slow :: enum u8 {
 	Close,
 	Drop,
 	Newest,
 }
 
-// Topic configures one topic pattern. The zero value of a field takes the safe default in the table of the README.
+// Topic configures one topic pattern. A zero field takes the default in its trailing comment.
 Topic :: struct {
-	history:         int,
-	history_bytes:   int,
-	history_seconds: int,
-	slow:            Slow,
-	max_topics:      int,
-	max_members:     int,
-	keep_seconds:    int,
-	presence:        bool,
-	presence_ms:     int,
-	max_me_bytes:    int,
-	presence_max:    int,
+	history:         int, // Messages kept per topic. 0 keeps none.
+	history_bytes:   int, // Bytes of kept messages per topic. 0 = 64 KiB.
+	history_seconds: int, // Age limit of kept messages, in seconds. 0 is no limit.
+	slow:            Slow, // .Close (0) by default.
+	max_topics:      int, // Topics alive at once for this pattern. 0 = 10,000.
+	max_members:     int, // Members of one topic. 0 is no limit.
+	keep_seconds:    int, // Seconds an empty topic stays. 0 uses history_seconds, else 60.
+	presence:        bool, // Turn on presence for the topic.
+	presence_ms:     int, // Presence flush period, in milliseconds. 0 = 50.
+	max_me_bytes:    int, // Largest encoded presence value, in bytes. 0 = 1024.
+	presence_max:    int, // Most members a full list may name. 0 = 1000.
 }
 
 // Join_Result is the outcome of realtime.join.
@@ -84,6 +85,8 @@ topic_rule :: #force_inline proc(cfg: Topic) -> ono.Ws_Topic_Rule {
 }
 
 // topic registers one topic pattern on app. pattern is an exact topic name or a prefix ending in /*.
+// Fails: a wrong pattern or setting is noted in ono.app_error; the server then does not start.
+// Thread: call before start. Use: realtime.topic(&app, "prices/*", realtime.Topic{history = 100})
 topic :: proc(app: ^ono.App($S), pattern: string, cfg: Topic) {
 	if app == nil {
 		return
@@ -95,6 +98,7 @@ topic :: proc(app: ^ono.App($S), pattern: string, cfg: Topic) {
 }
 
 // join adds ws to topic on its loop. since is the last sequence the client kept, or nil for live only.
+// Thread: loop thread of ws. Use: result := realtime.join(ws, "room/7", since)
 join :: proc(ws: ^ono.Ws($S), name: string, since: Maybe(u64) = nil) -> Join_Result {
 	result := ono.ws_topic_join(ws, name, since)
 	switch result {
@@ -115,13 +119,17 @@ join :: proc(ws: ^ono.Ws($S), name: string, since: Maybe(u64) = nil) -> Join_Res
 }
 
 // leave removes ws from topic on its loop and tells whether it was a member.
+// Thread: loop thread of ws. Use: if realtime.leave(ws, "room/7") { ... }
 leave :: proc(ws: ^ono.Ws($S), name: string) -> bool {
 	return ono.ws_topic_leave(ws, name)
 }
 
-// publish sends one event with data to every subscriber of topic on all loops. The envelope is encoded
-// once. On a ruled topic the message also carries its sequence, and key picks the newest slot of
-// a slow member under the Newest rule. Without a pattern it behaves like the plain publish of ono.
+// publish sends one event with data to every subscriber of topic on all loops. The envelope is encoded once.
+// On a ruled topic the message also carries its sequence, and key picks the newest slot of a slow
+// member under the Newest rule. Without a pattern it behaves like the plain publish of ono.
+// Fails: false for a nil app, an empty name or event, an over-long key, or a refused loop queue.
+// Memory: value is encoded in this call; nothing of it is kept. Thread: any thread.
+// Use: realtime.publish(&app, "prices/AAPL", "tick", price, "AAPL")
 publish :: proc(app: ^ono.App($S), name, event: string, value: $T, key := "") -> bool {
 	if app == nil || len(name) == 0 || len(event) == 0 || len(key) > TOPIC_MAX_KEY_BYTES {
 		return false

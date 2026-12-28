@@ -6,6 +6,7 @@ import redis "onaz:db/redis"
 import "onaz:net/loop"
 
 // Result is the outcome passed to a command callback.
+// .Ok owns the reply. .Timeout, .Closed, .Full and .Bad_Reply carry an empty reply.
 Result :: enum u8 {
 	Ok,
 	Timeout,
@@ -26,6 +27,7 @@ Cmd_State :: enum u8 {
 
 // Command is owned by the caller and must stay in place until its callback
 // runs or it is cancelled. The zero value is ready to use.
+// Memory: caller-owned; the package writes its fields while the command runs. Leave them alone after command_send.
 Command :: struct {
 	state:          Cmd_State,
 	client:         ^Client,
@@ -43,10 +45,11 @@ Command :: struct {
 	link_prev:      ^Command,
 }
 
-// command_send queues one command without blocking and never runs done
-// inside this call. Args from first_key for key_count places always get
-// the prefix. Call on the loop thread. False means the command was not
-// taken and done will not run. A taken command may later get Full.
+// command_send queues one command without blocking and never runs done inside this call.
+// Args from first_key for key_count places always get the prefix. Nothing is guessed from the command name.
+// Fails: false means the command was not taken and done will not run. A taken command may later get Full.
+// Memory: args are copied out in this call; they may be freed after it returns.
+// Thread: loop thread. Use: if !redis_store.command_send(client, &cmd, args, done, data) { ... }
 @(require_results)
 command_send :: proc(
 	c: ^Client,
@@ -108,7 +111,8 @@ command_send :: proc(
 
 // command_cancel stops a command so its callback never runs. A sent command
 // gets a discard place, so its late reply cannot reach another command.
-// Call on the loop thread of the client that owns the command.
+// Memory: after this call the caller may reuse or free the Command.
+// Thread: loop thread of the client that owns the command. Use: redis_store.command_cancel(&cmd)
 command_cancel :: proc(cmd: ^Command) {
 	if cmd == nil {
 		return

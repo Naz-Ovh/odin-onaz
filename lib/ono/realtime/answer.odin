@@ -76,8 +76,9 @@ Event_Data :: struct($T: typeid) {
 	data:  T,
 }
 
-// Answer names one deferred question. It may be copied and used from any thread while the app lives.
-// A closed connection makes it stale: answer and answer_error then return false.
+// Answer names one deferred question. Copy it whole; its fields are opaque.
+// Memory: safe to use from any thread while the app lives. A closed connection makes it stale.
+// See: answer_later, answer, answer_error
 Answer :: struct {
 	table:      rawptr,
 	slot:       i32,
@@ -210,6 +211,8 @@ generation_next :: proc(g: u32) -> u32 {
 }
 
 // answer_later takes the deferred answer of the question whose handler runs now on ws.
+// Fails: false outside an ask handler, on a second call, or at max_open_questions.
+// Thread: loop thread, inside the ask handler. Use: answer, ok := realtime.answer_later(ws)
 answer_later :: proc(ws: ^ono.Ws($S)) -> (Answer, bool) {
 	conn := cast(^Conn(S))ono.ws_aux(ws)
 	if conn == nil || conn.route == nil || conn.current == nil || conn.current.taken {
@@ -229,7 +232,10 @@ answer_later :: proc(ws: ^ono.Ws($S)) -> (Answer, bool) {
 	return Answer{table = rawptr(&conn.route.deferred), slot = slot, generation = generation}, true
 }
 
-// answer sends value as the answer of a deferred question, from any thread. It succeeds once.
+// answer sends value as the answer of a deferred question. It succeeds once.
+// Fails: false for a stale answer, a second call, or when the answer cannot go out.
+// Memory: value is encoded in this call. Thread: any thread.
+// Use: if !realtime.answer(job.answer, Saved{text = job.text}) { ... }
 answer :: proc(a: Answer, value: $T) -> bool {
 	core := cast(^Deferred_Core)a.table
 	if core == nil || a.slot < 0 || core.post == nil {
@@ -247,7 +253,9 @@ answer :: proc(a: Answer, value: $T) -> bool {
 	return answer_deliver(a, core, words, text)
 }
 
-// answer_error sends an error as the answer of a deferred question, from any thread. It succeeds once.
+// answer_error sends an error as the answer of a deferred question. It succeeds once.
+// Fails: false for a stale answer, a second call, or when the answer cannot go out.
+// Thread: any thread. Use: if !realtime.answer_error(a, "failed", "could not save") { ... }
 answer_error :: proc(a: Answer, code, message: string) -> bool {
 	core := cast(^Deferred_Core)a.table
 	if core == nil || a.slot < 0 || core.post == nil {
