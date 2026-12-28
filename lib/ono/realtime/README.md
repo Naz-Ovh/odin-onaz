@@ -2,7 +2,9 @@
 
 Typed events over the WebSocket routes of `onaz:ono`, with topics that keep
 history and rules for slow readers, direct messages to one user on every
-connection, and presence for topics.
+connection, presence for topics, and spaces with their own state. An event
+handler gets one decoded value, a question handler gets one decoded value and
+its return value answers the question.
 
 A complete small program:
 
@@ -274,6 +276,268 @@ main :: proc() {
 	realtime.events(&app, "/live/:id", realtime.Events(State) {
 		on = {realtime.on("tick", tick)},
 		open = opened,
+	})
+
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
+}
+```
+
+## Spaces
+
+A space is one running game, whiteboard or document at one path: `/game/7`
+is one space, `/game/8` another. The first member's loop owns the space; every
+callback except `enter` runs there, never two of one space at once and never
+one inside another. Messages of members on other loops are batched per turn,
+and one send to all members encodes once for every loop. `sp.state` is the
+state of the space, `sp.app` the state of the app, and `sp.members` the array
+of its members: write `for m in sp.members { ... }` in a callback. `sp` and
+its members must not be kept after a callback returns.
+
+| Field of `Space(State, Game)` | Default | Meaning |
+| --- | --- | --- |
+| `enter` | nil: everybody | Runs on the member's own loop before it joins: login check and `identify`. False closes with 1008. |
+| `start` | nil: true | Runs for the first member on zero state; false closes it with 1013. It runs on the loop, so begin slow work outside it and return at once. |
+| `open` | nil: true | Runs for one joining member. False closes it with 1008. |
+| `on` | with `bytes` or `tick` | Typed handlers from `space_on`, like `on`. |
+| `bytes` | nil | Binary messages, as `proc(sp, m, data)`. |
+| `close` | nil | Runs once for a member that joined and leaves. |
+| `tick` | nil | Runs at `tick_ms` for every space of the route with members, with the time since the last tick. |
+| `stop` | nil | The last call of a started space: hand a copy of the state away to save it outside the loop. |
+| `tick_ms` | 50 | Tick rate in milliseconds. One timer per route and loop drives every space. |
+| `idle_seconds` | 30 | How long an empty space keeps its state for a returning member. |
+| `max_spaces` | 10000 | Spaces alive at once for this route. More closes with 1013. |
+| `max_members` | 1000 | Members of one space. More closes with 1008. |
+| `slow` | `.Close` | What a member whose output waits more than the route `max_waiting` gets: 1013 close, or the message skipped with `.Drop`. `.Newest` is a startup error. |
+| `limit` | zero | Incoming token bucket per connection (messages and bytes per second), like at `events`. |
+| `max_user_connections` | 0 | Most open connections of one user on all loops. 0 is no limit. |
+
+`space_send_all(sp, event, value, except_id)` and `space_send(sp, m, event,
+value)` send typed events; the `*_bytes` forms send binary. `space_kick(sp,
+m, code, reason)` closes one member, `space_end(sp)` ends the space (1001 for
+every member, then `stop`). Sends, kick and end run on the owner loop only
+and return false at once on any other thread; other threads use `space_call`.
+`member_data(m, T)` is per-member data like `data` for connections.
+`space_call(&app, "/game/7", run, data)` runs `run(sp, data)` once on the
+owner loop from any thread and returns false without calling it when no such
+space exists; when the space ended before the run, `sp` is nil. Wrong settings
+are startup errors in `ono.app_error`.
+
+A game: ticks broadcast the newest position, and a slow member just skips
+the frames it cannot read, because the next tick is newer.
+
+```odin
+package main
+
+import "core:fmt"
+import "core:time"
+import "onaz:ono"
+import "onaz:ono/realtime"
+
+State :: struct {}
+
+Game :: struct {
+	xs: [16]i32, // One position slot per player, by member id.
+}
+
+Move :: struct {
+	dx: i32,
+}
+
+Moved :: struct {
+	x: i32,
+}
+
+Players :: struct {
+	xs: []i32,
+}
+
+moved :: proc(sp: ^realtime.Live_Space(State, Game), m: ^realtime.Space_Member(State, Game), v: Move) {
+	idx := int(m.id) - 1
+	if idx < 0 || idx >= len(sp.state.xs) {
+		return
+	}
+	sp.state.xs[idx] += v.dx
+	_ = realtime.space_send_all(sp, "moved", Moved{x = sp.state.xs[idx]}, m.id)
+}
+
+tick :: proc(sp: ^realtime.Live_Space(State, Game), dt: time.Duration) {
+	_ = dt
+	_ = realtime.space_send_all(sp, "players", Players{xs = sp.state.xs[:]})
+}
+
+main :: proc() {
+	app := ono.app_init(State, State{})
+	defer ono.app_destroy(&app)
+
+	realtime.space(&app, "/game/:id", realtime.Space(State, Game){
+		on      = {realtime.space_on("move", moved)},
+		tick    = tick,
+		tick_ms = 50,
+		slow    = .Drop,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
+
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
+}
+```
+
+A shared document: the default `.Close` rule, because a member that cannot
+keep up must reconnect and load the whole state again instead of missing
+edits. `start` and `stop` run on the loop, so both hand their work to a
+one-thread pool with a small queue: `start` begins the load, `space_call`
+brings the result back (members that came earlier get the state with that
+broadcast, and `open` sends it to later members), and `stop` queues a copy
+to be saved. `stop` runs while the server still runs, so its save is queued
+before `listen` returns; the deferred `pool_destroy` then waits for that
+last save, and only then is the program done.
+
+```odin
+package main
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "onaz:ono"
+import "onaz:ono/realtime"
+import pool "onaz:task/work_pool"
+
+State :: struct {}
+app: ono.App(State)
+doc_pool: pool.Pool // One thread for loads and saves, so they stay in order.
+
+Doc :: struct {
+	text:   string,
+	loaded: bool,
+}
+Edit :: struct { text: string }
+
+// Job is one load or save for the pool; its strings are owned by the job.
+Job :: struct {
+	work: pool.Work,
+	load: bool,
+	path: string,
+	text: string,
+}
+
+// All document strings use the default allocator, so any thread may free them.
+// run_job reads or writes one document on a pool thread; a load returns by space_call.
+run_job :: proc(w: ^pool.Work) {
+	job := cast(^Job)w.data
+	if job.load {
+		job.text, _ = strings.clone(load_document(job.path), runtime.heap_allocator())
+		if !realtime.space_call(&app, job.path, loaded, rawptr(job)) {
+			delete(job.text, runtime.heap_allocator())
+			delete(job.path, runtime.heap_allocator())
+			free(job, runtime.heap_allocator())
+		}
+		return
+	}
+	save_document(job.text)
+	delete(job.text, runtime.heap_allocator())
+	free(job, runtime.heap_allocator())
+}
+
+// loaded runs on the owner loop with the loaded text and gives it to everybody.
+loaded :: proc(sp: ^realtime.Live_Space(State, Doc), data: rawptr) {
+	job := cast(^Job)data
+	text := job.text
+	delete(job.path, runtime.heap_allocator())
+	free(job, runtime.heap_allocator())
+	if sp == nil || sp.state.loaded {
+		delete(text, runtime.heap_allocator())
+		return
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = text
+	sp.state.loaded = true
+	_ = realtime.space_send_all(sp, "edited", Edit{text = sp.state.text})
+}
+
+load_document :: proc(_path: string) -> string { return "" } // Your blocking read, on the pool thread.
+save_document :: proc(_text: string) {} // Your blocking write, on the pool thread.
+
+// submit queues one job on the pool; false when the pool refuses it.
+submit :: proc(job: ^Job) -> bool {
+	job.work = {run = run_job, data = job}
+	return pool.pool_submit(&doc_pool, &job.work) == .None
+}
+
+// started begins the load on the pool and returns at once; false refuses the space.
+started :: proc(sp: ^realtime.Live_Space(State, Doc)) -> bool {
+	id, _ := realtime.space_param(sp, "id")
+	path, perr := strings.concatenate({"/doc/", id}, runtime.heap_allocator())
+	if perr != nil {
+		return false
+	}
+	job := new(Job, runtime.heap_allocator())
+	job^ = Job{load = true, path = path}
+	if !submit(job) {
+		delete(path, runtime.heap_allocator())
+		free(job, runtime.heap_allocator())
+		return false
+	}
+	return true
+}
+
+// opened sends the loaded document to a member that joins after the load.
+opened :: proc(sp: ^realtime.Live_Space(State, Doc), m: ^realtime.Space_Member(State, Doc)) -> bool {
+	if sp.state.loaded {
+		_ = realtime.space_send(sp, m, "edited", Edit{text = sp.state.text})
+	}
+	return true
+}
+
+// edited takes one whole document text; before the load it is refused with an event.
+edited :: proc(sp: ^realtime.Live_Space(State, Doc), m: ^realtime.Space_Member(State, Doc), v: Edit) {
+	if !sp.state.loaded {
+		_ = realtime.space_send(sp, m, "error", Edit{text = "document not loaded yet"})
+		return
+	}
+	text, terr := strings.clone(v.text, runtime.heap_allocator())
+	if terr != nil {
+		_ = realtime.space_send(sp, m, "error", Edit{text = "out of memory"})
+		return
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = text
+	_ = realtime.space_send_all(sp, "edited", Edit{text = text}, m.id)
+}
+
+// stopped queues a copy of the document for the pool, then frees the state's text.
+stopped :: proc(sp: ^realtime.Live_Space(State, Doc)) {
+	text, terr := strings.clone(sp.state.text, runtime.heap_allocator())
+	if terr != nil {
+		fmt.eprintln("document save skipped: out of memory")
+		return
+	}
+	job := new(Job, runtime.heap_allocator())
+	job^ = Job{text = text}
+	if !submit(job) {
+		fmt.eprintln("document save skipped: pool refused it")
+		delete(text, runtime.heap_allocator())
+		free(job, runtime.heap_allocator())
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = ""
+}
+
+main :: proc() {
+	app = ono.app_init(State, State{})
+	defer ono.app_destroy(&app)
+	if pool.pool_init(&doc_pool, {max_threads = 1, max_waiting = 8}) != .None {
+		fmt.eprintln("work pool did not start")
+		return
+	}
+	defer pool.pool_destroy(&doc_pool) // Waits for the last queued save after listen returns.
+
+	realtime.space(&app, "/doc/:id", realtime.Space(State, Doc){
+		start = started,
+		open  = opened,
+		on    = {realtime.space_on("edit", edited)},
+		stop  = stopped,
 	})
 
 	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {

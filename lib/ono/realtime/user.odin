@@ -16,6 +16,13 @@ identify :: proc(ws: ^ono.Ws($S), user_id: string) -> bool {
 	if ws == nil || len(user_id) == 0 || len(user_id) > USER_ID_MAX_BYTES {
 		return false
 	}
+	if ono.ws_is_space(ws) {
+		m := cast(^ono.Ws_Space_Member)ono.ws_aux(ws)
+		if m == nil {
+			return false
+		}
+		return ono.ws_user_identify(ws, user_id, m.route.max_user_conns)
+	}
 	limit := 0
 	if conn := cast(^Conn(S))ono.ws_aux(ws); conn != nil && conn.route != nil {
 		limit = conn.route.max_user_conns

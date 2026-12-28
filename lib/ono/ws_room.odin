@@ -127,7 +127,7 @@ ws_room :: proc(
 			ws_room_handle_close(ws)
 		},
 	}
-	ws_register_room(a, pattern, handlers, opts, rr, mws)
+	ws_register_room(a, pattern, handlers, opts, rr, mws, false)
 }
 
 @(private)

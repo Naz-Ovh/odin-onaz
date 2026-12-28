@@ -4,7 +4,7 @@ import njson "onaz:encoding/njson"
 
 // parse_envelope reads id, event and the raw data span of one message in one cursor pass.
 @(private)
-parse_envelope :: proc(route: ^Route($S), src: []u8, key_scratch: ^[dynamic]u8, value_scratch: ^[dynamic]u8) -> Envelope {
+parse_envelope :: proc(table: []Hash_Entry, max_name_len: int, src: []u8, key_scratch: ^[dynamic]u8, value_scratch: ^[dynamic]u8) -> Envelope {
 	env := Envelope{event_index = -1}
 	c := njson.cursor_init(src)
 	kind, kerr := njson.cursor_peek_kind(&c)
@@ -55,7 +55,7 @@ parse_envelope :: proc(route: ^Route($S), src: []u8, key_scratch: ^[dynamic]u8, 
 				env.problem = .Bad_Envelope
 			} else {
 				seen_event = true
-				env.problem = parse_event_field(route, &c, &env, value_scratch)
+				env.problem = parse_event_field(table, max_name_len, &c, &env, value_scratch)
 			}
 		case "data":
 			if seen_data {
@@ -151,7 +151,7 @@ parse_id_field :: proc(c: ^njson.Cursor, env: ^Envelope, value_scratch: ^[dynami
 
 // parse_event_field reads the event name at the cursor and looks it up in the route table.
 @(private)
-parse_event_field :: proc(route: ^Route($S), c: ^njson.Cursor, env: ^Envelope, value_scratch: ^[dynamic]u8) -> Problem_Kind {
+parse_event_field :: proc(table: []Hash_Entry, max_name_len: int, c: ^njson.Cursor, env: ^Envelope, value_scratch: ^[dynamic]u8) -> Problem_Kind {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
 		return .Bad_Json
@@ -170,7 +170,7 @@ parse_event_field :: proc(route: ^Route($S), c: ^njson.Cursor, env: ^Envelope, v
 		return .None
 	}
 	env.event_ok = true
-	if idx, ok := route_find(route, s); ok {
+	if idx, ok := hash_find(table, max_name_len, s); ok {
 		env.event_index = idx
 	}
 	return .None

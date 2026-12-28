@@ -81,36 +81,35 @@ Envelope :: struct {
 	data_present: bool,
 }
 
-// route_table_build makes the hash table of event names and reports a duplicate name.
+// hash_table_build makes the hash table of event names and reports a duplicate name.
 @(private)
-route_table_build :: proc(route: ^Route($S), alloc: mem.Allocator) -> ([]Hash_Entry, string) {
-	n := len(route.entries)
+hash_table_build :: proc(names: []string, alloc: mem.Allocator) -> (table: []Hash_Entry, max_name_len: int, problem: string) {
 	capacity := 8
-	for capacity < n * 2 {
+	for capacity < len(names) * 2 {
 		capacity *= 2
 	}
-	table, err := make([]Hash_Entry, capacity, alloc)
+	made, err := make([]Hash_Entry, capacity, alloc)
 	if err != nil {
-		return nil, "out of memory"
+		return nil, 0, "out of memory"
 	}
 	for i in 0 ..< capacity {
-		table[i].index = -1
+		made[i].index = -1
 	}
 	mask := u64(capacity - 1)
-	for h, i in route.entries {
-		if len(h.name) > route.max_name_len {
-			route.max_name_len = len(h.name)
+	for name, i in names {
+		if len(name) > max_name_len {
+			max_name_len = len(name)
 		}
-		pos := route_hash(h.name) & mask
-		for table[pos].index >= 0 {
-			if table[pos].name == h.name {
-				return nil, "two handlers share one event name"
+		pos := route_hash(name) & mask
+		for made[pos].index >= 0 {
+			if made[pos].name == name {
+				return nil, max_name_len, "two handlers share one event name"
 			}
 			pos = (pos + 1) & mask
 		}
-		table[pos] = Hash_Entry{name = h.name, index = i32(i)}
+		made[pos] = Hash_Entry{name = name, index = i32(i)}
 	}
-	return table, ""
+	return made, max_name_len, ""
 }
 
 // route_hash is the FNV-1a hash of an event name.
@@ -124,16 +123,16 @@ route_hash :: #force_inline proc(name: string) -> u64 {
 	return h
 }
 
-// route_find looks an event name up in the startup table. It allocates nothing.
+// hash_find looks an event name up in a startup table. It allocates nothing.
 @(private)
-route_find :: #force_inline proc(route: ^Route($S), name: string) -> (index: int, ok: bool) {
-	if route == nil || len(route.table) == 0 || len(name) > route.max_name_len {
+hash_find :: #force_inline proc(table: []Hash_Entry, max_name_len: int, name: string) -> (index: int, ok: bool) {
+	if len(table) == 0 || len(name) > max_name_len {
 		return -1, false
 	}
-	mask := u64(len(route.table) - 1)
+	mask := u64(len(table) - 1)
 	pos := route_hash(name) & mask
 	for {
-		entry := &route.table[pos]
+		entry := &table[pos]
 		if entry.index < 0 {
 			return -1, false
 		}
@@ -326,7 +325,7 @@ message_handle :: proc(ws: ^ono.Ws($S), conn: ^Conn(S), kind: ono.Ws_Kind, data:
 	value_scratch: [dynamic]u8
 	key_scratch.allocator = alloc
 	value_scratch.allocator = alloc
-	env := parse_envelope(route, data, &key_scratch, &value_scratch)
+	env := parse_envelope(route.table, route.max_name_len, data, &key_scratch, &value_scratch)
 	if env.problem == .Bad_Json {
 		if env.id_present && env.id_valid {
 			send_error_answer(ws, alloc, env.id, "bad_json", "invalid JSON")

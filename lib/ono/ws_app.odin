@@ -34,6 +34,7 @@ Ws_App :: struct {
 	codec_ready:         bool,
 	comp_scratch:        [dynamic]u8,
 	users:               ^Ws_User_Table, // Identified users of this app, made at the first identify.
+	space_registry:      ^Ws_Space_Registry, // Spaces of this app tree, made at the first space route.
 	deflated_conns:      int, // Atomic count of open deflated connections on this app.
 	room_history_bytes:  u64, // Atomic total history text bytes of the rooms of this app.
 	publish_refusals:    u64, // Atomic count of loop queue refusals during publish.
@@ -237,6 +238,7 @@ ws_app_destroy :: proc(a: ^App($S)) {
 	ws_rooms_destroy(state)
 	ws_topics_destroy(state)
 	ws_users_destroy(state)
+	ws_space_registry_destroy(state)
 	if state.codec_ready {
 		wc.codec_destroy(&state.codec)
 		state.codec_ready = false

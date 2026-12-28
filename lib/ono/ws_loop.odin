@@ -16,6 +16,8 @@ Ws_Job_Kind :: enum u8 {
 	User_Publish,
 	Presence_Publish,
 	Close_All,
+	Space_Batch,
+	Space_Call,
 }
 
 // Ws_Job is one owned piece of work for a loop. data points into buf for sends and closes.
@@ -82,6 +84,7 @@ Ws_Loop :: struct {
 	topic_refused_dirty: u32, // Atomic: non-zero while topic_refused_parts may be non-empty.
 	users:             ^Ws_Loop_Users, // Identified users of this loop, made at its first identify; loop thread only.
 	presence_armed:    ^Ws_Presence_Info, // Presence states whose flush timer this loop armed.
+	spaces:            ^Ws_Loop_Spaces, // Space state of this loop, made at its first space join; Release store, Acquire load.
 	sweeps:          u64,
 	scratch:         Req_Arena,
 	scratch_ready:   bool,
@@ -309,6 +312,7 @@ ws_dead_unlink :: proc(l: ^Ws_Loop, node: rawptr) {
 ws_loop_reset :: proc(l: ^Ws_Loop) {
 	ws_presence_loop_reset(l)
 	ws_user_loop_reset(l)
+	ws_space_loop_reset(l)
 	ws_loop_reap_dead(l)
 	box := l.arena_free
 	for box != nil {

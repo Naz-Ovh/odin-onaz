@@ -1,7 +1,11 @@
 package realtime
 
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "core:time"
+import pool "onaz:task/work_pool"
 import "onaz:ono"
 
 // The examples of README.md: the complete program, compiled and run here.
@@ -252,4 +256,258 @@ test_realtime_readme_presence_program :: proc(t: ^testing.T) {
 		testing.expect_value(t, list[0].me, `{"name":"ada2"}`)
 	}
 	members_destroy(list, context.allocator)
+}
+
+// Rd_Game is the space state of the README game program.
+Rd_Game :: struct {
+	xs: [16]i32, // One position slot per player, by member id.
+}
+
+// Rd_Game_Move is one move of the README game program.
+Rd_Game_Move :: struct {
+	dx: i32,
+}
+
+// Rd_Game_Moved is one position report of the README game program.
+Rd_Game_Moved :: struct {
+	x: i32,
+}
+
+// Rd_Game_Players is the positions message of the README game program.
+Rd_Game_Players :: struct {
+	xs: []i32,
+}
+
+// rd_game_moved applies one move and reports the position to the others.
+rd_game_moved :: proc(sp: ^Live_Space(Rd_State, Rd_Game), m: ^Space_Member(Rd_State, Rd_Game), v: Rd_Game_Move) {
+	idx := int(m.id) - 1
+	if idx < 0 || idx >= len(sp.state.xs) {
+		return
+	}
+	sp.state.xs[idx] += v.dx
+	_ = space_send_all(sp, "moved", Rd_Game_Moved{x = sp.state.xs[idx]}, m.id)
+}
+
+// rd_game_tick broadcasts the positions of all players.
+rd_game_tick :: proc(sp: ^Live_Space(Rd_State, Rd_Game), dt: time.Duration) {
+	_ = dt
+	_ = space_send_all(sp, "players", Rd_Game_Players{xs = sp.state.xs[:]})
+}
+
+@(test)
+test_realtime_readme_spaces_game_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	space(&app, "/game/:id", Space(Rd_State, Rd_Game){
+		on      = {space_on("move", rd_game_moved)},
+		tick    = rd_game_tick,
+		tick_ms = 50,
+		slow    = .Drop,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	a, aok := rt_open(t, rs.port, "/game/1")
+	defer rt_close_cli(&a)
+	b, bok := rt_open(t, rs.port, "/game/1")
+	defer rt_close_cli(&b)
+	if !aok || !bok {
+		return
+	}
+	// The first tick shows that b joined: a member never gets what was sent before it came.
+	first := rt_next_text(t, &b)
+	testing.expectf(t, strings.contains(first, `"event":"players"`), "first message of b: %s", first)
+	rt_send_text(t, &a, `{"event":"move","data":{"dx":5}}`)
+	saw_moved := false
+	for steps in 0 ..< 40 {
+		_ = steps
+		text := rt_next_text(t, &b)
+		if strings.contains(text, `"event":"moved"`) {
+			x, xok := rt_field_i64(text, "x")
+			testing.expectf(t, xok && x >= 5, "moved position %d", x)
+			saw_moved = true
+			break
+		}
+	}
+	testing.expect(t, saw_moved, "the moved report arrived")
+}
+
+// Rd_Doc is the space state of the README document program.
+Rd_Doc :: struct {
+	text:   string,
+	loaded: bool,
+}
+
+// Rd_Edit is one edit of the README document program.
+Rd_Edit :: struct {
+	text: string,
+}
+
+// Rd_Job is one load or save of the README document program.
+Rd_Job :: struct {
+	work: pool.Work,
+	load: bool,
+	path: string,
+	text: string,
+}
+
+// rd_doc_pool is the one-thread pool of the README document program.
+rd_doc_pool: pool.Pool
+
+// rd_doc_app is the app of the README document test, for its load threads.
+rd_doc_app: ^ono.App(Rd_State)
+
+// rd_doc_run_job reads or writes one document on a pool thread; a load returns by space_call.
+rd_doc_run_job :: proc(w: ^pool.Work) {
+	job := cast(^Rd_Job)w.data
+	if job.load {
+		job.text, _ = strings.clone(rd_doc_load_document(job.path), runtime.heap_allocator())
+		if !space_call(rd_doc_app, job.path, rd_doc_loaded, rawptr(job)) {
+			delete(job.text, runtime.heap_allocator())
+			delete(job.path, runtime.heap_allocator())
+			free(job, runtime.heap_allocator())
+		}
+		return
+	}
+	rd_doc_save_document(job.text)
+	delete(job.text, runtime.heap_allocator())
+	free(job, runtime.heap_allocator())
+}
+
+// rd_doc_submit queues one job on the pool; false when the pool refuses it.
+rd_doc_submit :: proc(job: ^Rd_Job) -> bool {
+	job.work = {run = rd_doc_run_job, data = job}
+	return pool.pool_submit(&rd_doc_pool, &job.work) == .None
+}
+
+// rd_doc_edited takes one whole document text; before the load it is refused with an event.
+rd_doc_edited :: proc(sp: ^Live_Space(Rd_State, Rd_Doc), m: ^Space_Member(Rd_State, Rd_Doc), v: Rd_Edit) {
+	if !sp.state.loaded {
+		_ = space_send(sp, m, "error", Rd_Edit{text = "document not loaded yet"})
+		return
+	}
+	text, terr := strings.clone(v.text, runtime.heap_allocator())
+	if terr != nil {
+		_ = space_send(sp, m, "error", Rd_Edit{text = "out of memory"})
+		return
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = text
+	_ = space_send_all(sp, "edited", Rd_Edit{text = text}, m.id)
+}
+
+// rd_doc_opened sends the loaded document to a member that joins after the load.
+rd_doc_opened :: proc(sp: ^Live_Space(Rd_State, Rd_Doc), m: ^Space_Member(Rd_State, Rd_Doc)) -> bool {
+	if sp.state.loaded {
+		_ = space_send(sp, m, "edited", Rd_Edit{text = sp.state.text})
+	}
+	return true
+}
+
+// rd_doc_loaded runs on the owner loop with the loaded text and gives it to everybody.
+rd_doc_loaded :: proc(sp: ^Live_Space(Rd_State, Rd_Doc), data: rawptr) {
+	job := cast(^Rd_Job)data
+	text := job.text
+	delete(job.path, runtime.heap_allocator())
+	free(job, runtime.heap_allocator())
+	if sp == nil || sp.state.loaded {
+		delete(text, runtime.heap_allocator())
+		return
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = text
+	sp.state.loaded = true
+	_ = space_send_all(sp, "edited", Rd_Edit{text = sp.state.text})
+}
+
+// rd_doc_load_document is the blocking read itself; it runs only on the worker thread.
+rd_doc_load_document :: proc(_path: string) -> string {
+	return "loaded doc"
+}
+
+// rd_doc_started begins the load on the pool and returns at once; false refuses the space.
+rd_doc_started :: proc(sp: ^Live_Space(Rd_State, Rd_Doc)) -> bool {
+	id, _ := space_param(sp, "id")
+	path, perr := strings.concatenate({"/doc/", id}, runtime.heap_allocator())
+	if perr != nil {
+		return false
+	}
+	job := new(Rd_Job, runtime.heap_allocator())
+	job^ = Rd_Job{load = true, path = path}
+	if !rd_doc_submit(job) {
+		delete(path, runtime.heap_allocator())
+		free(job, runtime.heap_allocator())
+		return false
+	}
+	return true
+}
+
+// rd_doc_save_document is the blocking write itself; it runs only on the worker thread.
+rd_doc_save_document :: proc(_text: string) {
+}
+
+// rd_doc_stopped queues a copy of the document for the pool and returns at once.
+rd_doc_stopped :: proc(sp: ^Live_Space(Rd_State, Rd_Doc)) {
+	text, terr := strings.clone(sp.state.text, runtime.heap_allocator())
+	if terr != nil {
+		fmt.eprintln("document save skipped: out of memory")
+		return
+	}
+	job := new(Rd_Job, runtime.heap_allocator())
+	job^ = Rd_Job{text = text}
+	if !rd_doc_submit(job) {
+		fmt.eprintln("document save skipped: pool refused it")
+		delete(text, runtime.heap_allocator())
+		free(job, runtime.heap_allocator())
+	}
+	delete(sp.state.text, runtime.heap_allocator())
+	sp.state.text = ""
+}
+
+@(test)
+test_realtime_readme_spaces_document_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+	rd_doc_app = &app
+	defer rd_doc_app = nil
+	testing.expect(t, pool.pool_init(&rd_doc_pool, {max_threads = 1, max_waiting = 8}) == .None, "work pool started")
+	defer pool.pool_destroy(&rd_doc_pool)
+	space(&app, "/doc/:id", Space(Rd_State, Rd_Doc){
+		start = rd_doc_started,
+		open  = rd_doc_opened,
+		on    = {space_on("edit", rd_doc_edited)},
+		stop  = rd_doc_stopped,
+	})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	a, aok := rt_open(t, rs.port, "/doc/1")
+	defer rt_close_cli(&a)
+	b, bok := rt_open(t, rs.port, "/doc/1")
+	defer rt_close_cli(&b)
+	if !aok || !bok {
+		return
+	}
+	// The loaded text arrives at the first member from the load thread.
+	saw_loaded := false
+	for steps in 0 ..< 40 {
+		_ = steps
+		if strings.contains(rt_next_text(t, &a), "loaded doc") {
+			saw_loaded = true
+			break
+		}
+	}
+	testing.expect(t, saw_loaded, "the loaded document arrived")
+	// The later member got the loaded document from open as its first frame.
+	rt_expect_text(t, &b, `{"event":"edited","data":{"text":"loaded doc"}}`)
+	rt_send_text(t, &a, `{"event":"edit","data":{"text":"hello doc"}}`)
+	rt_expect_text(t, &b, `{"event":"edited","data":{"text":"hello doc"}}`)
 }

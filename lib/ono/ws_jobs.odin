@@ -26,6 +26,10 @@ ws_loop_drop_job :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 		ws_user_pub_release(pub)
 	case .Presence_Publish:
 		ws_presence_flight_release(pub)
+	case .Space_Batch:
+		ws_space_batch_release(pub)
+	case .Space_Call:
+		ws_space_call_drop(pub)
 	case .Send_Text, .Send_Binary, .Close, .Close_All:
 	}
 }
@@ -214,6 +218,7 @@ ws_loop_post_hook :: proc(lp: ^loop.Loop, data: rawptr) {
 		return
 	}
 	defer ws_loop_reap_dead(wl)
+	ws_spaces_turn(wl)
 	head := ws_loop_detach_one_batch(wl)
 	if head != nil {
 		ws_loop_run_batch(wl, head)
@@ -224,8 +229,11 @@ ws_loop_post_hook :: proc(lp: ^loop.Loop, data: rawptr) {
 	ws_loop_run_local(wl)
 	// A flush sends, a send can close a connection, and its close callback may publish: such a job has no
 	// post, and a job of another thread behind it makes none either, so it must run before the loop sleeps.
-	for ws_topics_flush_needed(wl) {
-		ws_topics_flush_loop(wl)
+	for ws_topics_flush_needed(wl) || ws_spaces_flush_needed(wl) {
+		if ws_topics_flush_needed(wl) {
+			ws_topics_flush_loop(wl)
+		}
+		ws_spaces_flush_loop(wl)
 		if !ws_loop_run_local(wl) {
 			break
 		}
@@ -282,6 +290,16 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			ws_presence_flight_run(l, job, pflight)
 			ws_presence_flight_release(job.pub)
 		}
+	case .Space_Batch:
+		batch := cast(^Ws_Space_Batch)job.pub
+		if batch != nil {
+			ws_space_batch_run(l, batch)
+		}
+	case .Space_Call:
+		call := cast(^Ws_Space_Call)job.pub
+		if call != nil {
+			ws_space_call_run(l, call)
+		}
 	case .Close_All:
 		ws_server.close_all(l.ws, job.code, string(job.data))
 	case .Send_Text, .Send_Binary, .Close:
@@ -299,7 +317,7 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			_, _ = ws_server.send_binary(conn, job.data)
 		case .Close:
 			_ = ws_server.end(conn, job.code, string(job.data))
-		case .Publish, .Topic_Publish, .User_Publish, .Presence_Publish, .Close_All:
+		case .Publish, .Topic_Publish, .User_Publish, .Presence_Publish, .Close_All, .Space_Batch, .Space_Call:
 		}
 	}
 }

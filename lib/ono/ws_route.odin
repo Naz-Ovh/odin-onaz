@@ -35,6 +35,7 @@ Ws_Route :: struct($S: typeid) {
 	idle_seconds:     int,
 	max_connections:  int,
 	compress:         bool,
+	is_space:         bool, // A realtime space route; set at registration.
 }
 
 // ws_with_opts registers a ws route with its settings.
@@ -62,7 +63,7 @@ ws :: proc{
 
 @(private)
 ws_register :: proc(a: ^App($S), pattern: string, handlers: Ws_Handlers(S), opts: Ws_Options, mws: []Middleware(S)) {
-	ws_register_room(a, pattern, handlers, opts, nil, mws)
+	ws_register_room(a, pattern, handlers, opts, nil, mws, false)
 }
 
 // ws_register_room prepares one ws route and registers it on a, with an optional room config.
@@ -74,6 +75,7 @@ ws_register_room :: proc(
 	opts: Ws_Options,
 	room: ^Ws_Room_Route(S),
 	mws: []Middleware(S),
+	is_space: bool,
 ) {
 	root := app_root(a)
 	if root == nil || a._bad {
@@ -86,7 +88,7 @@ ws_register_room :: proc(
 	if !ok {
 		return
 	}
-	p := ws_route_prepare(handlers, opts, room, &env)
+	p := ws_route_prepare(handlers, opts, room, &env, is_space)
 	if len(p.problem) > 0 {
 		app_note(root, "websocket", pattern, p.problem)
 		return
@@ -130,6 +132,7 @@ ws_route_prepare :: proc(
 	opts: Ws_Options,
 	room: ^Ws_Room_Route(S),
 	env: ^Prepare_Env,
+	is_space: bool,
 ) -> Prepared {
 	d, p := prepared_new(env, Ws_Route(S))
 	if d == nil {
@@ -190,6 +193,7 @@ ws_route_prepare :: proc(
 	d.idle_seconds = opts.idle_seconds
 	d.max_connections = opts.max_connections
 	d.compress = opts.compress
+	d.is_space = is_space
 	return p
 }
 

@@ -120,6 +120,14 @@ ws_route_data :: proc(ws: ^Ws($S)) -> rawptr {
 	return route.handlers.user_data
 }
 
+// ws_is_space tells whether the route that serves ws is a realtime space route.
+ws_is_space :: proc(ws: ^Ws($S)) -> bool {
+	if ws == nil || ws._route == nil {
+		return false
+	}
+	return (cast(^Ws_Route(S))ws._route).is_space
+}
+
 // ws_aux returns the private state slot of the route layer of ws (for example ws_room or realtime).
 ws_aux :: proc(ws: ^Ws($S)) -> rawptr {
 	if ws == nil {

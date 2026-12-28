@@ -288,6 +288,25 @@ emit :: proc(ws: ^ono.Ws($S), event: string, value: $T) -> ono.Ws_Result {
 // Memory: owned by the connection; freed when it closes.
 // Thread: loop thread, in open, handlers and close. Use: conn := realtime.data(ws, Conn)
 data :: proc(ws: ^ono.Ws($S), $T: typeid) -> ^T {
+	if ono.ws_is_space(ws) {
+		prefix := cast(^Space_Member_Prefix)ono.ws_aux(ws)
+		if prefix == nil {
+			return nil
+		}
+		if prefix.user_data != nil {
+			if prefix.user_type != typeid_of(T) {
+				return nil
+			}
+			return cast(^T)prefix.user_data
+		}
+		p, err := new(T, prefix.allocator)
+		if err != nil || p == nil {
+			return nil
+		}
+		prefix.user_data = rawptr(p)
+		prefix.user_type = typeid_of(T)
+		return p
+	}
 	conn := cast(^Conn(S))ono.ws_aux(ws)
 	if conn == nil {
 		return nil
@@ -380,11 +399,19 @@ route_prepare :: proc(a: ^ono.App($S), pattern: string, cfg: Events(S)) -> (rout
 		entries[i].name = cloned
 	}
 	r.entries = entries
-	table, problem2 := route_table_build(r, alloc)
+	names, nerr := make([]string, len(entries), alloc)
+	if nerr != nil {
+		return nil, "out of memory"
+	}
+	for entry, i in entries {
+		names[i] = entry.name
+	}
+	table, max_name_len, problem2 := hash_table_build(names, alloc)
 	if len(problem2) > 0 {
 		return nil, problem2
 	}
 	r.table = table
+	r.max_name_len = max_name_len
 	r.deferred.prep_alloc = alloc
 	r.deferred.blocks = make([dynamic][]Deferred_Slot, 0, 0, alloc)
 	r.deferred.free_head = -1
