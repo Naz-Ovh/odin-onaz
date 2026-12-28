@@ -1,0 +1,10 @@
+# Commands run from the collection root, so that -collection:onaz=lib works.
+set working-directory := '../../..'
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
+tmp := if os() == "windows" { env("TEMP") } else { `mkdir -p build/.tmp && cd build/.tmp && pwd` }
+exe := if os() == "windows" { ".exe" } else { "" }
+
+# Build and start the live prices; another port: just run 9000
+run port="8084":
+    odin run examples/realtime/prices -collection:onaz=lib -internal-cached -out:"{{ tmp }}/prices{{ exe }}" -- {{ port }}

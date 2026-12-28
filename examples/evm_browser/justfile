@@ -1,0 +1,10 @@
+# Commands run from the collection root, so that -collection:onaz=lib works.
+set working-directory := '../..'
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
+tmp := if os() == "windows" { env("TEMP") } else { `mkdir -p build/.tmp && cd build/.tmp && pwd` }
+
+# Build the WASM module and serve the page; open the printed address (needs node)
+run:
+    node examples/evm_browser/build_wasm.cjs --strict --out:"{{ tmp }}/evm_browser.wasm"
+    node examples/evm_browser/fixture_server.cjs --wasm "{{ tmp }}/evm_browser.wasm"

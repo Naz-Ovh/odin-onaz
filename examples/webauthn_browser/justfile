@@ -1,0 +1,7 @@
+# Commands run from the collection root, so that -collection:onaz=lib works.
+set working-directory := '../..'
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
+# Run the passkey example in a headless Brave (needs node and brave-browser)
+run:
+    node examples/webauthn_browser/run_brave.cjs --opt-in

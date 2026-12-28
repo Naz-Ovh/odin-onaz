@@ -1,0 +1,10 @@
+# Commands run from the collection root, so that -collection:onaz=lib works.
+set working-directory := '../..'
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
+tmp := if os() == "windows" { env("TEMP") } else { `mkdir -p build/.tmp && cd build/.tmp && pwd` }
+exe := if os() == "windows" { ".exe" } else { "" }
+
+# Build and start the database demo with mock PostgreSQL and MySQL servers
+run *args="--mock-net --port 8088":
+    odin run examples/db_api -collection:onaz=lib -internal-cached -out:"{{ tmp }}/db_api{{ exe }}" -- {{ args }}
