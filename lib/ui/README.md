@@ -127,4 +127,4 @@ with `style = ui.PLAIN`.
 ## Tests
 
 The tests are headless, with a fake text interface and scripted events. Run
-them with `just test-changed` from the repository root.
+them with `odin test lib/ui -collection:onaz=lib` from the repository root.

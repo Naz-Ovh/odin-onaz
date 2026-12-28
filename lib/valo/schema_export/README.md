@@ -131,7 +131,7 @@ text that reads back as the same number. A limit of NaN or infinity is read as
 
 ## Tests
 
-`just test-changed`, or `odin test lib/valo/schema_export -collection:onaz=lib`. The tests check the
+`odin test lib/valo/schema_export -collection:onaz=lib`. The tests check the
 exact text for each kind and step, that `njson` reads every schema, and, on
 thousands of random inputs per rule set, that whatever `valo.validate_json`
 accepts also passes the schema. A small checker in the tests knows the keywords

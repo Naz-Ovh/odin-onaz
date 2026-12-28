@@ -132,7 +132,11 @@ File helpers such as `yaml.unmarshal_file` and
 `toml.unmarshal_file` are excluded from js builds with
 `#+build !js` and remain available on native targets.
 
-For daily work, `just test-changed` tests only the packages that changed
+For daily work, test only the package you changed:
+`odin test lib/<package> -collection:onaz=lib`, with
+`-define:ODIN_TEST_NAMES=<package>.<test>` for single tests.
+
+`just test-changed` tests the packages that changed
 since their tests last passed, plus every package that imports them. The
 first run tests everything. `just test-changed --list` shows the packages
 without testing them. The Odin tool
