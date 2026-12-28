@@ -113,6 +113,25 @@ Known differences: `uws` and `h2o` write their JSON by hand, `ono` and
 `odin-http` use `onaz:encoding/njson`. h2o has no WebSocket. Hono was not
 installed and was not measured.
 
+### `ono` with a JSON plan cache per loop
+
+The table above was measured before this change. `ono.json`, `ono.bind_json` and
+the WebSocket JSON calls now keep the njson field plans of each type per server
+loop. Same PC, one loop, 16 x 16, servers in turns, best run:
+
+| Case | Before requests/s | After requests/s | Before CPU ms per 1000 | After CPU ms per 1000 |
+| --- | ---: | ---: | ---: | ---: |
+| json | 596,960 | 1,037,480 | 1.67 | 0.97 |
+| user | 1,003,840 | 1,630,080 | 1.00 | 0.61 |
+| root | 2,068,080 | 2,065,120 | 0.49 | 0.49 |
+| mw | 1,219,600 | 1,226,160 | 0.82 | 0.82 |
+
+`mw` ran with two copies of each program, best of both. Identical copies differ
+by 2 to 4 % there, so `mw` counts as unchanged.
+
+Private memory of the server is the same before and after: 640 KB idle, 664 KB
+after 400 requests. One plan pair costs about 800 bytes per type and loop.
+
 ## 2026-12-26: EVM and JSON after the speed work
 
 Commit `43c0a6a` for the EVM table, `91ee61b` for JSON. Linux x86-64, Intel

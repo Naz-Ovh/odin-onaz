@@ -18,7 +18,9 @@ ws_send_json :: proc(ws: ^Ws($S), value: $T) -> Ws_Result {
 	} else {
 		req_arena_free_all(&l.scratch)
 	}
-	data, err := njson.marshal(value, njson.MARSHAL_DEFAULT, req_arena_allocator(&l.scratch))
+	opts := njson.MARSHAL_DEFAULT
+	opts.cache = json_loop_cache(l.json_cache, typeid_of(T))
+	data, err := njson.marshal(value, opts, req_arena_allocator(&l.scratch))
 	if err != .None {
 		return .Invalid
 	}
@@ -67,6 +69,8 @@ ws_read_json :: proc(ws: ^Ws($S), data: []u8, out: ^$T) -> bool {
 		return false
 	}
 	req_arena_free_all(a)
-	uerr := njson.unmarshal(data, out, njson.UNMARSHAL_DEFAULT, req_arena_allocator(a))
+	uopts := njson.UNMARSHAL_DEFAULT
+	uopts.cache = json_loop_cache(ws._loop.json_cache, typeid_of(T))
+	uerr := njson.unmarshal(data, out, uopts, req_arena_allocator(a))
 	return uerr.kind == .None
 }

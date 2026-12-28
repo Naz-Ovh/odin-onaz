@@ -38,6 +38,7 @@ Loop_Worker :: struct($State: typeid) {
 	loop_run:     Loop_Run,
 	ws:           ^Ws_Loop, // The WebSocket state of this loop, nil when the app has no ws route.
 	unix:         ^loop.Unix_Listener, // Shared by all loops; owned by Running_Server.
+	json_cache:   Json_Loop, // The njson plan caches of this loop; made on the first JSON call.
 }
 
 // worker_on_sweep gives back what went unused since the last sweep; it runs on the loop thread.
@@ -65,9 +66,15 @@ worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
 // worker_prepare gives a worker its per-loop middleware state, the pending request pool and the arena.
 @(private)
 worker_prepare :: proc(w: ^Loop_Worker($S)) -> loop.Error {
+	cache_alloc := w.allocator
+	if cache_alloc.procedure == nil {
+		cache_alloc = context.allocator
+	}
+	w.json_cache.allocator = cache_alloc
 	if !mw_loop_run_init(&w.loop_run, w.app._loop_tree[:], w.allocator) {
 		return .Allocation
 	}
+	w.loop_run.json_loop = &w.json_cache
 	perr: mem.Allocator_Error
 	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
 	if perr != nil {
@@ -254,6 +261,8 @@ worker_resources_release :: proc(w: ^Loop_Worker($S)) {
 		w.arena = nil
 		w.arena_ready = false
 	}
+	// Last: a handler that runs while the steps above close connections may still send JSON.
+	json_loop_destroy(&w.json_cache)
 }
 
 @(private)

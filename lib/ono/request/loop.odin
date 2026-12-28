@@ -12,6 +12,7 @@ Loop_Run :: struct {
 	live_loop:   rawptr,
 	ws_loop:     rawptr,
 	answer_hold: proc(r: ^Request) -> (hold: Answer_Hold, ok: bool),
+	json_loop:   rawptr, // The JSON field plans of the loop.
 }
 
 // Internal: the loop state at slot for this request's loop, made on first use, or nil.

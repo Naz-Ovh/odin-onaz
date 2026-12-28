@@ -88,6 +88,7 @@ Ws_Loop :: struct {
 	sweeps:          u64,
 	scratch:         Req_Arena,
 	scratch_ready:   bool,
+	json_cache:      ^Json_Loop, // The HTTP loop's njson plans; nil until the worker starts.
 }
 
 // ws_loop_create makes the control block of one worker loop and keeps it in the app.
@@ -204,6 +205,7 @@ ws_worker_start :: proc(w: ^Loop_Worker($S)) -> loop.Error {
 	l.lp = lp
 	l.ws = ws_srv
 	l.worker = rawptr(w)
+	l.json_cache = &w.json_cache
 	l.active = true
 	sync.mutex_unlock(&l.mutex)
 	if !ws_loop_add_active(l) {
@@ -326,6 +328,7 @@ ws_loop_reset :: proc(l: ^Ws_Loop) {
 		req_arena_destroy(&l.scratch)
 		l.scratch_ready = false
 	}
+	l.json_cache = nil
 	delete(l.slots)
 	l.slots = make([dynamic]Ws_Slot, 0, 0, l.allocator)
 	delete(l.free_slots)

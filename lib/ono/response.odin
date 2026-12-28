@@ -44,7 +44,7 @@ set_cookie :: ono_request.set_cookie
 // Use: return ono.json(c, 200, value)
 // See: json_raw, text, proto
 json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
-	data, merr := njson.marshal(value, njson.MARSHAL_DEFAULT, c.arena)
+	data, merr := njson.marshal(value, json_marshal_opts(c, value.id), c.arena)
 	if merr != .None {
 		return Http_Error{status = 500, message = "json encode error"}
 	}

@@ -282,7 +282,7 @@ blocking_copy_hctx :: proc(hc: ^Ctx(Empty), src: ^Ctx(Empty), slot: ^Late_Slot, 
 	hc._allow = src._allow
 	hc._stream_open = false
 	hc._stream_state = {}
-	hc._loops = nil
+	hc._loops = nil // Pool thread: nothing of the loop may be touched here, also not its JSON cache.
 	hc._answer_run = nil
 	hc._late_slot = nil
 	hc._request_id = src._request_id

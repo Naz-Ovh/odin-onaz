@@ -236,7 +236,7 @@ bind_json :: proc(c: ^Ctx($S), $T: typeid) -> (T, Res) {
 	if c == nil || len(c.body) == 0 {
 		return value, Http_Error{status = 400, message = "empty json body"}
 	}
-	uerr := njson.unmarshal(c.body, &value, njson.UNMARSHAL_DEFAULT, c.arena)
+	uerr := njson.unmarshal(c.body, &value, json_unmarshal_opts(c, typeid_of(T)), c.arena)
 	if uerr.kind != .None {
 		return value, Http_Error{status = 400, message = "invalid json"}
 	}
