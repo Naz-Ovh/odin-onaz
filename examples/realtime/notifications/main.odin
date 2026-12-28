@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "onaz:ono"
+import "onaz:ono/middleware"
 import "onaz:ono/realtime"
 
 // PAGE is the browser page, served at /.
@@ -130,7 +131,10 @@ main :: proc() {
 	}
 	app := ono.app_init(State, State{})
 	defer ono.app_destroy(&app)
+	// Log every request. The lines are written at most 4 seconds later.
+	ono.use(&app, middleware.Access_Log{})
 	setup(&app)
+	fmt.printfln("notifications: open http://127.0.0.1:%d in a browser, Ctrl+C stops the server", port)
 	if err := ono.listen(&app, "127.0.0.1", port, loops = 2); err != .None {
 		fmt.eprintln("server stopped:", err, ono.app_error(&app))
 	}

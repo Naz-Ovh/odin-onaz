@@ -5,6 +5,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "onaz:ono"
+import "onaz:ono/middleware"
 import "onaz:ono/realtime"
 
 // PAGE is the browser page, served at /.
@@ -86,6 +87,7 @@ on_join :: proc(ws: ^ono.Ws(State), v: Join_In) {
 	}
 	switch realtime.join_as(ws, topic, Me{name = v.name}, since) {
 	case .Joined, .Joined_Gap:
+		fmt.printfln("chat: %s joined %s", v.name, topic)
 	case .Full, .Invalid, .Closed, .Unavailable:
 		fail(ws, "could not join this room")
 	}
@@ -110,6 +112,7 @@ on_chat :: proc(ws: ^ono.Ws(State), v: Chat_In) {
 	if !realtime.publish(ws, topic, "chat", Chat{name = name, text = v.text}) {
 		fmt.eprintln("chat: a loop refused the message")
 	}
+	fmt.printfln("chat: %s in %s: %s", name, topic, v.text)
 }
 
 // setup registers the page, the room topics and the chat route on app.
@@ -137,7 +140,10 @@ main :: proc() {
 	}
 	app := ono.app_init(State, State{})
 	defer ono.app_destroy(&app)
+	// Log every request. The lines are written at most 4 seconds later.
+	ono.use(&app, middleware.Access_Log{})
 	setup(&app)
+	fmt.printfln("chat: open http://127.0.0.1:%d in a browser, Ctrl+C stops the server", port)
 	if err := ono.listen(&app, "127.0.0.1", port, loops = 2); err != .None {
 		fmt.eprintln("server stopped:", err, ono.app_error(&app))
 	}

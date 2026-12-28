@@ -60,6 +60,65 @@ playground *args: build-playground
 build-playground:
     odin build playground -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ bin }}
 
+# Examples: build from source, start, and print the log. Ctrl+C stops.
+# Another port: just chat 9000
+
+# Chat rooms: open it in two browser windows
+[group('examples')]
+chat port="8081": (_example "realtime/chat" port)
+
+# Shared game space
+[group('examples')]
+game port="8082": (_example "realtime/game" port)
+
+# Shared whiteboard
+[group('examples')]
+whiteboard port="8083": (_example "realtime/whiteboard" port)
+
+# Live prices
+[group('examples')]
+prices port="8084": (_example "realtime/prices" port)
+
+# Live questions and answers
+[group('examples')]
+questions port="8085": (_example "realtime/questions" port)
+
+# Notifications for one user
+[group('examples')]
+notifications port="8086": (_example "realtime/notifications" port)
+
+# REST and Server-Sent Events with SQLite; args: --port N, --loops N, --api-key KEY
+[group('examples')]
+ono-demo *args="--port 8087": (_example "ono_demo" args)
+
+# REST over several databases, with built-in mock servers for PostgreSQL and MySQL
+[group('examples')]
+db-api *args="--mock-net --port 8088": (_example "db_api" args)
+
+# EVM library as WASM: build it and serve the page; open the printed address (needs node)
+[group('examples')]
+evm-browser:
+    node examples/evm_browser/build_wasm.cjs --strict --out:"{{ TMPDIR }}/evm_browser.wasm"
+    node examples/evm_browser/fixture_server.cjs --wasm "{{ TMPDIR }}/evm_browser.wasm"
+
+# Wallet in the browser, run in a headless Brave (needs node and brave-browser)
+[group('examples')]
+wallet-browser:
+    node examples/wallet_browser/run_brave.cjs --opt-in
+
+# Wallet recovery in the browser, run in a headless Brave (needs node and brave-browser)
+[group('examples')]
+wallet-recovery:
+    node examples/wallet_browser/recovery/run_brave.cjs --opt-in
+
+# Passkeys in the browser, run in a headless Brave (needs node and brave-browser)
+[group('examples')]
+webauthn-browser:
+    node examples/webauthn_browser/run_brave.cjs --opt-in
+
+_example name args:
+    odin run examples/{{ name }} -collection:onaz=lib {{ cached }} -out:"{{ TMPDIR }}/{{ file_name(name) }}{{ exe_suffix }}" -- {{ args }}
+
 # Build and run the reusable pack/setup_ui demo (--dark, --installed, --fail)
 [linux]
 [positional-arguments]
