@@ -59,9 +59,24 @@ Lessons: a system call per task costs more than the whole scheduler, so memory c
 busy one too early slows it down: a pause of 2 µs before the first look made groups of 1,000 tasks 25% faster. Single benchmark runs
 lie by up to 5% through code layout alone: compare old and new alternately, with the release flags.
 
+Tried on 2026-12-28 to lower the CPU of 100,000 sleeping tasks (1.01 to 0.85 s) and refused, because small programs would pay for it:
+one shared allocation for 32 saved stacks (one long sleeper keeps all 32 in memory), touching all 64 stacks of a new slab
+(256 KB for a program with one task, and a crash on Windows, where a stack is committed at first use), and dropping only the top
+pages of a stack (pages of one deep call stay in memory). What is left is kernel work: giving pages back and guard pages.
+
+## Routes in ono (one server core, a handler that never waits, 64 connections)
+
+| Route | Requests per second | CPU per request |
+| --- | --- | --- |
+| `ono.get` | 259,722 | 3.9 µs |
+| `ono.get_async` | 168,145 | 9.0 µs |
+| `ono.get_blocking` | 136,178 | 11.4 µs |
+
+`ono.get` before and after `get_async`: 257,770 and 257,160 (best of 20 rounds), which is noise.
+
 ## Order
 
 1. Done: tasks, stacks, scheduler, benchmarks against Go.
-2. Now: `Options.own_threads` (a runtime without a waiting main thread) and the routes `ono.get_async`, `post_async`, ...
-3. Then: network waits on `onaz:net/loop`, so a handler can wait for a socket like for a sleep.
+2. Done: `Options.own_threads` and the routes `ono.get_async`, `post_async`, ... Example: `examples/async_report`.
+3. Next, needs the owner's yes: network waits on `onaz:net/loop`, so a handler can wait for a socket like for a sleep.
 4. Never run: Windows, macOS and ARM versions are only compile-checked.
