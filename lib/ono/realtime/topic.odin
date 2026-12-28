@@ -32,6 +32,10 @@ Topic :: struct {
 	max_topics:      int,
 	max_members:     int,
 	keep_seconds:    int,
+	presence:        bool,
+	presence_ms:     int,
+	max_me_bytes:    int,
+	presence_max:    int,
 }
 
 // Join_Result is the outcome of realtime.join.
@@ -72,6 +76,10 @@ topic_rule :: #force_inline proc(cfg: Topic) -> ono.Ws_Topic_Rule {
 		max_topics      = cfg.max_topics,
 		max_members     = cfg.max_members,
 		keep_seconds    = cfg.keep_seconds,
+		presence        = cfg.presence,
+		presence_ms     = cfg.presence_ms,
+		max_me_bytes    = cfg.max_me_bytes,
+		presence_max    = cfg.presence_max,
 	}
 }
 

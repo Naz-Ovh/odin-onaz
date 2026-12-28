@@ -341,7 +341,7 @@ ws_user_pub_alloc :: proc(state: ^Ws_App, entry: ^Ws_User_Entry, frame: ^Ws_Fram
 			inline   = true,
 			loop     = loops[i],
 			bytes    = ws_queue_frame_job_bytes(frame_bytes),
-			user_pub = pub,
+			pub      = rawptr(pub),
 		}
 	}
 	return pub

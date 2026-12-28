@@ -38,6 +38,17 @@ ws_topic_join_plain :: proc(ws: ^Ws($S), topic: string) -> Ws_Topic_Join_Result 
 
 // ws_topic_join joins ws to topic. Without a pattern it subscribes like ws_join. Call it on the loop thread.
 ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws_Topic_Join_Result {
+	return ws_topic_join_ex(ws, topic, since, nil, false)
+}
+
+// ws_topic_join_as joins ws to topic with one me JSON text for presence topics. Call it on the loop thread.
+ws_topic_join_as :: proc(ws: ^Ws($S), topic: string, me_json: []u8, since: Maybe(u64) = nil) -> Ws_Topic_Join_Result {
+	return ws_topic_join_ex(ws, topic, since, me_json, true)
+}
+
+// ws_topic_join_ex is ws_topic_join with the me JSON of a presence join.
+@(private)
+ws_topic_join_ex :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64), me_json: []u8, has_me: bool) -> Ws_Topic_Join_Result {
 	if ws == nil || ws._closed || ws._conn == nil || ws._loop == nil {
 		return .Closed
 	}
@@ -63,7 +74,23 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 	}
 	defer ws_topic_holder_done(info)
 	view := cast(^Ws(u8))rawptr(ws)
-	if ws_topic_member_find_info(view._topic_head, info) != nil {
+	if existing := ws_topic_member_find_info(view._topic_head, info); existing != nil {
+		if info.pattern.rule.presence {
+			if has_me && len(me_json) > info.pattern.rule.max_me_bytes {
+				return .Invalid
+			}
+			me_text := "null"
+			if has_me {
+				me_text = string(me_json)
+			}
+			box := existing.presence_box
+			if box == nil {
+				return .Unavailable
+			}
+			if !ws_presence_update_entry(ws._loop, box.entry, ws_user_current(ws), me_text, false) {
+				return .Unavailable
+			}
+		}
 		return .Joined
 	}
 	pattern := info.pattern
@@ -72,6 +99,25 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 		return .Unavailable
 	}
 	member^ = Ws_Topic_Member{}
+	pres_prep: Ws_Presence_Join_Prep
+	has_pres_prep := false
+	if pattern.rule.presence {
+		if has_me && len(me_json) > pattern.rule.max_me_bytes {
+			free(member, ws._loop.allocator)
+			return .Invalid
+		}
+		me_text := "null"
+		if has_me {
+			me_text = string(me_json)
+		}
+		prep, pok := ws_presence_join_prep(info, ws._loop, member, ws_user_current(ws), me_text)
+		if !pok {
+			free(member, ws._loop.allocator)
+			return .Unavailable
+		}
+		pres_prep = prep
+		has_pres_prep = true
+	}
 	replay: [dynamic]Ws_Topic_Entry
 	replay.allocator = ws._loop.allocator
 	defer {
@@ -91,6 +137,9 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 	ws_topic_history_age_locked(info, time.tick_now())
 	if pattern.rule.max_members > 0 && info.members >= pattern.rule.max_members {
 		sync.mutex_unlock(&info.mutex)
+		if has_pres_prep {
+			ws_presence_join_prep_free(ws._loop, &pres_prep)
+		}
 		free(member, ws._loop.allocator)
 		return .Full
 	}
@@ -143,6 +192,9 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 	part = ws_topic_part_ensure_locked(info, ws._loop)
 	if part == nil {
 		sync.mutex_unlock(&info.mutex)
+		if has_pres_prep {
+			ws_presence_join_prep_free(ws._loop, &pres_prep)
+		}
 		free(member, ws._loop.allocator)
 		return .Unavailable
 	}
@@ -153,14 +205,27 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 	if part.min_limit == 0 || join_limit < part.min_limit {
 		part.min_limit = join_limit
 	}
+	if has_pres_prep && !ws_presence_install_locked(info, &pres_prep, part) {
+		sync.mutex_unlock(&info.mutex)
+		ws_presence_join_prep_free(ws._loop, &pres_prep)
+		free(member, ws._loop.allocator)
+		return .Unavailable
+	}
 	info.members += 1
 	info.empty_valid = false
 	member.part = part
 	member.conn = ws._conn
 	member.joined_at = joined_at
 	sync.mutex_unlock(&info.mutex)
+	if has_pres_prep && pres_prep.pres != nil {
+		ws_presence_pres_release(pres_prep.pres)
+		pres_prep.pres = nil
+	}
 	member.next = view._topic_head
 	view._topic_head = member
+	if has_pres_prep {
+		ws_presence_box_link(part, pres_prep.box)
+	}
 	if !ws_topic_engine_subscribe(ws._conn, topic) {
 		_ = ws_topic_member_remove(member, view, false)
 		return .Unavailable
@@ -168,6 +233,22 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 	member.counted_sub = true
 	part.members_n += 1
 	conn := ws._conn
+	if has_pres_prep {
+		if yframe, yok := ws_presence_encode_you(info, pres_prep.entry.id); yok {
+			ysent := ws_topic_try_send(conn, yframe)
+			ws_frame_release(yframe)
+			if ws_topic_member_is_dead(member) {
+				return .Closed
+			}
+			if ysent == .Sent {
+				pres_prep.box.you_pending = false
+			}
+			if ysent == .Closed {
+				_ = ws_topic_member_remove(member, view, true)
+				return .Closed
+			}
+		}
+	}
 	if gap {
 		sent := ws_topic_send_control(tree, topic, joined_seq, true, 0, conn)
 		if ws_topic_member_is_dead(member) {
@@ -183,6 +264,9 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 				return .Closed
 			}
 			ws_topic_record_missed(member, joined_seq, 1, false)
+		}
+		if has_pres_prep {
+			ws_presence_arm(info, ws._loop)
 		}
 		return .Joined_Gap
 	}
@@ -206,6 +290,9 @@ ws_topic_join :: proc(ws: ^Ws($S), topic: string, since: Maybe(u64) = nil) -> Ws
 			ws_topic_pending_insert(member, replay[j].key, replay[j].frame, replay[j].seq)
 		}
 		break
+	}
+	if has_pres_prep {
+		ws_presence_arm(info, ws._loop)
 	}
 	return .Joined
 }

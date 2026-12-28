@@ -195,3 +195,61 @@ test_realtime_readme_users_program :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, online(&app, "alice"), 0)
 }
+
+// Rd_Pres_Me is the presence value of the README presence program.
+Rd_Pres_Me :: struct {
+	name: string,
+}
+
+// rd_pres_opened identifies and joins the general room in the README presence program.
+rd_pres_opened :: proc(ws: ^ono.Ws(Rd_State)) {
+	id, ok := ono.ws_param(ws, "id")
+	if !ok {
+		ono.ws_close(ws, 1008, "no id")
+		return
+	}
+	_ = identify(ws, id)
+	_ = join_as(ws, "room/general", Rd_Pres_Me{name = id})
+}
+
+// rd_pres_set_name changes the presence value and acknowledges it in the README presence program.
+rd_pres_set_name :: proc(ws: ^ono.Ws(Rd_State), n: Rd_Pres_Me) {
+	if set_me(ws, "room/general", n) {
+		_ = emit(ws, "named", n)
+	}
+}
+
+@(test)
+test_realtime_readme_presence_program :: proc(t: ^testing.T) {
+	app := ono.app_init(Rd_State, Rd_State{})
+	defer ono.app_destroy(&app)
+	topic(&app, "room/*", Topic{presence = true})
+	events(&app, "/live/:id", Events(Rd_State) {
+		on = {on("set_name", rd_pres_set_name)},
+		open = rd_pres_opened,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
+	testing.expect_value(t, ono.app_error(&app), "")
+	rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+	testing.expectf(t, err == .None, "start failed: %v (%s)", err, ono.app_error(&app))
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	c, ok := rt_open(t, rs.port, "/live/ada")
+	defer rt_close_cli(&c)
+	if !ok {
+		return
+	}
+	rt_expect_text(t, &c, `{"event":"you","topic":"room/general","data":{"id":1}}`)
+	rt_expect_text(t, &c, `{"event":"members","topic":"room/general","data":[{"id":1,"user":"ada","me":{"name":"ada"}}]}`)
+	rt_send_text(t, &c, `{"event":"set_name","data":{"name":"ada2"}}`)
+	rt_expect_text(t, &c, `{"event":"named","data":{"name":"ada2"}}`)
+	rt_expect_text(t, &c, `{"event":"presence","topic":"room/general","data":{"joined":[],"changed":[{"id":1,"user":"ada","me":{"name":"ada2"}}],"left":[]}}`)
+	list := members(&app, "room/general", context.allocator)
+	testing.expect_value(t, len(list), 1)
+	if len(list) == 1 {
+		testing.expect_value(t, list[0].user, "ada")
+		testing.expect_value(t, list[0].me, `{"name":"ada2"}`)
+	}
+	members_destroy(list, context.allocator)
+}

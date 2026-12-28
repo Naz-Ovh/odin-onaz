@@ -26,6 +26,15 @@ ws_topic_register :: proc(app: ^App($S), pattern: string, rule: Ws_Topic_Rule) -
 	if resolved.max_topics == 0 {
 		resolved.max_topics = WS_TOPIC_DEFAULT_MAX_TOPICS
 	}
+	if resolved.presence_ms == 0 {
+		resolved.presence_ms = WS_TOPIC_DEFAULT_PRESENCE_MS
+	}
+	if resolved.max_me_bytes == 0 {
+		resolved.max_me_bytes = WS_TOPIC_DEFAULT_MAX_ME_BYTES
+	}
+	if resolved.presence_max == 0 {
+		resolved.presence_max = WS_TOPIC_DEFAULT_PRESENCE_MAX
+	}
 	text, cerr := strings.clone(pattern, state.allocator)
 	if cerr != nil {
 		return "out of memory"

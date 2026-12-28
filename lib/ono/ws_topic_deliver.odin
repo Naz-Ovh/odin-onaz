@@ -100,7 +100,7 @@ ws_topic_pub_alloc :: proc(state: ^Ws_App, info: ^Ws_Topic_Info, seq: u64, key: 
 			inline    = true,
 			loop      = loops[i],
 			bytes     = ws_queue_frame_job_bytes(frame_bytes),
-			topic_pub = pub,
+			pub       = rawptr(pub),
 		}
 	}
 	sync.atomic_add_explicit(&info.flights, 1, .Acq_Rel)

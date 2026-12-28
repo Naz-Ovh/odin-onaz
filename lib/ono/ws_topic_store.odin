@@ -508,6 +508,10 @@ ws_topic_info_free :: proc(info: ^Ws_Topic_Info) {
 	if len(info.ring) > 0 {
 		delete(info.ring, info.allocator)
 	}
+	if pres := ws_presence_load(info); pres != nil {
+		ws_presence_store(info, nil)
+		ws_presence_pres_release(pres)
+	}
 	for part in info.parts {
 		for refused in part.refused {
 			r := refused

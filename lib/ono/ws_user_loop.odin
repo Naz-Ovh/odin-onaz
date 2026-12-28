@@ -185,12 +185,14 @@ ws_user_identify :: proc(ws: ^Ws($S), user_id: string, limit: int) -> bool {
 			return false
 		}
 		ws_user_app_decr(old_entry, l)
+		ws_presence_conn_identified(view, l, user_id)
 		return true
 	}
 	if !ws_user_loop_add(l, rawptr(view), entry) {
 		ws_user_app_decr(entry, l)
 		return false
 	}
+	ws_presence_conn_identified(view, l, user_id)
 	return true
 }
 

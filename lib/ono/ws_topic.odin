@@ -74,6 +74,10 @@ Ws_Topic_Rule :: struct {
 	max_topics:      int,
 	max_members:     int,
 	keep_seconds:    int,
+	presence:        bool,
+	presence_ms:     int,
+	max_me_bytes:    int,
+	presence_max:    int,
 }
 
 // Ws_Topic_Join_Result is the outcome of joining a topic, ruled or plain.
@@ -137,6 +141,7 @@ Ws_Topic_Pending_Box :: struct {
 @(private)
 Ws_Topic_Member :: struct {
 	part:         ^Ws_Topic_Part, // Its topic part; the topic and loop are part.info and part.loop.
+	presence_box: ^Ws_Presence_Box, // Its presence box on a presence topic, else nil.
 	conn:         ^ws_server.Conn,
 	pending:      ^Ws_Topic_Pending_Box,
 	next:         ^Ws_Topic_Member, // Next membership of the same connection; reused as the dead list link after unlinking.
@@ -169,6 +174,9 @@ Ws_Topic_Part :: struct {
 	slow_n:         int, // Members of this part in the loop slow list; loop thread only.
 	refused_queued: bool, // In its loop refused-parts list; guarded by the loop mutex.
 	slow_unmarked:  bool, // A slow mark failed to list; loop thread only, blocks the fast path for good.
+	pres_head:      ^Ws_Presence_Box, // Presence boxes of this part; loop thread only.
+	pres_walk:      ^Ws_Presence_Box, // Next box of a running presence delivery; loop thread only.
+	pres_n:         int,             // Presence members of this part; guarded by the topic mutex.
 }
 
 // Ws_Topic_Info is one ruled topic: its history ring, sequence and member count, shared by every loop under its mutex.
@@ -186,6 +194,7 @@ Ws_Topic_Info :: struct {
 	seq:         u64, // Newest number given; base_seq-1 before the first message.
 	base_seq:    u64, // First number of this incarnation; reset jumps it forward.
 	members:     int, // Members on all loops; guarded by mutex.
+	presence:    ^Ws_Presence_Info, // Presence state of this topic; made at its first presence member.
 	parts:       [dynamic]^Ws_Topic_Part,
 	holders:     int, // Callers between the registry and this mutex; guarded by topics_mu.
 	flights:     int, // Atomic in-flight deliveries; see Ws_Room_Info.flights.
@@ -310,6 +319,15 @@ ws_topic_pattern_problem :: proc(pattern: string, rule: Ws_Topic_Rule) -> string
 	if rule.keep_seconds < 0 || rule.keep_seconds > 60 * 60 * 24 * 366 {
 		return "keep_seconds is out of range"
 	}
+	if rule.presence_ms < 0 || rule.presence_ms > 3_600_000 {
+		return "presence_ms is out of range"
+	}
+	if rule.max_me_bytes < 0 || rule.max_me_bytes > 1_048_576 {
+		return "max_me_bytes is out of range"
+	}
+	if rule.presence_max < 0 || rule.presence_max > 1_000_000 {
+		return "presence_max is out of range"
+	}
 	if int(rule.slow) < int(Ws_Topic_Slow.Close) || int(rule.slow) > int(Ws_Topic_Slow.Newest) {
 		return "slow is out of range"
 	}
@@ -397,6 +415,12 @@ ws_topic_get :: proc(tree: ^Ws_App, name: string, create: bool) -> (^Ws_Topic_In
 		empty_valid = true,
 	}
 	tree.topics[name_copy] = info
+	if tree.topics[name_copy] != info {
+		delete(info.parts)
+		delete(name_copy, tree.allocator)
+		free(info, tree.allocator)
+		return nil, .Out_Of_Memory
+	}
 	pattern.alive += 1
 	return info, .Ok
 }

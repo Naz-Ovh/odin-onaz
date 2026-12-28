@@ -309,6 +309,8 @@ ws_topic_member_remove :: proc(member: ^Ws_Topic_Member, ws_view: ^Ws(u8), unsub
 			part.members_n -= 1
 		}
 	}
+	// Presence removal runs before the member count drops, so the membership keeps info alive.
+	ws_presence_member_removed(member, loop_ptr)
 	sync.mutex_lock(&info.mutex)
 	if info.members > 0 {
 		info.members -= 1

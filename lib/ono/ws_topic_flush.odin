@@ -96,6 +96,7 @@ ws_topics_drain :: proc(ws: ^Ws($S)) {
 		if ws_topic_member_has_slow_state(member) {
 			_ = ws_topic_flush_member(member)
 		}
+		ws_presence_member_drain(member)
 		member = next
 	}
 }

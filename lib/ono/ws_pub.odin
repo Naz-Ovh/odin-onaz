@@ -271,7 +271,7 @@ ws_pub_alloc_raw :: proc(
 			inline  = true,
 			loop    = loops[i],
 			bytes   = ws_queue_frame_job_bytes(frame_bytes),
-			publish = pub,
+			pub     = rawptr(pub),
 			skip    = skip,
 		}
 	}
@@ -378,7 +378,7 @@ ws_pub_alloc_frame :: proc(
 			inline  = true,
 			loop    = loops[i],
 			bytes   = ws_queue_frame_job_bytes(frame_bytes),
-			publish = pub,
+			pub     = rawptr(pub),
 		}
 	}
 	return pub

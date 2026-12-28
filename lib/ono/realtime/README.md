@@ -3,8 +3,9 @@
 Typed events over the WebSocket routes of `onaz:ono`. An event handler gets one
 decoded value, a question handler gets one decoded value and its return value
 answers the question. This package is the first realtime piece: typed events
-and questions, plus topics with history and rules for slow readers, and direct
-messages to one user on every connection. Presence and spaces come later.
+and questions, plus topics with history and rules for slow readers, direct
+messages to one user on every connection, and presence for topics. Spaces come
+later.
 
 A complete small program:
 
@@ -170,6 +171,10 @@ this section.
 | `max_topics` | 10000 | Topics kept alive at once for this pattern. |
 | `max_members` | 0 | Members of one topic. 0 is no limit. |
 | `keep_seconds` | 0 | How long an empty topic stays. 0 uses `history_seconds`, else 60. |
+| `presence` | false | Turn on presence for the topic: who is here, with what value. |
+| `presence_ms` | 50 | Flush period of presence changes in milliseconds. |
+| `max_me_bytes` | 1024 | Largest encoded presence value of one member in bytes. |
+| `presence_max` | 1000 | Most members a full list may name; over it only the count goes out. |
 
 `join(ws, topic, since)` returns `Joined`, `Joined_Gap`, `Full`, `Invalid`,
 `Closed` or `Unavailable`. `leave(ws, topic)` returns whether the connection
@@ -341,6 +346,100 @@ main :: proc() {
 		open                 = opened,
 		max_user_connections = 4,
 	})
+
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+		fmt.eprintln("server stopped:", err)
+	}
+}
+```
+
+## Presence
+
+A topic with `presence = true` keeps one presence record per member: a number
+id of the topic (from 1 up, never used twice while the topic stays alive), the
+identified user of the connection, and one free value `me`, encoded as JSON
+once. The value of a member is gone when it leaves.
+
+```odin
+// A member joins with a value, and changes it later; both run on its loop.
+_ = realtime.join_as(ws, "room/7", Me{name = "ada"}, since)
+ok := realtime.set_me(ws, "room/7", Me{name = "ada2"}) // false: not a member, or too large
+
+// From any thread, over all loops, in id order. members_destroy frees the result.
+list := realtime.members(&app, "room/7", context.allocator)
+defer realtime.members_destroy(list, context.allocator)
+for m in list {
+	fmt.printfln("%d %s %s", m.id, m.user, m.me)
+}
+```
+
+`join_as` works like `join`, with the same results; a value over
+`max_me_bytes` refuses a new join with `Invalid`. A plain `join` on a presence
+topic is a member with `me` null. Identifying again refreshes the user of the
+member at once. A topic without presence ignores the value, and `set_me`
+answers false there.
+
+Every member gets these frames, in this order per connection:
+
+| Server sends | Meaning |
+| --- | --- |
+| `{"event":"you","topic":"room/7","data":{"id":1}}` | Right after the join: the own id. |
+| `{"event":"members","topic":"room/7","data":[{"id":1,"user":"ada","me":{...}}]}` | The whole list, itself included. |
+| `{"event":"presence","topic":"room/7","data":{"joined":[...],"changed":[...],"left":[2]}}` | What changed since the last list or presence frame. |
+
+Changes are coalesced into one flush per `presence_ms`, so a burst of joins
+costs one list, not one per join. Joined and left inside one period is not
+mentioned; joined and changed appears only in `joined`, with the new value.
+With more than `presence_max` members only
+`{"event":"presence","topic":"room/7","data":{"count":4}}` goes out; when the
+topic shrinks to the limit again, everybody gets a list. A member that could
+not take a presence frame because it was slow gets the list at the next flush
+instead, so its state always catches up whole. Presence frames keep their
+order with the topic messages of the topic on each loop.
+
+A complete small program. The user comes from the URL here; a real server takes
+it from a checked session or token, because anybody can write any URL:
+
+```odin
+package main
+
+import "core:fmt"
+import "onaz:ono"
+import "onaz:ono/realtime"
+
+State :: struct {}
+
+app: ono.App(State)
+
+Me :: struct {
+	name: string,
+}
+
+opened :: proc(ws: ^ono.Ws(State)) {
+	id, ok := ono.ws_param(ws, "id")
+	if !ok {
+		ono.ws_close(ws, 1008, "no id")
+		return
+	}
+	_ = realtime.identify(ws, id)
+	_ = realtime.join_as(ws, "room/general", Me{name = id})
+}
+
+set_name :: proc(ws: ^ono.Ws(State), n: Me) {
+	if realtime.set_me(ws, "room/general", n) {
+		_ = realtime.emit(ws, "named", n)
+	}
+}
+
+main :: proc() {
+	app = ono.app_init(State, State{})
+	defer ono.app_destroy(&app)
+
+	realtime.topic(&app, "room/*", realtime.Topic{presence = true})
+	realtime.events(&app, "/live/:id", realtime.Events(State) {
+		on = {realtime.on("set_name", set_name)},
+		open = opened,
+	}, ono.Ws_Options{max_waiting = 4 * 1024 * 1024})
 
 	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
 		fmt.eprintln("server stopped:", err)

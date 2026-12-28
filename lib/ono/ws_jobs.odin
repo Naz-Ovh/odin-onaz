@@ -10,30 +10,24 @@ ws_loop_drop_job :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 	if job == nil {
 		return
 	}
-	if job.topic_pub != nil {
-		tpub := job.topic_pub
-		if !job.inline {
-			job.topic_pub = nil
-		}
-		ws_topic_pub_release(rawptr(tpub))
+	pub := job.pub
+	if pub == nil {
 		return
 	}
-	if job.user_pub != nil {
-		upub := job.user_pub
-		if !job.inline {
-			job.user_pub = nil
-		}
-		ws_user_pub_release(rawptr(upub))
-		return
-	}
-	if job.publish == nil {
-		return
-	}
-	pub := job.publish
 	if !job.inline {
-		job.publish = nil
+		job.pub = nil
 	}
-	ws_pub_release(rawptr(pub))
+	switch job.kind {
+	case .Publish:
+		ws_pub_release(pub)
+	case .Topic_Publish:
+		ws_topic_pub_release(pub)
+	case .User_Publish:
+		ws_user_pub_release(pub)
+	case .Presence_Publish:
+		ws_presence_flight_release(pub)
+	case .Send_Text, .Send_Binary, .Close, .Close_All:
+	}
 }
 
 // ws_jobs_free releases a detached chain of jobs. An inline job may free its own block, so the
@@ -265,22 +259,28 @@ ws_loop_run_local :: proc(wl: ^Ws_Loop) -> (ran: bool) {
 ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 	switch job.kind {
 	case .Publish:
-		pub := job.publish
+		pub := cast(^Ws_Publish)job.pub
 		skip := job.skip
 		if pub != nil && !ws_publish_here(l, pub, skip) {
-			ws_pub_release(rawptr(pub))
+			ws_pub_release(job.pub)
 		}
 	case .Topic_Publish:
-		tpub := job.topic_pub
+		tpub := cast(^Ws_Topic_Pub)job.pub
 		if tpub != nil {
 			ws_topic_pub_run(l, tpub)
-			ws_topic_pub_release(rawptr(tpub))
+			ws_topic_pub_release(job.pub)
 		}
 	case .User_Publish:
-		upub := job.user_pub
+		upub := cast(^Ws_User_Pub)job.pub
 		if upub != nil {
 			ws_user_pub_run(l, upub)
-			ws_user_pub_release(rawptr(upub))
+			ws_user_pub_release(job.pub)
+		}
+	case .Presence_Publish:
+		pflight := cast(^Ws_Presence_Flight)job.pub
+		if pflight != nil {
+			ws_presence_flight_run(l, job, pflight)
+			ws_presence_flight_release(job.pub)
 		}
 	case .Close_All:
 		ws_server.close_all(l.ws, job.code, string(job.data))
@@ -299,7 +299,7 @@ ws_job_run :: proc(l: ^Ws_Loop, job: ^Ws_Job) {
 			_, _ = ws_server.send_binary(conn, job.data)
 		case .Close:
 			_ = ws_server.end(conn, job.code, string(job.data))
-		case .Publish, .Topic_Publish, .User_Publish, .Close_All:
+		case .Publish, .Topic_Publish, .User_Publish, .Presence_Publish, .Close_All:
 		}
 	}
 }
