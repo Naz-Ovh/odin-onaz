@@ -138,15 +138,17 @@
 
 /* ---------- Diagram: inline SVG in the colours of the theme ---------- */
 .diagram {
+	width: fit-content;
+	max-width: 100%;
 	margin: 16px 0;
-	padding: 16px 18px 18px;
+	padding: 10px 14px 12px;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
 }
 
 .diagram figcaption {
-	margin-bottom: 14px;
-	font-size: 14px;
+	margin-bottom: 8px;
+	font-size: 13px;
 	font-weight: 600;
 }
 
@@ -156,15 +158,12 @@
 
 .diagram svg {
 	display: block;
-	width: 100%;
-	min-width: 640px;
-	height: auto;
 	font-family: var(--font-sans);
 }
 
 .diagram text {
 	fill: var(--text);
-	font-size: 14px;
+	font-size: 13px;
 }
 
 .diagram .strong {
@@ -173,12 +172,12 @@
 
 .diagram .note {
 	fill: var(--muted);
-	font-size: 13px;
+	font-size: 12px;
 }
 
 .diagram .call {
 	font-family: var(--font-mono);
-	font-size: 13px;
+	font-size: 12px;
 	font-weight: 500;
 }
 
@@ -187,14 +186,10 @@
 	stroke: color-mix(in srgb, var(--muted) 45%, transparent);
 }
 
-.diagram .area {
-	fill: var(--code-bg);
-}
-
 .diagram .link {
 	fill: none;
 	stroke: var(--muted);
-	stroke-width: 1.5;
+	stroke-width: 1.25;
 }
 
 .diagram .wait {

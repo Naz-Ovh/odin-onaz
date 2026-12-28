@@ -143,10 +143,11 @@
 								</ul>
 							{/if}
 
+							{#if sym.does}
+								<p class="symbol-text">{@html renderInline(sym.does)}</p>
+							{/if}
+
 							<dl class="symbol-fields">
-								{#if sym.does}
-									<div><dt>Does</dt><dd>{@html renderInline(sym.does)}</dd></div>
-								{/if}
 								{#if sym.fails}
 									<div><dt>Fails</dt><dd>{@html renderInline(sym.fails)}</dd></div>
 								{/if}

@@ -1,34 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 340" role="img" aria-label="Take async for one result, the job pool for progress, cancel and big loops">
-<defs><marker id="task-choose-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>
-<rect class="box" x="0" y="142" width="136" height="56" rx="6"/>
-<text class="strong" x="68" y="166" text-anchor="middle">What do</text>
-<text class="strong" x="68" y="184" text-anchor="middle">you need?</text>
-<rect class="area" x="196" y="0" width="564" height="162" rx="8"/>
-<text class="strong async-text" x="216" y="28">Async</text>
-<text class="note" x="266" y="28">one result, a little later</text>
-<rect class="box" x="216" y="44" width="290" height="40" rx="6"/>
-<text x="230" y="69">The work waits: time, other tasks</text>
-<path class="link" d="M506 64H556" marker-end="url(#task-choose-tip)"/>
-<rect class="async-fill" x="560" y="44" width="180" height="40" rx="6"/>
-<text class="call" x="650.0" y="69.0" text-anchor="middle">task.async</text>
-<rect class="box" x="216" y="98" width="290" height="40" rx="6"/>
-<text x="230" y="123">The work is heavy: PDF, file, database</text>
-<path class="link" d="M506 118H556" marker-end="url(#task-choose-tip)"/>
-<rect class="async-fill" x="560" y="98" width="180" height="40" rx="6"/>
-<text class="call" x="650.0" y="123.0" text-anchor="middle">task.thread</text>
-<rect class="area" x="196" y="178" width="564" height="162" rx="8"/>
-<text class="strong pool-text" x="216" y="206">Job pool</text>
-<text class="note" x="286" y="206">many jobs that report back</text>
-<rect class="box" x="216" y="222" width="290" height="40" rx="6"/>
-<text x="230" y="247">Progress, a cancel button, priorities</text>
-<path class="link" d="M506 242H556" marker-end="url(#task-choose-tip)"/>
-<rect class="pool-fill" x="560" y="222" width="180" height="40" rx="6"/>
-<text class="call" x="650.0" y="247.0" text-anchor="middle">task.submit</text>
-<rect class="box" x="216" y="276" width="290" height="40" rx="6"/>
-<text x="230" y="301">One big loop, split into parts</text>
-<path class="link" d="M506 296H556" marker-end="url(#task-choose-tip)"/>
-<rect class="pool-fill" x="560" y="276" width="180" height="40" rx="6"/>
-<text class="call" x="650.0" y="301.0" text-anchor="middle">task.parallel_for</text>
-<path class="link" d="M136 170H160Q166 170 166 164V87Q166 81 172 81H192" marker-end="url(#task-choose-tip)"/>
-<path class="link" d="M136 170H160Q166 170 166 176V253Q166 259 172 259H192" marker-end="url(#task-choose-tip)"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="502" height="125" viewBox="0 0 502 125" role="img" aria-label="Take async for one result, the job pool for progress, cancel and big loops">
+<defs><marker id="task-choose-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>
+<text class="strong async-text" x="0" y="17">Async</text>
+<text x="72" y="17">the work waits: time, other tasks</text>
+<path class="link" d="M312 12.5H350" marker-end="url(#task-choose-tip)"/>
+<rect class="async-fill" x="356.5" y="0.5" width="145" height="24" rx="5"/>
+<text class="call" x="428.5" y="16.5" text-anchor="middle">task.async</text>
+<text x="72" y="49">the work is heavy: PDF, file, database</text>
+<path class="link" d="M312 44.5H350" marker-end="url(#task-choose-tip)"/>
+<rect class="async-fill" x="356.5" y="32.5" width="145" height="24" rx="5"/>
+<text class="call" x="428.5" y="48.5" text-anchor="middle">task.thread</text>
+<text class="strong pool-text" x="0" y="85">Job pool</text>
+<text x="72" y="85">progress, a cancel button, priorities</text>
+<path class="link" d="M312 80.5H350" marker-end="url(#task-choose-tip)"/>
+<rect class="pool-fill" x="356.5" y="68.5" width="145" height="24" rx="5"/>
+<text class="call" x="428.5" y="84.5" text-anchor="middle">task.submit</text>
+<text x="72" y="117">one big loop, split into parts</text>
+<path class="link" d="M312 112.5H350" marker-end="url(#task-choose-tip)"/>
+<rect class="pool-fill" x="356.5" y="100.5" width="145" height="24" rx="5"/>
+<text class="call" x="428.5" y="116.5" text-anchor="middle">task.parallel_for</text>
 </svg>

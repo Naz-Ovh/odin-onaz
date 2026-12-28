@@ -104,11 +104,8 @@ json_write_symbol :: proc(b: ^strings.Builder, pkg: ^Package_Symbols, sym: ^Symb
 		json_field(b, "platform", joined, &first)
 		delete(joined, context.allocator)
 	}
-	does_text := note.does
-	if !note.has_comment {
-		does_text = "(no comment yet)"
-	}
-	json_field(b, "does", does_text, &first)
+	// A name without a comment gets no text on the website. check-symbols and the terminal name it.
+	json_field(b, "does", note.has_comment ? note.does : "", &first)
 	if !first {
 		strings.write_byte(b, ',')
 	}
