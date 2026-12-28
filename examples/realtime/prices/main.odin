@@ -141,8 +141,8 @@ main :: proc() {
 	}
 	app := ono.app_init(State, make_state())
 	defer ono.app_destroy(&app)
-	// Log every request. The lines are written at most 4 seconds later.
-	ono.use(&app, middleware.Access_Log{})
+	// Log every request in one short line. The lines are written at most 4 seconds later.
+	ono.use(&app, middleware.Access_Log{fields = {.Method, .Path, .Status, .Duration}})
 	setup(&app)
 	th := begin_publisher(&app)
 	defer end_publisher(&app, th)

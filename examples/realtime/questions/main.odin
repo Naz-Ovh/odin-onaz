@@ -120,8 +120,8 @@ main :: proc() {
 	}
 	app := ono.app_init(State, State{})
 	defer ono.app_destroy(&app)
-	// Log every request. The lines are written at most 4 seconds later.
-	ono.use(&app, middleware.Access_Log{})
+	// Log every request in one short line. The lines are written at most 4 seconds later.
+	ono.use(&app, middleware.Access_Log{fields = {.Method, .Path, .Status, .Duration}})
 	if !setup(&app) {
 		fmt.eprintln("questions: work pool did not start")
 		return
