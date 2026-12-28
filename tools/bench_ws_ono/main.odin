@@ -5,16 +5,21 @@ package main
 //   echo CPU per message: raw onaz:net/ws/server echo against ono.ws echo in one program,
 //     depths 1 and 64, 16-byte and 1 KiB messages;
 //   ws_publish: 1 sender, 1,000 receivers, 1 and 4 loops, deliveries per second and CPU per delivery;
-//   quiet: 10,000 quiet connections, heap and resident bytes per connection (quiet.odin).
+//   quiet: 10,000 quiet connections, heap and resident bytes per connection (quiet.odin);
+//   event: one connection at depth 64, plain ono.ws JSON handlers against typed
+//     realtime.on handlers (event.odin);
+//   topic: 10,000 receivers joined to plain and ruled topics, publish rounds in
+//     turns at 1 and 4 loops (topic.odin);
+//   presence: 1,000 members, 100 senders call set_me every 100 ms for 3 s (presence.odin);
+//   realtime-quiet: heap and resident bytes per quiet connection by realtime
+//     feature, as the difference to a plain ws connection (realtime_quiet.odin).
 // Run: odin run tools/bench_ws_ono -collection:onaz=lib -o:speed -lto:thin
-// Run one case: <program> quiet
+// Run one case: <program> event|topic|presence|realtime-quiet|quiet
 
 import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:sync"
-import "core:sys/linux"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 import loop "onaz:net/loop"
@@ -438,56 +443,24 @@ run_publish_sample :: proc(loops: int) {
 		server_cpu / f64(deliveries) * 1.0e6 if deliveries > 0 else 0)
 }
 
-// ---------------- clocks ----------------
-
-@(private)
-clock_seconds :: proc(clock: posix.Clock) -> f64 {
-	ts: posix.timespec
-	if posix.clock_gettime(clock, &ts) != .OK {
-		return 0
-	}
-	return f64(ts.tv_sec) + f64(ts.tv_nsec) * 1.0e-9
-}
-
-@(private)
-process_cpu_seconds :: proc() -> f64 {
-	return clock_seconds(.PROCESS_CPUTIME_ID)
-}
-
-@(private)
-thread_cpu_seconds :: proc() -> f64 {
-	return clock_seconds(.THREAD_CPUTIME_ID)
-}
-
-@(private)
-median3 :: proc(a, b, c: f64) -> f64 {
-	x, y, z := a, b, c
-	if x > y {
-		x, y = y, x
-	}
-	if y > z {
-		y, z = z, y
-	}
-	if x > y {
-		x, y = y, x
-	}
-	return y
-}
-
-@(private)
-raise_fd_limit :: proc() {
-	lim: linux.RLimit
-	if linux.getrlimit(.NOFILE, &lim) != .NONE {
-		return
-	}
-	lim.cur = lim.max
-	_ = linux.setrlimit(.NOFILE, &lim)
-}
-
 main :: proc() {
-	raise_fd_limit()
-	if len(os.args) > 1 && os.args[1] == "quiet" {
-		run_quiet_sample()
+	_ = raise_fd_limit()
+	if len(os.args) > 1 {
+		switch os.args[1] {
+		case "quiet":
+			run_quiet_sample()
+		case "event":
+			run_event_case()
+		case "topic":
+			run_topic_case()
+		case "presence":
+			run_presence_case()
+		case "realtime-quiet":
+			run_realtime_quiet_case()
+		case:
+			fmt.printfln("unknown case %s; use event, topic, presence, realtime-quiet or quiet, or no argument for echo and ws_publish", os.args[1])
+			os.exit(2)
+		}
 		return
 	}
 	fmt.println("echo: CPU per message, server time = process minus client thread (median of 3)")
