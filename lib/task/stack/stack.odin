@@ -140,6 +140,12 @@ stack_top :: proc "contextless" (s: ^Stack) -> uintptr {
 	return uintptr(s.base) + uintptr(s.size)
 }
 
+// copy_stack_bytes copies used stack bytes. ASan stays off: the bytes live in mapped stack pages, with red zones between frames, not in ASan allocations.
+@(private = "file", no_sanitize_address)
+copy_stack_bytes :: proc(dst, src: []u8) {
+	copy(dst, src)
+}
+
 // stack_shrink keeps only the used bytes of a stopped stack and gives its pages back to the system.
 @(require_results)
 stack_shrink :: proc(p: ^Pool, s: ^Stack) -> Error {
@@ -164,7 +170,7 @@ stack_shrink :: proc(p: ^Pool, s: ^Stack) -> Error {
 	if aerr != nil {
 		return .Out_Of_Memory
 	}
-	copy(saved, ([^]u8)(s.sp)[:used])
+	copy_stack_bytes(saved, ([^]u8)(s.sp)[:used])
 	if !backend_drop(usable_start, usable) {
 		delete(saved, p.allocator)
 		return .Out_Of_Memory
@@ -186,7 +192,7 @@ stack_restore :: proc(p: ^Pool, s: ^Stack) -> Error {
 	if !backend_commit(usable_start, s.size - p.page_size) {
 		return .Out_Of_Memory
 	}
-	copy(([^]u8)(s.sp)[:len(s.saved)], s.saved)
+	copy_stack_bytes(([^]u8)(s.sp)[:len(s.saved)], s.saved)
 	delete(s.saved, p.allocator)
 	s.saved = nil
 	return nil
