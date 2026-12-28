@@ -51,11 +51,6 @@ jobs:
             exe_suffix: ""
             odin_archive: odin-linux-amd64-dev-2026-12.tar.gz
             odin_sha256: ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01
-          - os: windows-latest
-            target: windows_amd64
-            exe_suffix: ".exe"
-            odin_archive: odin-windows-amd64-dev-2026-12.zip
-            odin_sha256: d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -63,9 +58,8 @@ jobs:
           fetch-depth: 0
 
       # Pinned to the Odin release that Onaz is developed with (dev-2026-12).
-      # Newer releases can change core APIs. Windows builds run natively on
-      # windows-latest: an Odin Linux host cannot target Windows without a
-      # Windows SDK (-windows-sdk-root).
+      # Newer releases can change core APIs.
+      # Linux only for now: the tools are not tested on Windows yet.
       - name: Install Odin (Linux)
         if: runner.os == 'Linux'
         env:
@@ -82,26 +76,6 @@ jobs:
           tar -xzf "$archive" --strip-components=1 -C "$HOME/odin"
           echo "$HOME/odin" >> "$GITHUB_PATH"
           "$HOME/odin/odin" version
-
-      - name: Install Odin (Windows)
-        if: runner.os == 'Windows'
-        env:
-          ODIN_SHA256: ${{ matrix.odin_sha256 }}
-          ODIN_ARCHIVE: ${{ matrix.odin_archive }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP $env:ODIN_ARCHIVE
-          $url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/$env:ODIN_ARCHIVE"
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
-          if ($actual -ne $env:ODIN_SHA256) { throw "Odin archive SHA256 mismatch: $actual" }
-          $dest = Join-Path $env:RUNNER_TEMP 'odin'
-          Expand-Archive -Path $archive -DestinationPath $dest -Force
-          $odinExe = Get-ChildItem -Path $dest -Recurse -Filter 'odin.exe' | Select-Object -First 1
-          if (-not $odinExe) { throw 'odin.exe not found in downloaded archive' }
-          $odinExe.DirectoryName >> $env:GITHUB_PATH
-          & $odinExe.FullName version
 
       - name: Build release binaries
         env:
@@ -153,21 +127,6 @@ jobs:
           done
           ls -lh build/release/
 
-      - name: Package archives (Windows)
-        if: runner.os == 'Windows'
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-          TARGET: ${{ matrix.target }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($tool in @('onaz', 'abigen')) {
-            $name = "$tool-$env:VERSION-$env:TARGET"
-            Compress-Archive -Path "build/stage/$name" `
-              -DestinationPath "build/release/$name.zip"
-          }
-          Get-ChildItem build/release | Format-Table Name, Length
-
       - name: Upload release archives
         uses: actions/upload-artifact@v7
         with:
@@ -201,9 +160,7 @@ jobs:
           set -euo pipefail
           expected=(
             "abigen-${VERSION}-linux_amd64.tar.gz"
-            "abigen-${VERSION}-windows_amd64.zip"
             "onaz-${VERSION}-linux_amd64.tar.gz"
-            "onaz-${VERSION}-windows_amd64.zip"
           )
           for f in "${expected[@]}"; do
             if [ ! -f "build/release/$f" ]; then

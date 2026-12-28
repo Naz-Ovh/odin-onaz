@@ -313,7 +313,7 @@ Some packages support only some systems, and `onaz:js` and
 
 ## Tools
 
-Download these programs for Linux and Windows from
+Download these programs for Linux from
 [Releases](https://github.com/naz-ovh/odin-onaz/releases).
 
 | Tool | What it does |

@@ -19,7 +19,7 @@ The library, `onaz` and `abigen` share the version in the root
    git push origin v0.1.0
    ```
 
-6. GitHub builds both tools for Linux and Windows and creates a draft release.
+6. GitHub builds both tools for Linux and creates a draft release.
    Review the notes, archives and checksums, then publish it.
 7. Publishing the release also deploys <https://onaz.naz.ovh> from that tag,
    through [website.yml](../.github/workflows/website.yml).
