@@ -159,6 +159,18 @@ map_bool :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id, key: string, fallback := 
 }
 
 @(private)
+map_maybe_bool :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id, key: string) -> (Maybe(bool), Load_Error) {
+	if map_val_id(c, map_id, key) == yaml.NO_NODE {
+		return {}, {}
+	}
+	value, err := map_bool(c, map_id, key, false)
+	if len(err.message) > 0 {
+		return {}, err
+	}
+	return value, {}
+}
+
+@(private)
 decode_string_seq :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> ([]string, Load_Error) {
 	seq, serr := as_seq_node(c, node, "expected sequence of strings")
 	if len(serr.message) > 0 {
@@ -430,6 +442,10 @@ decode_page_fields :: proc(c: ^Decode_Ctx, root: yaml.Node_Id, page: ^Page) -> L
 		return err
 	}
 	page.see, err = map_string_seq(c, root, "see")
+	if len(err.message) > 0 {
+		return err
+	}
+	page.setup, err = map_string(c, root, "setup")
 	if len(err.message) > 0 {
 		return err
 	}

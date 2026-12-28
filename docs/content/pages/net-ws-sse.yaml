@@ -7,6 +7,22 @@ see:
   - net-http
   - net-rpc-mcp-smtp
   - contract
+setup: |
+  import "onaz:net/sse"
+  import wc "onaz:net/ws/codec"
+
+  handle_text :: proc(text: string) {
+  }
+
+  handle_binary :: proc(data: []u8) {
+  }
+
+  dispatch_event :: proc(ev: sse.Event) {
+  }
+
+  input_chunks: [][]u8
+
+  docs_fragment :: proc() -> wc.Error {
 blocks:
   - h2: "onaz:net/ws: blocking RFC 6455 client"
   - p: >-

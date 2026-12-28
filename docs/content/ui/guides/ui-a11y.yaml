@@ -8,6 +8,43 @@ see:
   - ui-inputs
   - ui-overlays
   - paradigm
+setup: |
+  import "onaz:gfx/canvas"
+  import dl "onaz:gfx/display_list"
+  import plat "onaz:platform"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  raise_structure_changed :: proc(parent: ui.A11y_Id, id: ui.A11y_Id) {
+  }
+
+  raise_property_changed :: proc(id: ui.A11y_Id) {
+  }
+
+  raise_focus_changed :: proc(prev: ui.A11y_Id, cur: ui.A11y_Id) {
+  }
+
+  bridge_copy_name :: proc(id: ui.A11y_Id, name: string) {
+  }
+
+  c:         ^ui.Context
+  th:        theme.Theme
+  surface:   canvas.Canvas
+  nodes:     []ui.Node
+  strings_a: []u8
+  strings_b: []u8
+  damage:    []canvas.Rect
+  list:      dl.List
+  iface:     ui.Text_Iface
+  some_id:   ui.A11y_Id
+  button_id: ui.A11y_Id
+  slider_id: ui.A11y_Id
+  field_id:  ui.A11y_Id
+  node_id:   ui.A11y_Id
+  id:        ui.A11y_Id
+  plat_ev:   plat.Event
+  p:         ^plat.Platform
+  win:       plat.Window_Handle
 blocks:
   - h2: "Opt-in accessibility snapshot"
   - p: >-

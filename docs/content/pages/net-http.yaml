@@ -7,6 +7,22 @@ see:
   - net-loop
   - contract
   - benchmarks
+setup: |
+  import "core:time"
+
+  Upload_Log :: struct {
+  	sent:  u64,
+  	total: i64,
+  }
+
+  use_chunk :: proc(chunk: []u8) {
+  }
+
+  use_body :: proc(body: []u8) {
+  }
+
+  use_part_bytes :: proc(data: []u8) {
+  }
 blocks:
   - h2: "onaz:net/http: two client tiers"
   - p: >-

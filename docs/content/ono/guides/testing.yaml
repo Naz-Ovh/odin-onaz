@@ -2,6 +2,10 @@ key: ono-testing
 title: "Test without a network"
 brief: "Run requests through the real stack on one thread, with no port."
 see: [ono-routing, ono-requests, ono-errors]
+setup: |
+  import "onaz:ono"
+
+  State :: struct {}
 blocks:
   - code:
       lang: odin

@@ -5,6 +5,13 @@ see:
   - ono-settings
   - ono-login
   - ono-production
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/middleware"
+
+  api_key :: proc(r: ^ono.Request) -> string {
+  	return ""
+  }
 blocks:
   - code:
       lang: odin

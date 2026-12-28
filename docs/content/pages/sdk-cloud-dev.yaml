@@ -7,6 +7,21 @@ see:
   - sdk-ai
   - sdk-messaging
   - contract
+setup: |
+  import "core:crypto/rsa"
+  import jwt "onaz:crypto/jwt"
+  import github "onaz:sdk/github"
+  import "onaz:sdk/s3"
+
+  access_key:       string
+  secret_key:       string
+  cfg:              s3.Config
+  client:           github.Client
+  token:            string
+  webhook_secret:   string
+  payload:          []u8
+  signature_header: string
+  private_key:      rsa.Private_Key
 blocks:
   - h2: "onaz:sdk/s3"
   - p: >-

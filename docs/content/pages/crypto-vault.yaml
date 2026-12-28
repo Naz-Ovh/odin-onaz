@@ -9,6 +9,11 @@ see:
   - chain-wallet
   - contract
   - benchmarks
+setup: |
+  secret:     [32]u8
+  password:   string
+  passphrase: []u8
+  salt:       []u8
 blocks:
   - h2: "onaz:crypto/vault: encrypted key storage"
   - p: >-

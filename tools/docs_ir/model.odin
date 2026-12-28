@@ -34,6 +34,7 @@ Page :: struct {
 	legacy_path: string,
 	aliases:     []string,
 	see:         []string,
+	setup:       string,
 	blocks:      []Block,
 	children:    []Page,
 }
@@ -58,9 +59,12 @@ Bullets_Block :: struct {
 }
 
 Code_Block :: struct {
-	lang:  string,
-	title: string,
-	code:  string,
+	lang:         string,
+	title:        string,
+	code:         string,
+	setup:        string,
+	check:        Maybe(bool),
+	check_reason: string,
 }
 
 Callout_Block :: struct {
@@ -121,11 +125,14 @@ Accordions_Block :: struct {
 }
 
 Do_Dont_Item :: struct {
-	title:     string,
-	lang:      string,
-	do_code:   string,
-	dont_code: string,
-	note:      string,
+	title:        string,
+	lang:         string,
+	do_code:      string,
+	dont_code:    string,
+	note:         string,
+	setup:        string,
+	check:        Maybe(bool),
+	check_reason: string,
 }
 
 Do_Dont_Block :: struct {

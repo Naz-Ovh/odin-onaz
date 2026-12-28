@@ -5,6 +5,25 @@ see:
   - ono-realtime
   - ono-realtime-presence
   - ono-slow-work
+setup: |
+  import "base:runtime"
+  import "onaz:ono"
+  import "onaz:ono/realtime"
+
+  Doc :: struct {
+  	text:   string,
+  	loaded: bool,
+  }
+
+  Edit :: struct {
+  	text: string,
+  }
+
+  app: ono.App(State)
+
+  queue_load :: proc(sp: ^realtime.Live_Space(State, Doc)) -> bool {
+  	return false
+  }
 blocks:
   - p: >-
       A space is one running game, whiteboard or document at one path.
@@ -204,6 +223,8 @@ blocks:
   - code:
       lang: odin
       title: "Skippable cursors on a Close whiteboard"
+      setup: |
+        docs_fragment :: proc(sp: ^realtime.Live_Space(State, Doc), m: ^realtime.Space_Member(State, Doc), cursor: []u8) {
       code: |
         _ = realtime.space_send_all_bytes(sp, cursor, m.id, true)
   - h2: "Save and load outside the loop"

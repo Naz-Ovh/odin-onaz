@@ -7,6 +7,31 @@ see:
   - net-http
   - net-ssh-sftp
   - contract
+setup: |
+  import mcp "onaz:net/mcp"
+  import smtp "onaz:net/smtp"
+
+  App :: struct {
+  	smtp_password: string,
+  }
+
+  echo_tool :: proc(user_data: rawptr, arguments_json: []u8, out: ^[dynamic]u8) -> mcp.Error {
+  	return {}
+  }
+
+  enqueue_mail :: proc(from: string, rcpts: []string, data: []u8) {
+  }
+
+  clean_subject :: proc(subject: string) -> string {
+  	return subject
+  }
+
+  app:         App
+  cfg:         smtp.Config
+  msg:         smtp.Message
+  user:        string
+  pass:        string
+  subject_line: string
 blocks:
   - h2: "onaz:net/jsonrpc: JSON-RPC 2.0 without a chain"
   - p: >-

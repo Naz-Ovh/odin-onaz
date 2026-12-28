@@ -6,6 +6,18 @@ see:
   - build-with-docs
   - contract
   - encoding
+setup: |
+  import "core:fmt"
+  import njson "onaz:encoding/njson"
+
+  cursor_demo :: proc(src: string) {
+  }
+
+  dom_demo :: proc(src: string) {
+  }
+
+  struct_demo :: proc(src: string) {
+  }
 blocks:
   - h2: "Three ways to read JSON without waste"
   - p: >-

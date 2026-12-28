@@ -8,6 +8,35 @@ see:
   - ui-layout
   - ui-overlays
   - ui-theme
+setup: |
+  import "onaz:gfx/canvas"
+  import "onaz:ui"
+  import "onaz:ui/overlay"
+  import "onaz:ui/theme"
+
+  App :: struct {
+  	save:          bool,
+  	read_only:     bool,
+  	busy:          bool,
+  	phase:         f32,
+  	open_settings: bool,
+  	pinned:        bool,
+  	grid:          bool,
+  	density:       int,
+  	filter:        int,
+  	open_menu:     Maybe(int),
+  	menu_cfg:      overlay.Config,
+  	menu:          overlay.State,
+  	menus:         [][]overlay.Menu_Item,
+  	command:       int,
+  }
+
+  c:       ^ui.Context
+  a:       App
+  th:      theme.Theme
+  ev:      ui.Event
+  surface: canvas.Canvas
+  iface:   ui.Text_Iface
 blocks:
   - h2: "button"
   - code:

@@ -6,6 +6,11 @@ see:
   - ono-middleware
   - ono-protect
   - ono-login-session
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/middleware/session"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 blocks:
   - table:
       headers:

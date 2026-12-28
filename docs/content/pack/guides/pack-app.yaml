@@ -7,6 +7,22 @@ see:
   - contract
   - util-cron-task
   - util-misc
+setup: |
+  import "onaz:pack"
+  import core "onaz:pack/core"
+  import "onaz:pack/windows"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  cfg:          pack.Config
+  app_config:   pack.Config
+  data:         []u8
+  files:        []core.File_Entry
+  tree_entries: []core.Tree_Entry
+  binary_bytes: []u8
+  info:         core.App_Info
+  th:           theme.Theme
+  text_iface:   ui.Text_Iface
 blocks:
   - h2: "Three usage tiers"
   - p: >-
@@ -301,6 +317,7 @@ blocks:
       - title: "Use explicit formats when you want one artifact"
         lang: odin
         do: |
+          cfg := app_config // The settings of your app.
           cfg.linux.formats = []pack.Linux_Format{.Deb}
           rep, err := pack.run_linux(&cfg)
         dont: |

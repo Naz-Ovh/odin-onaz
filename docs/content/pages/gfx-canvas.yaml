@@ -9,6 +9,27 @@ see:
   - ui
   - ui-frame
   - benchmarks
+setup: |
+  import "onaz:gfx/canvas"
+
+  Thumb :: struct {
+  	pixels: []u32,
+  	width:   i32,
+  	height:  i32,
+  }
+
+  paint_scene :: proc(c: ^canvas.Canvas) {
+  }
+
+  render_tiles :: proc(tiles: []canvas.Tile) {
+  }
+
+  c:       canvas.Canvas
+  x:       i32
+  y:       i32
+  thumb:   Thumb
+  storage: canvas.Tile_Storage
+  tiles:   [16]canvas.Tile
 blocks:
   - h2: "Canvas and pixel storage"
   - p: >-
@@ -122,9 +143,9 @@ blocks:
         dirty: [64]canvas.Rect
         d: canvas.Damage
         if err := canvas.damage_init(&d, dirty[:], 800, 600); err != .None { return }
-        defer canvas.damage_reset(&d)
-        canvas.damage_add(&d, {10, 10, 120, 32})
-        canvas.damage_add(&d, {60, 20, 120, 32})
+        defer _ = canvas.damage_reset(&d)
+        _ = canvas.damage_add(&d, {10, 10, 120, 32})
+        _ = canvas.damage_add(&d, {60, 20, 120, 32})
         for r in canvas.damage_rects(&d) {
           canvas.set_clip(&c, r)
           paint_scene(&c)

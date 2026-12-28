@@ -7,6 +7,13 @@ see:
   - enc-binary
   - contract
   - benchmarks
+setup: |
+  import "base:runtime"
+  import toml "onaz:encoding/toml"
+  import yaml "onaz:encoding/yaml"
+
+  src:   string
+  arena: runtime.Allocator
 blocks:
   - h2: "onaz:encoding/toml"
   - p: >-

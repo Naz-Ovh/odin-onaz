@@ -2,6 +2,11 @@ key: ono-answers
 title: "Answer a request"
 brief: "Send text, JSON, a cookie, a file, or a stream."
 see: [ono-requests, ono-errors, ono-think]
+setup: |
+  import "core:fmt"
+  import "onaz:ono"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State), name: string) -> ono.Res {
 blocks:
   - code:
       lang: odin

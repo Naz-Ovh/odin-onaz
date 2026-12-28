@@ -6,6 +6,15 @@ see:
   - ono-login
   - ono-protect
   - ono-cache
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/middleware"
+
+  app: ono.App(App_State)
+
+  bearer_key_login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+  	return nil
+  }
 blocks:
   - p: >-
       Every built-in middleware is a settings struct in `onaz:ono/middleware`.

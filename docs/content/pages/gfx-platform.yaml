@@ -9,6 +9,26 @@ see:
   - ui
   - ui-frame
   - ui-a11y
+setup: |
+  import plat "onaz:platform"
+  import fd "onaz:platform/filedialog"
+  import "onaz:ui"
+
+  handle_event :: proc(p: ^plat.Platform, ev: plat.Event) {
+  }
+
+  use :: proc(events: []plat.Event) {
+  }
+
+  p:         ^plat.Platform
+  h:         plat.Window_Handle
+  timeout:   i32
+  pixels:    []u32
+  ph_w:      i32
+  ph_h:      i32
+  ui_ctx:    ui.Context
+  d:         fd.Dialogs
+  req:       fd.Request
 blocks:
   - h2: "onaz:platform: one portable window contract"
   - p: >-
@@ -107,7 +127,8 @@ blocks:
         conn: wayland.Connection
         if err := wayland.connect(&conn); err != nil { return }
         defer wayland.close(&conn)
-        registry := wayland.get_registry(&conn) or_return
+        registry, rerr := wayland.get_registry(&conn)
+        if rerr != nil { return }
         _ = registry
 
         bus: dbus.Connection
@@ -223,6 +244,8 @@ blocks:
         note: "A size mismatch is Bad_Buffer; present before first Configure is Not_Configured."
       - title: "Destroy dialogs after every pick settles"
         lang: odin
+        setup: |
+          h: fd.Handle
         do: |
           res, ok := fd.dialogs_wait(&d, h, -1)
           defer fd.dialogs_destroy(&d)

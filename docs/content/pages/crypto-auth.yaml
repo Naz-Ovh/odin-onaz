@@ -9,6 +9,13 @@ see:
   - chain-wallet
   - contract
   - benchmarks
+setup: |
+  now_unix :: proc() -> i64 {
+  	return 0
+  }
+
+  jwks_json:   []u8
+  callback_url: string
 blocks:
   - h2: "onaz:crypto/jwt: JWT, JWS and JWKS"
   - p: >-
@@ -53,7 +60,7 @@ blocks:
         defer jwt.verified_token_destroy(&vt)
 
         tok_buf: [512]u8
-        n, serr := jwt.sign_into(tok_buf[:], .HS256, key, transmute([]u8)`{"sub":"user-1"}`, "kid-1")
+        n, serr := jwt.sign_into(tok_buf[:], .HS256, key, transmute([]u8)string(`{"sub":"user-1"}`), "kid-1")
         if serr != .None { return }
         payload_buf: [512]u8
         hdr, claims, payload_json, ierr := jwt.verify_into(string(tok_buf[:n]), .HS256, key, payload_buf[:], opts)

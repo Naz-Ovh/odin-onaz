@@ -11,6 +11,14 @@ see:
   - crypto-hd
   - crypto-vault
   - contract
+setup: |
+  import "core:mem"
+  import wallet "onaz:chain/wallet"
+
+  w:        wallet.Wallet
+  password: string
+  handle:   wallet.Account_Handle
+  path:     string
 blocks:
   - h2: "Wallet model"
   - p: >-

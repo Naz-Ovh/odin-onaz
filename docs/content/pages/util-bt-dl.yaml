@@ -6,6 +6,34 @@ see:
   - pack
   - pack-app
   - contract
+setup: |
+  import "onaz:bittorrent/tracker"
+  import dht "onaz:bittorrent/dht"
+  import "onaz:download/detect"
+  import youtube "onaz:download/detect/youtube"
+
+  data:          []u8
+  torrent_bytes: []u8
+  tiers:         [][]string
+  seed:          u64
+  now_secs:      u64
+  tracker_key:   u32
+  my_id:         [20]u8
+  seed_contact:  dht.Contact
+  info_hash:     [20]u8
+  seeds:         []dht.Contact
+  base_url:      string
+  manifest_text: string
+  url:           string
+  body_text:     string
+  panel_cfg:     detect.Panel_Config
+  page_url:      string
+  scripts:       []string
+  target_id:     string
+  target_code:   string
+  options:       youtube.Resolve_Options
+  cache_dir:     string
+  download_id:   u64
 blocks:
   - h2: "onaz:bittorrent/bencode"
   - p: >-

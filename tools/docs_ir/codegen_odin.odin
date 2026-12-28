@@ -239,6 +239,17 @@ emit_do_dont_items :: proc(g: ^Codegen, items: []Do_Dont_Item) -> string {
 		write_odin_string(&b, item.dont_code)
 		strings.write_string(&b, ", note = ")
 		write_odin_string(&b, item.note)
+		if len(item.setup) > 0 {
+			strings.write_string(&b, ", setup = ")
+			write_odin_string(&b, item.setup)
+		}
+		if chk, has := item.check.?; has {
+			fmt.sbprintf(&b, ", check = %v", chk)
+		}
+		if len(item.check_reason) > 0 {
+			strings.write_string(&b, ", check_reason = ")
+			write_odin_string(&b, item.check_reason)
+		}
 		strings.write_byte(&b, '}')
 		append(&exprs, strings.to_string(b))
 	}
@@ -277,6 +288,17 @@ emit_code_expr :: proc(g: ^Codegen, value: Code_Block) -> string {
 	write_odin_string(&b, value.title)
 	strings.write_string(&b, ", code = ")
 	write_odin_string(&b, value.code)
+	if len(value.setup) > 0 {
+		strings.write_string(&b, ", setup = ")
+		write_odin_string(&b, value.setup)
+	}
+	if chk, has := value.check.?; has {
+		fmt.sbprintf(&b, ", check = %v", chk)
+	}
+	if len(value.check_reason) > 0 {
+		strings.write_string(&b, ", check_reason = ")
+		write_odin_string(&b, value.check_reason)
+	}
 	strings.write_byte(&b, '}')
 	return strings.to_string(b)
 }
@@ -560,6 +582,10 @@ emit_page :: proc(g: ^Codegen, page: ^Page) -> string {
 	}
 	if len(page.see) > 0 {
 		fmt.sbprintf(&b, ", see = %s", see)
+	}
+	if len(page.setup) > 0 {
+		strings.write_string(&b, ", setup = ")
+		write_odin_string(&b, page.setup)
 	}
 	if len(page.blocks) > 0 {
 		fmt.sbprintf(&b, ", blocks = %s", blocks)

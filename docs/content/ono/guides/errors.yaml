@@ -2,6 +2,10 @@ key: ono-errors
 title: "Fail with an answer"
 brief: "Turn bad input and bad settings into the right answer, once."
 see: [ono-requests, ono-answers, ono-mistakes]
+setup: |
+  import "onaz:ono"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State), id: i64) -> ono.Res {
 blocks:
   - code:
       lang: odin

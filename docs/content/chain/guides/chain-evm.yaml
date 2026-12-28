@@ -10,6 +10,28 @@ see:
   - crypto-auth
   - contract
   - benchmarks
+setup: |
+  import "onaz:chain/evm/abi"
+  import "onaz:chain/evm/client"
+  import "onaz:chain/evm/signer"
+  import tx "onaz:chain/evm/tx"
+  import types "onaz:chain/evm/types"
+  import secp256k1 "onaz:crypto/secp256k1"
+
+  c:         client.Client
+  ctx:       secp256k1.Context
+  t:         tx.Tx
+  seckey:    secp256k1.Secret_Key
+  recipient: types.Address
+  token:     types.Address
+  owner:     types.Address
+  payload:   []u8
+  text:      string
+  s:         signer.Signer
+  local:     signer.Local_Signer
+  selector:  [4]u8
+  types_arr: []abi.Abi_Type
+  calldata:  []u8
 blocks:
   - h2: "Layers of the EVM stack"
   - p: >-

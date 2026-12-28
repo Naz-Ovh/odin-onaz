@@ -7,6 +7,8 @@ see:
   - build-njson
   - enc-binary
   - contract
+setup: |
+  import njson "onaz:encoding/njson"
 blocks:
   - h2: "Engine overview and error model"
   - p: >-

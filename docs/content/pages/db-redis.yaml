@@ -7,6 +7,11 @@ see:
   - db-postgres
   - net-loop
   - benchmarks
+setup: |
+  handle_reply :: proc(text: string) {
+  }
+
+  app: rawptr
 blocks:
   - h2: "Sans-I/O RESP2/RESP3 core"
   - p: >-
@@ -117,7 +122,8 @@ blocks:
         on_reply :: proc(c: ^redis.Async_Conn, reply: redis.Owned_Reply, ud: rawptr) {
           text, err := redis.reply_string(reply.reply)
           if err == .None { handle_reply(text) }
-          redis.reply_destroy(&reply)
+          r := reply
+          redis.reply_destroy(&r)
         }
 
         start_redis :: proc(l: ^nloop.Loop, c: ^redis.Async_Conn) -> redis.Error {
@@ -146,7 +152,8 @@ blocks:
 
         update_counter :: proc(c: ^redis.Conn, channel: string) -> redis.Error {
           redis.multi(c) or_return
-          redis.incr(c, "events") or_return
+          _, ierr := redis.incr(c, "events")
+          if ierr != .None { return ierr }
           reply, err := redis.exec(c)
           if err != .None { return err }
           defer redis.reply_destroy(&reply)

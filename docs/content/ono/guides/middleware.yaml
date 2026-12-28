@@ -2,6 +2,11 @@ key: ono-middleware
 title: "Use built-in middleware"
 brief: "Add CORS, timing, compression and limits with one settings struct each."
 see: [ono-own-middleware, ono-modules, ono-state]
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/middleware"
+
+  app: ono.App(App_State)
 blocks:
   - code:
       lang: odin

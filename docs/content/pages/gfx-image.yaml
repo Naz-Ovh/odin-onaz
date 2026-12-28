@@ -8,6 +8,13 @@ see:
   - gfx-text
   - benchmarks
   - paradigm
+setup: |
+  import gfx_image "onaz:gfx/image"
+  import "onaz:nimage/webp"
+  import ico "onaz:nimage/ico"
+
+  jpeg_bytes: []u8
+  data:       []u8
 blocks:
   - h2: "Image formats and their output contracts"
   - p: >-

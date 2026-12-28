@@ -8,6 +8,10 @@ see:
   - web-valo
   - ono-json-api
   - contract
+setup: |
+  import "onaz:ratelimit"
+
+  now_ns: i64
 blocks:
   - h2: "Rate, Decision and the clock contract"
   - p: >-
@@ -203,11 +207,15 @@ blocks:
   - code:
       lang: odin
       title: "Ono middleware with shared Keyed_Limiter"
+      setup: |
+        get_item :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+        	return nil
+        }
       code: |
         import "core:sync"
         import "core:time"
         import "onaz:ono"
-        import "onaz/ratelimit"
+        import "onaz:ratelimit"
 
         State :: struct {
           limiter_lock: sync.Mutex,

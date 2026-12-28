@@ -5,6 +5,14 @@ see:
   - ono-slow-work
   - ono-live-prices
   - ono-chat
+setup: |
+  import "core:thread"
+  import "onaz:ono"
+
+  count :: proc(live: ono.Live(App_State)) {
+  }
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 blocks:
   - code:
       lang: odin

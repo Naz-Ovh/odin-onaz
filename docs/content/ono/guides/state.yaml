@@ -2,6 +2,11 @@ key: ono-state
 title: "State across loops"
 brief: "Keep shared state safe when several loops run handlers at once."
 see: [ono-think, ono-own-middleware, ono-errors]
+setup: |
+  import "core:sync"
+  import "onaz:ono"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 blocks:
   - code:
       lang: odin

@@ -15,6 +15,22 @@ see:
   - ui-a11y
   - build-ui
   - paradigm
+setup: |
+  import "core:strings"
+  import "onaz:ui"
+
+  App :: struct {
+  	name:   strings.Builder,
+  	notify: bool,
+  	save:   bool,
+  	files:  []struct {
+  		id:   int,
+  		name: string,
+  	},
+  }
+
+  c: ^ui.Context
+  a: App
 blocks:
   - h2: "Headless retained core: onaz:ui"
   - p: >-

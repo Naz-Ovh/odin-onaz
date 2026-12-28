@@ -9,6 +9,27 @@ see:
   - ui
   - ui-frame
   - paradigm
+setup: |
+  import "onaz:gfx/canvas"
+  import plat "onaz:platform"
+  import "onaz:ui/app"
+  import ui "onaz:ui"
+
+  apply_save :: proc() {
+  }
+
+  r:         app.Runner
+  c:         ^ui.Context
+  target:    app.Frame_Target
+  p:         ^plat.Platform
+  handle:    plat.Window_Handle
+  phys_w:    i32
+  phys_h:    i32
+  scale:     i32
+  logical_w: i32
+  logical_h: i32
+
+  docs_fragment :: proc() -> bool {
 blocks:
   - h2: "What onaz:ui/app is"
   - p: >-

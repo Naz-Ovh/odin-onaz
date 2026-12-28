@@ -2,6 +2,10 @@ key: ono-requests
 title: "Read a request"
 brief: "Read parameters, query values, headers, cookies and bodies with one line each."
 see: [ono-routing, ono-answers, ono-errors]
+setup: |
+  import "onaz:ono"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 blocks:
   - code:
       lang: odin

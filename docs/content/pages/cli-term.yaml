@@ -7,6 +7,14 @@ see:
   - cli-clio
   - text-markdown
   - contract
+setup: |
+  import "onaz:term"
+  import widget "onaz:term/widget"
+
+  tty:   term.TTY
+  s:     term.Screen
+  p:     term.Parser
+  input: []u8
 blocks:
   - h2: "onaz:term: core"
   - p: >-
@@ -119,14 +127,14 @@ blocks:
 
         tty: term.TTY
         if err := term.tty_open(&tty); err != .None { return }
-        defer term.tty_close(&tty)
+        defer _ = term.tty_close(&tty)
         if err := term.tty_enter_raw(&tty); err != .None { return }
-        defer term.tty_leave_raw(&tty)
+        defer _ = term.tty_leave_raw(&tty)
 
         _ = term.tty_enable_alt_screen(&tty, true)
         _ = term.tty_enable_mouse(&tty, true)
         _ = term.tty_enable_bracketed_paste(&tty, true)
-        defer term.tty_restore_all(&tty)
+        defer _ = term.tty_restore_all(&tty)
 
         w, h, serr := term.tty_size(&tty)
         if serr == .None { _ = term.screen_resize(&s, w, h) }
@@ -153,7 +161,7 @@ blocks:
         defer term.screen_destroy(&s)
 
         rows: [2]widget.Rect
-        widget.layout_split(
+        _, _ = widget.layout_split(
           widget.Rect{0, 0, 80, 24},
           .Vertical,
           []widget.Constraint{

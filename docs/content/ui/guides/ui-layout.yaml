@@ -8,6 +8,35 @@ see:
   - ui-buttons
   - ui-inputs
   - ui-theme
+setup: |
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  App :: struct {
+  	advanced:     bool,
+  	verbose:      bool,
+  	tab:          int,
+  	view:         int,
+  	ratio:        f32,
+  	sync:         bool,
+  	profile:      string,
+  	pick_profile: bool,
+  	page:         int,
+  	online_only:  bool,
+  	tiles:        []struct {
+  		id:    int,
+  		title: string,
+  		text:  string,
+  	},
+  	files:        []struct {
+  		id:   int,
+  		name: string,
+  	},
+  }
+
+  c:  ^ui.Context
+  a:  App
+  th: theme.Theme
 blocks:
   - h2: "column and row"
   - p: >-

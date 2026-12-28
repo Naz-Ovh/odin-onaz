@@ -7,6 +7,20 @@ see:
   - db-shared
   - db-postgres
   - benchmarks
+setup: |
+  import mysql "onaz:db/mysql"
+
+  User :: struct {
+  	id:    i64    `db:"id"`,
+  	name:  string `db:"name"`,
+  	email: string `db:"email"`,
+  }
+
+  env_password :: proc() -> string {
+  	return ""
+  }
+
+  mysqld_cbs: mysql.Async_Conn_Callbacks
 blocks:
   - h2: "Sans-I/O protocol core and driver tiers"
   - p: >-

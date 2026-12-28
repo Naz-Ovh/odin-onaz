@@ -8,6 +8,29 @@ see:
   - web-ratelimit
   - ono-json-api
   - enc-njson
+setup: |
+  import "core:fmt"
+  import v "onaz:valo"
+  import "onaz:valo"
+
+  Signup :: struct {
+  	name:  string,
+  	email: string,
+  	age:   i32,
+  	tags:  []string,
+  }
+
+  example_kv :: proc() {
+  }
+
+  parse_signup :: proc(src: []u8) -> (Signup, bool) {
+  	return {}, false
+  }
+
+  fields: []v.Field
+  issues: [8]v.Issue
+  scratch: [512]u8
+  buf: [16]u8
 blocks:
   - h2: "Design: zero reflection, three layers"
   - p: >-
@@ -436,6 +459,14 @@ blocks:
           - code:
               lang: odin
               title: "Zero-allocation parse"
+              setup: |
+                signup_fields :: proc(u: ^Signup, buf: []valo.Field) -> []valo.Field {
+                	buf[0] = valo.field("name", &u.name, .Required, .Trim, valo.min(3), valo.max(64))
+                	buf[1] = valo.field("email", &u.email, .Required, .Trim, .Lower, .Email)
+                	buf[2] = valo.field("age", &u.age, .Required, valo.range(18, 120))
+                	buf[3] = valo.field("tags", &u.tags, .Required, .Unique, valo.each_str(.Trim, valo.min(2)))
+                	return buf[:4]
+                }
               code: |
                 parse_signup :: proc(src: []u8) -> (Signup, bool) {
                   u: Signup
@@ -488,6 +519,14 @@ blocks:
           - code:
               lang: odin
               title: "KV pairs and in-memory validation"
+              setup: |
+                signup_fields :: proc(u: ^Signup, buf: []valo.Field) -> []valo.Field {
+                	buf[0] = valo.field("name", &u.name, .Required, .Trim, valo.min(3), valo.max(64))
+                	buf[1] = valo.field("email", &u.email, .Required, .Trim, .Lower, .Email)
+                	buf[2] = valo.field("age", &u.age, .Required, valo.range(18, 120))
+                	buf[3] = valo.field("tags", &u.tags, .Required, .Unique, valo.each_str(.Trim, valo.min(2)))
+                	return buf[:4]
+                }
               code: |
                 example_kv :: proc() {
                   pairs := [2]valo.Pair{

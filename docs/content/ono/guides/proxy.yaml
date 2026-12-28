@@ -4,6 +4,11 @@ brief: "You can pass requests to another HTTP server on the same loop, with kept
 see:
   - ono-settings
   - ono-production
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/middleware"
+
+  app: ono.App(App_State)
 blocks:
   - code:
       lang: odin

@@ -9,6 +9,53 @@ see:
   - ui-a11y
   - build-ui
   - paradigm
+setup: |
+  import "onaz:gfx/canvas"
+  import dl "onaz:gfx/display_list"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  Host_Event :: struct {
+  }
+
+  App :: struct {
+  	events:             []ui.Event,
+  	buffer_reallocated: bool,
+  	save:               bool,
+  	cursor:             ui.Cursor_Kind,
+  }
+
+  my_text_iface: ui.Text_Iface
+
+  translate_host_event :: proc(host_ev: Host_Event, now_ms: u64) -> (ui.Event, bool) {
+  	return nil, false
+  }
+
+  handle_window_chrome :: proc(host_ev: Host_Event) {
+  }
+
+  stage_save :: proc(a: App) {
+  }
+
+  remove_selected :: proc(a: App) {
+  }
+
+  present :: proc(surface: canvas.Canvas) {
+  }
+
+  wake_in_ms :: proc(ms: u64) {
+  }
+
+  wait_for_events_no_timer :: proc() {
+  }
+
+  c:       ^ui.Context
+  a:       App
+  th:      theme.Theme
+  now_ms:  u64
+  ev:      ui.Event
+  surface: canvas.Canvas
+  batch:   []Host_Event
 blocks:
   - h2: "The retained tree and Context"
   - p: >-

@@ -7,6 +7,8 @@ see:
   - cli-term
   - text-glob
   - contract
+setup: |
+  src: string
 blocks:
   - h2: "onaz:text/markdown"
   - p: >-
@@ -48,7 +50,7 @@ blocks:
         for ev in events {
           #partial switch ev.kind {
           case .Start:
-            switch ev.tag {
+            #partial switch ev.tag {
             case .Heading:
               // ev.level is 1..6
             case .Link:

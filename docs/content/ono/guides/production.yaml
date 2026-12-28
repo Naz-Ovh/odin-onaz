@@ -5,6 +5,11 @@ see:
   - ono-settings
   - ono-slow-work
   - ono-protect
+setup: |
+  import "core:sync"
+  import "onaz:ono"
+
+  stop_signal: sync.Sema
 blocks:
   - code:
       lang: odin

@@ -2,6 +2,10 @@ key: ono-routing
 title: "Routes and parameters"
 brief: "Match a path, read its parameters, and build paths back."
 see: [ono-requests, ono-modules, ono-errors]
+setup: |
+  import "onaz:ono"
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 blocks:
   - code:
       lang: odin

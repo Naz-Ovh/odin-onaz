@@ -9,6 +9,18 @@ see:
   - crypto-vault
   - contract
   - benchmarks
+setup: |
+  import sui "onaz:chain/sui/core"
+  import rpc "onaz:chain/sui/rpc"
+
+  c:         rpc.Client
+  mnemonic:  string
+  recipient: sui.Address
+  owner:     sui.Address
+  gas_coins: []sui.Object_Ref
+  keypair:   sui.Keypair
+  bytes:     []u8
+  digest:    string
 blocks:
   - h2: "onaz:chain/sui/core"
   - p: >-

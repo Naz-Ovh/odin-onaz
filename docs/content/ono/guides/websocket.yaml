@@ -6,6 +6,13 @@ see:
   - ono-realtime-users
   - ono-streaming
   - ono-chat
+setup: |
+  import "core:strings"
+  import "onaz:ono"
+
+  Echo_Conn :: struct {
+  	last: string,
+  }
 blocks:
   - code:
       lang: odin

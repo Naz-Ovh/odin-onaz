@@ -9,6 +9,17 @@ see:
   - crypto-vault
   - contract
   - benchmarks
+setup: |
+  import core "onaz:chain/solana/core"
+  import rpc "onaz:chain/solana/rpc"
+
+  c:         rpc.Client
+  tx:        core.Transaction
+  recipient: core.Pubkey
+  pubkey:    core.Pubkey
+  blockhash: core.Hash
+  seed32:    [32]u8
+  sig:       core.Signature
 blocks:
   - h2: "onaz:chain/solana/core"
   - p: >-

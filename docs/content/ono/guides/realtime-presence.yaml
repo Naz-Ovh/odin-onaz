@@ -6,6 +6,14 @@ see:
   - ono-chat
   - ono-realtime-users
   - ono-realtime-spaces
+setup: |
+  import "onaz:ono"
+  import "onaz:ono/realtime"
+
+  Pos :: struct {
+  	x: f32,
+  	y: f32,
+  }
 blocks:
   - code:
       lang: odin

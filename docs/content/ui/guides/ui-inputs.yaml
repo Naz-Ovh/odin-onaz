@@ -8,6 +8,52 @@ see:
   - ui-buttons
   - ui-overlays
   - ui-a11y
+setup: |
+  import "core:strings"
+  import "onaz:gfx/canvas"
+  import "onaz:ui"
+  import "onaz:ui/overlay"
+  import "onaz:ui/theme"
+
+  Mode :: enum {
+  	Light,
+  	Dark,
+  }
+
+  App :: struct {
+  	name:             strings.Builder,
+  	name_store:       [64]u8,
+  	query:            strings.Builder,
+  	note:             strings.Builder,
+  	filter_dirty:     bool,
+  	width:            f32,
+  	volume:           f32,
+  	count:            int,
+  	notify:           bool,
+  	all:              bool,
+  	some:             bool,
+  	compact:          bool,
+  	sync:             bool,
+  	mode:             Mode,
+  	themes:           []string,
+  	theme:            int,
+  	open_themes:      bool,
+  	dropdown:         overlay.Select_Dropdown,
+  	env:              strings.Builder,
+  	envs:             []string,
+  	env_index:        int,
+  	path:             strings.Builder,
+  	shown:            string,
+  	dropped:          string,
+  	open_file_dialog: bool,
+  }
+
+  c:       ^ui.Context
+  a:       App
+  th:      theme.Theme
+  ev:      ui.Event
+  surface: canvas.Canvas
+  iface:   ui.Text_Iface
 blocks:
   - h2: "The input rule"
   - p: >-

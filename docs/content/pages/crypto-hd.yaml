@@ -10,6 +10,19 @@ see:
   - chain-solana
   - chain-sui
   - chain-hedera
+setup: |
+  import "core:mem"
+  import bip39 "onaz:crypto/bip39"
+  import secp "onaz:crypto/secp256k1"
+  import slip10 "onaz:crypto/slip10"
+
+  seed:       []u8
+  mnemonic:   string
+  msg_hash32: [32]u8
+  data:       []u8
+  pubkey:     []u8
+  chunk1:     []u8
+  chunk2:     []u8
 blocks:
   - h2: "onaz:crypto/bip39: mnemonics and seeds"
   - p: >-
@@ -198,7 +211,7 @@ blocks:
           ctx, err := secp.context_create(true)
           if err == .None {
             defer secp.context_destroy(&ctx)
-            _ = secp.secret_key_generate(&ctx)
+            _, _ = secp.secret_key_generate(&ctx)
           }
         dont: |
           key := secp.secret_key_generate(&ctx) // invalid zero Context

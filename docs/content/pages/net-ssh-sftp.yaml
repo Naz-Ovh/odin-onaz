@@ -7,6 +7,19 @@ see:
   - net-loop
   - net-rpc-mcp-smtp
   - contract
+setup: |
+  import "core:bytes"
+  import "onaz:net/ssh"
+  import "onaz:net/sftp"
+
+  flush_wire :: proc(data: []u8) {
+  }
+
+  refill :: proc(data: []u8) {
+  }
+
+  conn:    ^ssh.Conn
+  channel: ssh.Channel_Handle
 blocks:
   - h2: "onaz:net/ssh: protocol core and drivers"
   - p: >-
@@ -147,6 +160,8 @@ blocks:
   - code:
       lang: odin
       title: "File-backed SFTP server over an SSH channel"
+      setup: |
+        docs_fragment :: proc() -> sftp.Error {
       code: |
         import "onaz:net/sftp"
 

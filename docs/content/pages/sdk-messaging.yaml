@@ -7,6 +7,23 @@ see:
   - sdk-ai
   - sdk-cloud-dev
   - contract
+setup: |
+  import "onaz:sdk/discord"
+  import "onaz:sdk/telegram"
+
+  bot_token:                 string
+  chat_id:                   i64
+  channel_id:                string
+  webhook_secret:            string
+  header_secret_token:       string
+  body_bytes:                []u8
+  response_bytes:            []u8
+  file_bytes:                []u8
+  application_public_key_hex: string
+  header_signature_hex:      string
+  header_timestamp:          string
+  raw_body:                  []u8
+  intents:                   u64
 blocks:
   - h2: "onaz:sdk/telegram"
   - p: >-
@@ -59,7 +76,7 @@ blocks:
               // u.message.chat.id, u.message.text
             }
             if u.has_callback_query {
-              _ = telegram.answer_callback_query(&client, u.callback_query.id, "Done", false)
+              _, _ = telegram.answer_callback_query(&client, u.callback_query.id, "Done", false)
             }
           }
           telegram.updates_destroy(updates)
@@ -155,7 +172,7 @@ blocks:
       code: |
         gw, gerr := discord.gateway_connect("wss://gateway.discord.gg/?v=10&encoding=json")
         if gerr != .None { return }
-        defer discord.gateway_close(&gw)
+        defer _ = discord.gateway_close(&gw)
 
         hello, ferr := discord.gateway_next_frame(&gw)
         if ferr == .None {

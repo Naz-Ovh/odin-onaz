@@ -6,6 +6,16 @@ see:
   - pack
   - pack-app
   - contract
+setup: |
+  import task "onaz:task"
+
+  post_event :: proc "contextless" (ctx: rawptr) {
+  }
+
+  app_state: int
+  pool:      ^task.Pool
+  ctx:       ^task.Job_Ctx
+  msg:       string
 blocks:
   - h2: "onaz:cron"
   - p: >-

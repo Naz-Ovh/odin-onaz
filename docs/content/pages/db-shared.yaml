@@ -8,6 +8,16 @@ see:
   - db-postgres
   - db-mysql
   - benchmarks
+setup: |
+  import "onaz:db"
+
+  Item_Row :: struct {
+  	id:   i64    `db:"id"`,
+  	name: string `db:"name"`,
+  }
+
+  c:         db.Conn
+  user_name: string
 blocks:
   - h2: "One API, four drivers, zero vtables"
   - p: >-
@@ -109,8 +119,8 @@ blocks:
           return err
         }
 
-        transfer :: proc(c: db.Conn, t: Transfer) -> db.Error {
-          return db.with_transaction(c, &t, apply_transfer, db.Tx_Options{
+        transfer :: proc(c: db.Conn, t: ^Transfer) -> db.Error {
+          return db.with_transaction(c, t, apply_transfer, db.Tx_Options{
             isolation = .Serializable,
           })
         }

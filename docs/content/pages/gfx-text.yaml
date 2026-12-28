@@ -9,6 +9,22 @@ see:
   - ui
   - ui-frame
   - benchmarks
+setup: |
+  import "onaz:gfx/canvas"
+  import "onaz:gfx/text"
+
+  load_ttf :: proc() -> []u8 {
+  	return nil
+  }
+
+  e:         text.Engine
+  surface:   canvas.Canvas
+  clusters:  []text.Cluster
+  line:      string
+  body_text: string
+  body:      string
+  opts:      text.Paragraph_Opts
+  layout:    text.Paragraph_Layout
 blocks:
   - h2: "Architecture: portable core plus OS backends"
   - p: >-
@@ -194,7 +210,7 @@ blocks:
       - title: "Free paragraph layouts"
         lang: odin
         do: |
-          layout, err := text.layout_paragraph(&e, text, opts)
+          layout, err := text.layout_paragraph(&e, body_text, opts)
           if err == nil {
             defer text.delete_paragraph_layout(&layout)
           }

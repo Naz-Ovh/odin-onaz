@@ -290,8 +290,10 @@ test_check_examples_counts_landing_recipe_and_do_right :: proc(t: ^testing.T) {
 	cat := docs_ir.Catalog{sections = do_sections[:], libraries = libraries[:], package_groups = groups[:]}
 	report, passed := check_ai_examples(&cat, context.allocator)
 	defer delete(report, context.allocator)
-	testing.expect(t, passed)
-	testing.expect(t, strings.contains(report, "ok: 4 examples checked (0 run, 4 compile-only)"))
+	testing.expect(t, !passed)
+	testing.expect(t, strings.contains(report, "guide1"))
+	testing.expect(t, strings.contains(report, "undefined_guide_symbol"))
+	testing.expect(t, strings.contains(report, "1 of 6 examples failed"))
 }
 
 @(test)
@@ -319,9 +321,9 @@ test_check_examples_reports_broken_landing_and_do_right :: proc(t: ^testing.T) {
 	report, passed := check_ai_examples(&cat, context.allocator)
 	defer delete(report, context.allocator)
 	testing.expect(t, !passed)
-	testing.expect(t, strings.contains(report, "landing:ono"))
+	testing.expect(t, strings.contains(report, "ono [landing]"))
 	testing.expect(t, strings.contains(report, "undefined_landing_symbol"))
-	testing.expect(t, strings.contains(report, "do_dont:dopage"))
+	testing.expect(t, strings.contains(report, "dopage [Right way]"))
 	testing.expect(t, strings.contains(report, "undefined_do_symbol"))
 	testing.expect(t, strings.contains(report, "2 of 2 examples failed"))
 }

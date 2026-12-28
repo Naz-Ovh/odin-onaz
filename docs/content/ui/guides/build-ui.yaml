@@ -11,6 +11,63 @@ see:
   - ui-overlays
   - paradigm
   - contract
+setup: |
+  import "core:fmt"
+  import "core:strings"
+  import "onaz:gfx/canvas"
+  import dl "onaz:gfx/display_list"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+  import toast "onaz:ui/toast"
+
+  PANEL_W :: 440
+  PANEL_H :: 260
+
+  Text_Stub :: struct {
+  	char_w: i32,
+  }
+
+  stub_measure :: proc(ctx: rawptr, text: string, style: ui.Text_Style) -> (w, h: i32, err: ui.Error) {
+  	stub := cast(^Text_Stub)ctx
+  	return i32(len(text)) * stub.char_w, style.size_px, nil
+  }
+
+  stub_draw :: proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, text: string, style: ui.Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: ui.Error) {
+  	stub := cast(^Text_Stub)ctx
+  	w = min(i32(len(text)) * stub.char_w, max_w)
+  	h := max(1, style.size_px * 2 / 3)
+  	if w > 0 && h > 0 {
+  		canvas.fill_rect(c, {x, baseline - h, w, h}, color)
+  	}
+  	return w, nil
+  }
+
+  stub_metrics :: proc(ctx: rawptr, style: ui.Text_Style) -> (ascent, descent, line_h: i32) {
+  	_ = ctx
+  	return style.size_px * 4 / 5, style.size_px / 5, style.size_px * 6 / 5
+  }
+
+  Panel :: struct {
+  	name_store: [64]u8,
+  	name:       strings.Builder,
+  	notify:     bool,
+  	toasts:     toast.State,
+  	now_ms:     u64,
+  }
+
+  apply_save :: proc(p: ^Panel) {
+  }
+
+  present_surface :: proc(surface: canvas.Canvas) {
+  }
+
+  c:       ^ui.Context
+  th:      theme.Theme
+  panel:   Panel
+  save:    bool
+  surface: canvas.Canvas
+  iface:   ui.Text_Iface
+  pixels:  []u32
 blocks:
   - h2: "A panel that follows the frame contract"
   - p: >-
@@ -51,7 +108,7 @@ blocks:
                 pixels := make([]u32, PANEL_W * PANEL_H)
                 defer delete(pixels)
 
-                stub := Text_Stub{char_w = 7}
+                @(static) stub := Text_Stub{char_w = 7}
                 iface := ui.Text_Iface{ctx = &stub, measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 
                 ctx: ui.Context
@@ -249,7 +306,7 @@ blocks:
                   pixels := make([]u32, PANEL_W * PANEL_H)
                   defer delete(pixels)
 
-                  stub := Text_Stub{char_w = 7}
+                  @(static) stub := Text_Stub{char_w = 7}
                   iface := ui.Text_Iface{ctx = &stub, measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 
                   ctx: ui.Context

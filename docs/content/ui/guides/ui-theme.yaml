@@ -8,6 +8,19 @@ see:
   - ui-buttons
   - ui-inputs
   - build-ui
+setup: |
+  import "onaz:gfx/canvas"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  App :: struct {
+  	sync:          bool,
+  	reduce_motion: bool,
+  }
+
+  c:  ^ui.Context
+  a:  App
+  th: theme.Theme
 blocks:
   - h2: "The default style: onaz:ui/theme"
   - p: >-

@@ -9,6 +9,20 @@ see:
   - quickstart
   - agents
   - benchmarks
+setup: |
+  import "base:runtime"
+  import "core:sync"
+  import yaml "onaz:encoding/yaml"
+  import "onaz:ui"
+
+  Slot :: struct {
+  	ready: u32,
+  }
+
+  slot:  Slot
+  ctx:   ui.Context
+  src:   string
+  alloc: runtime.Allocator
 blocks:
   - h2: "Why this page exists"
   - p: >-
@@ -78,6 +92,8 @@ blocks:
   - do_dont:
       - title: "Keep OS code in backend files"
         lang: odin
+        check: false
+        check_reason: "schematic: transport_feed is the reader's own core feed proc"
         do: |
           // Core: parse bytes from caller buffers; no foreign, no OS packages.
           consumed, written, ev, err := transport_feed(t, recv_buf, send_buf)

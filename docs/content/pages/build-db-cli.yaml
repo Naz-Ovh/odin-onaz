@@ -7,6 +7,33 @@ see:
   - db
   - encoding
   - contract
+setup: |
+  import "core:fmt"
+  import "core:os"
+  import clio "onaz:clio"
+  import "onaz:db/sqlite"
+  import dotenv "onaz:encoding/dotenv"
+
+  Cli :: struct {
+  	db_path: string `clio:"long=db,env=APP_DB,default=notes.db,help=SQLite database path"`,
+  	name:    string `clio:"long=name,env=APP_NAME,default=world,help=Name to store"`,
+  	text:    string `clio:"long=text,env=APP_TEXT,default=hello from onaz,help=Message text"`,
+  }
+
+  Note_Row :: struct {
+  	id:   i64    `db:"id"`,
+  	name: string `db:"name"`,
+  	body: string `db:"body"`,
+  }
+
+  dotenv_lookup :: proc(user_data: rawptr, key: string) -> (string, bool) {
+  	doc := cast(^dotenv.Document)user_data
+  	return dotenv.get(doc, key)
+  }
+
+  cfg:        Cli
+  db:         sqlite.DB
+  select_sql: string
 blocks:
   - h2: "A note-taking CLI with zero hidden allocations"
   - p: >-

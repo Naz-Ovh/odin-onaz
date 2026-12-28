@@ -2,6 +2,19 @@ key: ono-modules
 title: "Split routes into modules"
 brief: "Keep one area's routes and middleware in one procedure, or mount a whole app."
 see: [ono-routing, ono-middleware, ono-state]
+setup: |
+  import "onaz:ono"
+
+  Outer_State :: struct {
+  	title: string,
+  }
+
+  Blog_State :: struct {
+  	name: string,
+  }
+
+  app: ono.App(Outer_State)
+  blog: ono.App(Blog_State)
 blocks:
   - code:
       lang: odin

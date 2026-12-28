@@ -6,6 +6,26 @@ see:
   - pack
   - pack-app
   - contract
+setup: |
+  import "onaz:js"
+
+  blob:             string
+  code_offsets:     []u32
+  code_lens:        []u16
+  native_offsets:   []u32
+  native_lens:      []u16
+  rtl_flags:        []bool
+  text_offsets:     []u32
+  text_lens:        []u16
+  plural_offsets:   []u32
+  plural_lens:      []u16
+  key:              int
+  lang:             int
+  data_dir:         string
+  mirror_stderr:    bool
+  err_text:         string
+  player_js:        string
+  eng:              ^js.Engine
 blocks:
   - h2: "onaz:i18n"
   - p: >-

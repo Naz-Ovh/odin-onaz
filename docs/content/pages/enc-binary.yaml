@@ -7,6 +7,12 @@ see:
   - enc-njson
   - enc-toml-yaml
   - contract
+setup: |
+  My_Config :: struct {
+  	host: string,
+  }
+
+  v: any
 blocks:
   - h2: "Shared foundation: onaz:encoding/codec"
   - p: >-
@@ -53,7 +59,7 @@ blocks:
 
         fields := codec.field_cache_get(&fc, typeid_of(My_Config), "toml")
         name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
-        inner, is_null := codec.unwrap_nullable(any{v})
+        inner, is_null := codec.unwrap_nullable(v)
         _ = fields; _ = name; _ = skip; _ = omit; _ = inner; _ = is_null
   - h2: "onaz:encoding/protobuf"
   - p: >-
@@ -386,7 +392,7 @@ blocks:
           n, nerr := base58.encode_into(dst[:], payload)
           if nerr == .None {
             raw_out: [128]u8
-            _ = base58.decode_into(raw_out[:], string(dst[:n]))
+            _, _ = base58.decode_into(raw_out[:], string(dst[:n]))
           }
         }
   - h2: "Format selection guide"

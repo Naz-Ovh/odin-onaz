@@ -11,6 +11,22 @@ see:
   - net
   - db
   - agents
+setup: |
+  import "base:runtime"
+  import "onaz:gfx/canvas"
+  import dl "onaz:gfx/display_list"
+  import yaml "onaz:encoding/yaml"
+  import "onaz:ui"
+  import "onaz:ui/theme"
+
+  apply_pending :: proc(a: rawptr) {
+  }
+
+  c:         ^ui.Context
+  a:         rawptr
+  text_iface: ui.Text_Iface
+  src:       string
+  alloc:     runtime.Allocator
 blocks:
   - h2: "Identity: a library collection, not a framework"
   - p: >-
@@ -192,6 +208,8 @@ blocks:
         note: "Owned results are freed with the same allocator, paired immediately with defer."
       - title: "Keep OS code in backend files"
         lang: odin
+        check: false
+        check_reason: "schematic: transport_feed is the reader's own core feed proc"
         do: |
           // Core: parse bytes; no foreign imports, no OS packages.
           consumed, written, ev, err := transport_feed(t, recv_buf, send_buf)

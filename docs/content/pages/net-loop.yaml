@@ -7,6 +7,9 @@ see:
   - net-http
   - contract
   - benchmarks
+setup: |
+  import "core:os"
+  import loop "onaz:net/loop"
 blocks:
   - h2: "onaz:net/loop: single-owner readiness loop"
   - p: >-

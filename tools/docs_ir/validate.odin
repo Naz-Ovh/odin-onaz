@@ -192,6 +192,65 @@ validate_bullets_block :: proc(page_key: string, value: Bullets_Block, issues: ^
 }
 
 @(private)
+setup_has_package_line :: proc(setup: string) -> bool {
+	rest := setup
+	for len(rest) > 0 {
+		line := rest
+		if cut := strings.index_byte(rest, '\n'); cut >= 0 {
+			line = rest[:cut]
+			rest = rest[cut + 1:]
+		} else {
+			rest = ""
+		}
+		if strings.has_prefix(strings.trim_left_space(line), "package ") {
+			return true
+		}
+	}
+	return false
+}
+
+// validate_check_fields checks the setup and check keys of one odin block.
+@(private)
+validate_check_fields :: proc(
+	page_key: string,
+	title: string,
+	lang: string,
+	setup: string,
+	check: Maybe(bool),
+	reason: string,
+	issues: ^[dynamic]string,
+	allocator: runtime.Allocator,
+) {
+	label := title
+	if len(label) == 0 {
+		label = "(untitled)"
+	}
+	checks := false
+	if value, has := check.?; has && !value {
+		checks = true
+	}
+	if checks {
+		if len(strings.trim_space(reason)) == 0 {
+			add_issuef(issues, allocator, "page %q block %q check: false needs a check_reason", page_key, label)
+		}
+		if len(reason) > 120 {
+			add_issuef(issues, allocator, "page %q block %q check_reason is too long (want at most 120 characters)", page_key, label)
+		}
+		if len(strings.trim_space(setup)) > 0 {
+			add_issuef(issues, allocator, "page %q block %q has setup but check: false (setup is unused)", page_key, label)
+		}
+	} else if len(strings.trim_space(reason)) > 0 {
+		add_issuef(issues, allocator, "page %q block %q check_reason needs check: false", page_key, label)
+	}
+	if len(strings.trim_space(setup)) > 0 && lang != "odin" {
+		add_issuef(issues, allocator, "page %q block %q setup is only for lang odin", page_key, label)
+	}
+	if setup_has_package_line(setup) {
+		add_issuef(issues, allocator, "page %q block %q setup must not have a package line", page_key, label)
+	}
+}
+
+@(private)
 validate_code_block :: proc(page_key: string, value: Code_Block, issues: ^[dynamic]string, allocator: runtime.Allocator) {
 	if len(value.lang) == 0 {
 		add_issuef(issues, allocator, "page %q code block is missing lang", page_key)
@@ -199,6 +258,7 @@ validate_code_block :: proc(page_key: string, value: Code_Block, issues: ^[dynam
 	if len(value.code) == 0 {
 		add_issuef(issues, allocator, "page %q code block is missing code", page_key)
 	}
+	validate_check_fields(page_key, value.title, value.lang, value.setup, value.check, value.check_reason, issues, allocator)
 }
 
 @(private)
@@ -239,6 +299,7 @@ validate_do_dont_block :: proc(page_key: string, value: Do_Dont_Block, issues: ^
 		if len(item.dont_code) == 0 {
 			add_issuef(issues, allocator, "page %q do_dont item is missing dont code", page_key)
 		}
+		validate_check_fields(page_key, item.title, item.lang, item.setup, item.check, item.check_reason, issues, allocator)
 	}
 }
 
@@ -351,6 +412,9 @@ validate_cards_block :: proc(
 @(private)
 validate_page_blocks :: proc(cat: ^Catalog, pages: []^Page, issues: ^[dynamic]string, allocator: runtime.Allocator) {
 	for page in pages {
+		if setup_has_package_line(page.setup) {
+			add_issuef(issues, allocator, "page %q setup must not have a package line", page.key)
+		}
 		validate_blocks(cat, issues, allocator, page.key, page.blocks, 0)
 	}
 }

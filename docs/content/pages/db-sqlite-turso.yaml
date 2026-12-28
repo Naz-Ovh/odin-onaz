@@ -7,6 +7,14 @@ see:
   - db-shared
   - build-db-cli
   - benchmarks
+setup: |
+  import turso "onaz:db/turso"
+
+  db:         ^turso.Conn
+  bad_row:    bool
+  main_bytes: []u8
+  wal_bytes:  []u8
+  dst:        [64]u8
 blocks:
   - h2: "Two separate embedded engines"
   - p: >-
@@ -133,9 +141,9 @@ blocks:
               code: |
                 import turso "onaz:db/turso"
 
-                db, err := turso.open_file_rw("app.db")
-                if err != .None { return }
-                defer turso.close(db)
+                db: turso.Conn
+                if err := turso.open_file_rw(&db, "app.db"); err != .None { return }
+                defer turso.close(&db)
       - title: "Create schema and bind parameters"
         blocks:
           - p: >-
@@ -146,6 +154,8 @@ blocks:
           - code:
               lang: odin
               title: "DDL and parameterized insert"
+              setup: |
+                docs_fragment :: proc() -> turso.Error {
               code: |
                 turso.exec(db, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)") or_return
                 turso.exec_params(db, "INSERT INTO items (name) VALUES (?)", "ada") or_return
@@ -160,6 +170,8 @@ blocks:
           - code:
               lang: odin
               title: "Transaction with savepoint"
+              setup: |
+                docs_fragment :: proc() -> turso.Error {
               code: |
                 turso.tx_begin(db) or_return
                 turso.tx_savepoint(db, "import") or_return
@@ -181,6 +193,8 @@ blocks:
           - code:
               lang: odin
               title: "Checkpoint before exit"
+              setup: |
+                docs_fragment :: proc() -> turso.Error {
               code: |
                 turso.wal_checkpoint(db) or_return
                 turso.close(db)
@@ -226,6 +240,8 @@ blocks:
           - code:
               lang: odin
               title: "Drive memory IO completions"
+              setup: |
+                docs_fragment :: proc() -> turso.Error {
               code: |
                 io: turso.Memory_IO
                 _ = turso.memory_io_init(&io, main_bytes, wal_bytes)

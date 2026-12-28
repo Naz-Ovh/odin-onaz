@@ -9,6 +9,12 @@ see:
   - crypto-vault
   - contract
   - benchmarks
+setup: |
+  import hedera "onaz:chain/hedera/core"
+  import mirror "onaz:chain/hedera/mirror"
+
+  seed32: [32]u8
+  c:      mirror.Client
 blocks:
   - h2: "onaz:chain/hedera/core"
   - p: >-

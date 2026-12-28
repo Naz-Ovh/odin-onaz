@@ -2,6 +2,34 @@ key: ono-mistakes
 title: "Mistakes"
 brief: "Wrong code next to right code, with the reason."
 see: [ono-start, ono-think, ono-errors, ono-state]
+setup: |
+  import "core:fmt"
+  import "core:strings"
+  import "core:sync"
+  import "onaz:ono"
+  import middleware "onaz:ono/middleware"
+
+  App_State :: struct {
+  	mu:        sync.Mutex,
+  	hits:      int,
+  	last_name: string,
+  }
+
+  app: ono.App(App_State)
+
+  slow :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+  	return nil
+  }
+
+  late_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+  	return nil
+  }
+
+  slow_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+  	return nil
+  }
+
+  docs_fragment :: proc(c: ^ono.Ctx(App_State), id: i64, name: string) -> ono.Res {
 blocks:
   - do_dont:
       - title: "Return from `main` after `start`"

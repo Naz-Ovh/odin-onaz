@@ -7,6 +7,19 @@ see:
   - db-shared
   - db-redis
   - benchmarks
+setup: |
+  import pg "onaz:db/postgres"
+
+  env_password :: proc() -> string {
+  	return ""
+  }
+
+  close_connection :: proc(c: ^pg.Conn) {
+  }
+
+  now_ms:    i64
+  callbacks: pg.Async_Conn_Callbacks
+  app:       rawptr
 blocks:
   - h2: "Sans-I/O core, blocking and async drivers"
   - p: >-
@@ -58,7 +71,7 @@ blocks:
             host = "127.0.0.1", port = 5432, user = "app", password = env_password(),
             database = "app", ssl_mode = .Prefer,
           }, allocator) or_return
-          defer pg.close(&c)
+          defer _ = pg.close(&c)
 
           pg.exec(&c, "CREATE TABLE IF NOT EXISTS accounts (id BIGSERIAL PRIMARY KEY, name TEXT, note TEXT)") or_return
           _, err := pg.exec_params(&c,
@@ -168,6 +181,8 @@ blocks:
   - code:
       lang: odin
       title: "Checkout and return pool policy"
+      setup: |
+        docs_fragment :: proc() -> pg.Error {
       code: |
         import pg "onaz:db/postgres"
 

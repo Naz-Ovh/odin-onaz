@@ -7,6 +7,13 @@ see:
   - sdk-cloud-dev
   - sdk-messaging
   - contract
+setup: |
+  import "onaz:sdk/anthropic"
+  import "onaz:sdk/gemini"
+  import "onaz:sdk/openai"
+
+  api_key:    string
+  base64_png: string
 blocks:
   - h2: "onaz:sdk/openai"
   - p: >-
@@ -60,6 +67,9 @@ blocks:
   - code:
       lang: odin
       title: "openai_streaming_and_responses.odin"
+      setup: |
+        client: openai.Client
+        req:    openai.Chat_Request
       code: |
         stream, err := openai.chat_completions_stream(&client, &req)
         if err != .None { return }
@@ -158,6 +168,27 @@ blocks:
   - code:
       lang: odin
       title: "anthropic_stream_and_tokens.odin"
+      setup: |
+        client: anthropic.Client
+        req:    anthropic.Message_Request
+
+        use_text :: proc(text: string) {
+        }
+
+        use_json :: proc(json: string) {
+        }
+
+        use_think :: proc(thinking: string) {
+        }
+
+        use_message :: proc(message: anthropic.Message_Response) {
+        }
+
+        use_usage :: proc(usage: anthropic.Usage) {
+        }
+
+        use_error :: proc(api_error: anthropic.Api_Error_Info) {
+        }
       code: |
         stream, err := anthropic.messages_stream(&client, &req)
         if err != .None { return }
@@ -247,6 +278,9 @@ blocks:
   - code:
       lang: odin
       title: "gemini_embed_and_offline_codecs.odin"
+      setup: |
+        client: gemini.Client
+        req:    gemini.Generate_Request
       code: |
         emb, err := gemini.embed_content(&client, "text-embedding-004", gemini.Embed_Request{
           content = gemini.Content{

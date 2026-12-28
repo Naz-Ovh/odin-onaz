@@ -153,6 +153,18 @@ decode_code_block :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> (Code_Block, Lo
 	if len(err.message) > 0 {
 		return code, err
 	}
+	code.setup, err = map_string(c, map_id, "setup")
+	if len(err.message) > 0 {
+		return code, err
+	}
+	code.check, err = map_maybe_bool(c, map_id, "check")
+	if len(err.message) > 0 {
+		return code, err
+	}
+	code.check_reason, err = map_string(c, map_id, "check_reason")
+	if len(err.message) > 0 {
+		return code, err
+	}
 	return code, {}
 }
 
@@ -338,6 +350,18 @@ decode_do_dont_items :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> ([]Do_Dont_I
 			return nil, err
 		}
 		entry.note, err = map_string(c, item_map, "note")
+		if len(err.message) > 0 {
+			return nil, err
+		}
+		entry.setup, err = map_string(c, item_map, "setup")
+		if len(err.message) > 0 {
+			return nil, err
+		}
+		entry.check, err = map_maybe_bool(c, item_map, "check")
+		if len(err.message) > 0 {
+			return nil, err
+		}
+		entry.check_reason, err = map_string(c, item_map, "check_reason")
 		if len(err.message) > 0 {
 			return nil, err
 		}

@@ -47,6 +47,42 @@ Every `ai:` block in `docs/content/packages/**/*.yaml` follows these rules:
 - Run `just docs-validate` after editing; it validates fields, checks
   API names and import paths in `lib/`, and checks every example.
 
+## Code block check keys (`setup`, `check`, `check_reason`)
+
+`check-examples` compiles every `lang: odin` code block of every page.
+For a `do_dont` item it compiles only the `do` side; the `dont` side is
+never compiled. A failure reports the page key, the block title and the
+compiler message.
+
+- A complete program (`package main` with a `main` procedure) is checked
+  as it is.
+- A fragment is checked with what it needs around it. The checker adds
+  the `package` line and merges import lines, dropping duplicates. Names
+  declared by the first complete program of the page are available to
+  later fragments that reference them (transitively), unless the fragment
+  declares the same name itself. A fragment made of statements is put
+  into one procedure.
+- `setup` gives a fragment its surroundings: Odin declarations
+  (imports, types, small procedures, package-level variables) placed
+  before the block. It is used only by the check and is never shown, on
+  the website or in the AI output. Put `setup` on the page for the whole
+  page, or on one code or `do_dont` item when that block needs different
+  surroundings. Prefer no `setup` when the first complete program of the
+  page already provides the names.
+- A `setup` may end with one open procedure header, ending in `{`, to
+  give statements their context (parameters and return type). The
+  checker writes the statements inside it and closes it, adding a zero
+  return when the header has results and the fragment falls through.
+  Without a header, statements go into a plain procedure.
+- A block that really cannot compile alone gets `check: false` with a
+  short `check_reason` next to it. Validation fails without the reason,
+  with a reason of more than 120 characters, with `setup` on a skipped
+  block, or with `setup` on a block whose `lang` is not `odin`. There
+  should be very few skipped blocks.
+- Checking is compile only (`odin check`, no running). Blocks run in
+  batched workspace calls, with a per-package rerun when a chunk fails,
+  so the whole command stays fast.
+
 ## Symbol comments in code
 
 Reference entries are read from the comment above each public name in

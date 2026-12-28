@@ -8,6 +8,29 @@ see:
   - ui-layout
   - ui-a11y
   - ui-overlays
+setup: |
+  import "onaz:gfx/canvas"
+  import "onaz:ui"
+
+  App :: struct {
+  	list_sel:   int,
+  	table_sel:  int,
+  	sort_col:   Maybe(int),
+  	sort_desc:  bool,
+  	tree_sel:   int,
+  	expand_row: int,
+  	expand_to:  bool,
+  	check_row:  int,
+  	check_to:   ui.Check_State,
+  	pixels:     []u32,
+  	fraction:   f32,
+  	phase:      f32,
+  	files:      []string,
+  	file_cell:  ui.Table_Cell_Fn,
+  }
+
+  c: ^ui.Context
+  a: ^App
 blocks:
   - h2: "list and table"
   - p: >-
