@@ -7,4 +7,4 @@ exe := if os() == "windows" { ".exe" } else { "" }
 
 # Build and start the shared game space; another port: just run 9000
 run port="8082":
-    odin run examples/realtime/game -collection:onaz=lib -show-timings -internal-cached -out:"{{ tmp }}/game{{ exe }}" -- {{ port }}
+    odin run examples/realtime/game -collection:onaz=lib -show-timings -internal-cached -keep-executable -o:none -out:"{{ tmp }}/game{{ exe }}" -- {{ port }}

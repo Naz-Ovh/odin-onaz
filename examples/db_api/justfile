@@ -7,4 +7,4 @@ exe := if os() == "windows" { ".exe" } else { "" }
 
 # Build and start the database demo with mock PostgreSQL and MySQL servers
 run *args="--mock-net --port 8088":
-    odin run examples/db_api -collection:onaz=lib -show-timings -internal-cached -out:"{{ tmp }}/db_api{{ exe }}" -- {{ args }}
+    odin run examples/db_api -collection:onaz=lib -show-timings -internal-cached -keep-executable -o:none -out:"{{ tmp }}/db_api{{ exe }}" -- {{ args }}
