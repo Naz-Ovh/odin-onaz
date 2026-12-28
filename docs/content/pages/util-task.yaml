@@ -1,0 +1,347 @@
+key: util-task
+slug: pack/task
+title: "Tasks: run work beside your code"
+brief: "One import with two groups: async and await for a result, and a job pool for progress, cancel and priorities."
+see:
+  - util-cron
+  - ono-slow-work
+blocks:
+  - p: >-
+      `import "onaz:task"` holds two groups of calls. They do not depend on
+      each other. Most programs need only the first group.
+  - table:
+      headers:
+        - "Group"
+        - "Purpose"
+        - "Main calls"
+      rows:
+        - - "Async"
+          - "Start work, go on, take its result later"
+          - "`async` `thread` `await` `detach` `sleep` `yield` `start` `stop`"
+        - - "Job pool"
+          - "Many jobs with progress, cancel and priorities, for a window or a tool"
+          - "`pool` `submit` `submit_with` `next` `release` `cancel` `pump` `parallel_for` `shutdown` `destroy`"
+        - - "Job pool, inside a job"
+          - "What a running job calls to report back"
+          - "`progress` `send` `cancelled` `fail` `failed`"
+  - code:
+      lang: text
+      title: "Which one do I take?"
+      code: |
+        What do you need?
+           |
+           |-- a result, a little later
+           |      |-- the work waits for a time or for other tasks -> task.async
+           |      '-- PDF, report, image, file, database           -> task.thread
+           |
+           |-- progress on a screen, a cancel button, priorities   -> task.pool, task.submit
+           |
+           '-- one big loop on all CPU threads                     -> task.parallel_for
+
+  - h2: "Async"
+  - p: >-
+      Purpose: start work, go on, and take the result with `await`.
+      The procedure takes 0 to 6 arguments, with or without a result.
+  - code:
+      lang: odin
+      title: "Two heavy parts at the same time"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:task"
+
+        count_rows :: proc(table: int) -> int {
+        	return table * 100
+        }
+
+        main :: proc() {
+        	defer task.stop()
+        	a := task.thread(count_rows, 1)
+        	b := task.thread(count_rows, 2)
+        	fmt.println(task.await(a) + task.await(b)) // 300
+        }
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+      rows:
+        - - "`task.async(f, args...)`"
+          - "Starts light work that may wait."
+        - - "`task.thread(f, args...)`"
+          - "Starts heavy or blocking work on a thread of its own from a pool."
+        - - "`task.await(t)`"
+          - "Waits for the task and returns its result."
+        - - "`task.detach(t)`"
+          - "Lets the task run to its end. Nobody waits for it."
+        - - "`task.sleep(d)`"
+          - "Waits for a time. A light task holds no thread meanwhile."
+        - - "`task.yield()`"
+          - "Lets other ready tasks go first."
+        - - "`task.start(options)`"
+          - "Sets the numbers of threads. You may leave it out."
+        - - "`task.stop()`"
+          - "Waits for every task, then frees the threads and the memory."
+  - h3: "async or thread"
+  - code:
+      lang: text
+      title: "Where the work runs"
+      code: |
+        task.async   -> a light worker, one per CPU thread
+                        while the task waits, its worker runs other tasks
+
+        task.thread  -> a thread of its own, up to 4 per CPU thread
+                        the thread is held until the work ends
+                        all busy? the work waits in line for a free one
+  - p: >-
+      `time.sleep`, a file read or a long calculation holds the thread it runs
+      on. So put them in `task.thread`, not in `task.async`.
+  - h3: "Start first, then await"
+  - do_dont:
+      - title: "Start all parts before the first await"
+        lang: odin
+        do: |
+          a := task.thread(count_rows, 1)
+          b := task.thread(count_rows, 2)
+          total := task.await(a) + task.await(b)
+          fmt.println(total)
+        dont: |
+          a := task.thread(count_rows, 1)
+          total := task.await(a)
+          b := task.thread(count_rows, 2)
+          total += task.await(b)
+        note: "With an await in between, the second part starts only after the first has ended."
+  - p: >-
+      Every task needs exactly one `await` or one `detach`. No one watches a
+      task that never ends: it keeps its thread, and `stop` waits for it.
+  - h3: "Thread numbers"
+  - table:
+      headers:
+        - "Field of task.Options"
+        - "0 means"
+      rows:
+        - - "`workers`"
+          - "one light worker for each CPU thread, at least 2"
+        - - "`max_threads`"
+          - "4 heavy threads for each CPU thread, at least 8"
+        - - "`stack_size`"
+          - "the default size"
+        - - "`shrink_after`"
+          - "10 ms: a longer sleep gives stack memory back"
+        - - "`own_threads`"
+          - "false: the thread that calls `start` is a worker too. Servers use true."
+  - h3: "In a web handler"
+  - p: >-
+      Use `ono.get_async` for a handler that calls `task.await` or
+      `task.sleep`. In a plain `ono.get` they stop every other request of the
+      same loop. `ono` starts the tasks itself.
+  - code:
+      lang: odin
+      title: "A report that takes seconds"
+      code: |
+        import "onaz:ono"
+        import "onaz:task"
+
+        App :: struct {}
+
+        make_report :: proc(id: i64) -> i64 {
+        	return id * 1000 // the slow work goes here
+        }
+
+        report :: proc(c: ^ono.Ctx(App)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+        	size := task.await(task.thread(make_report, id))
+        	return ono.json(c, 200, size)
+        }
+
+        add_routes :: proc(app: ^ono.App(App)) {
+        	ono.get_async(app, "/report/:id", report)
+        }
+
+  - h2: "Job pool"
+  - p: >-
+      Purpose: run many jobs, show how far they are, and stop them on demand.
+      All memory is taken once, when the pool is made.
+  - code:
+      lang: text
+      title: "The way of a job"
+      code: |
+        your thread             worker threads               your thread
+        task.submit -> [ queue ] -> run the job -> [ results ] -> task.next
+                                       |                          task.release
+                                       |-- task.progress
+                                       |-- task.send
+                                       '-- task.cancelled?  task.fail?
+  - code:
+      lang: odin
+      title: "Print pages and show the progress"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:sync"
+        import "onaz:task"
+
+        print_pages :: proc(ctx: ^task.Job_Ctx) {
+        	pages := (cast(^int)ctx.user_data)^
+        	for i in 1 ..= pages {
+        		if task.cancelled(ctx) {
+        			return
+        		}
+        		// Print one page here.
+        		_ = task.progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
+        	}
+        }
+
+        // wake only signals. It must not call the pool.
+        wake :: proc "contextless" (data: rawptr) {
+        	sync.sema_post(cast(^sync.Sema)data)
+        }
+
+        main :: proc() {
+        	ready: sync.Sema
+        	pool, err := task.pool(task.Config{
+        		workers = 2, submit_capacity = 16, result_capacity = 64, max_result_bytes = 64,
+        		wake = wake, wake_ctx = &ready,
+        	})
+        	if err != .None {
+        		fmt.eprintln("no pool:", err)
+        		return
+        	}
+        	defer task.destroy(pool)
+
+        	pages := 4
+        	if _, submit_err := task.submit(pool, print_pages, &pages); submit_err != .None {
+        		fmt.eprintln("not accepted:", submit_err)
+        		return
+        	}
+        	for running := true; running; {
+        		sync.sema_wait(&ready)
+        		for {
+        			rec := task.next(pool) or_break
+        			#partial switch rec.kind {
+        			case .Progress:
+        				fmt.println(rec.permille / 10, "%")
+        			case .Finished, .Failed, .Cancelled:
+        				running = false
+        			}
+        			task.release(pool, rec)
+        		}
+        	}
+        }
+  - h3: "Calls on your side"
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+      rows:
+        - - "`task.pool(config)`"
+          - "Makes a pool and starts its workers."
+        - - "`task.submit(pool, job, data)`"
+          - "Queues a job. It never waits: a full pool returns `.Queue_Full`."
+        - - "`task.submit_with(pool, job, data, options)`"
+          - "Adds a priority. With `policy = .Block` it waits for a free place."
+        - - "`task.next(pool)`"
+          - "Takes the next record. `ok` is false when there is none."
+        - - "`task.release(pool, rec)`"
+          - "Gives the record back. A job keeps its place until its last record is released."
+        - - "`task.cancel(pool, id)`"
+          - "Drops a waiting job. A running job must look at `task.cancelled` itself."
+        - - "`task.parallel_for(pool, count, work, data)`"
+          - "Splits one loop over the workers and returns when all parts are done."
+        - - "`task.pump(pool)`"
+          - "Runs waiting jobs on your thread, for a pool with `workers = 0`."
+        - - "`task.shutdown(pool)`"
+          - "Takes no new jobs. The waiting ones still run."
+        - - "`task.destroy(pool)`"
+          - "Drops waiting jobs, waits for running ones, frees everything."
+        - - "`task.pool_size(config)` and `task.pool_into(pool, storage, config)`"
+          - "Make a pool in memory of your own."
+  - h3: "Calls inside a running job"
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+      rows:
+        - - "`task.progress(ctx, permille)`"
+          - "Reports how far the job is, 0 to 1000."
+        - - "`task.send(ctx, data, size)`"
+          - "Sends bytes. They are copied. It returns false when there is no free place."
+        - - "`task.cancelled(ctx)`"
+          - "Tells whether somebody asked the job to stop."
+        - - "`task.fail(ctx)`"
+          - "Marks the job as failed. Its last record is then `.Failed`."
+        - - "`task.failed(ctx)`"
+          - "Tells whether the job is marked as failed."
+  - h3: "Records of a job"
+  - table:
+      headers:
+        - "rec.kind"
+        - "Meaning"
+      rows:
+        - - "`.Progress`"
+          - "The newest progress, in `rec.permille`."
+        - - "`.Result`"
+          - "Bytes from `task.send`, in `rec.bytes`. Valid until `release`."
+        - - "`.Finished`"
+          - "Last record. `rec.cancelled` is true when a running job was asked to stop."
+        - - "`.Cancelled`"
+          - "Last record of a job that was cancelled before it ran."
+        - - "`.Failed`"
+          - "Last record of a job that called `task.fail`."
+  - h3: "Number of workers"
+  - table:
+      headers:
+        - "Config.workers"
+        - "Who runs the jobs"
+      rows:
+        - - "`0`"
+          - "Your own thread, when it calls `task.pump`. The only way on WASM."
+        - - "`4`"
+          - "4 worker threads"
+        - - "`-1`"
+          - "One thread for each CPU thread, minus one"
+  - h3: "One big loop"
+  - code:
+      lang: odin
+      title: "Square a list on all workers"
+      code: |
+        import "onaz:task"
+
+        square_range :: proc(start, end: int, data: rawptr) {
+        	values := (cast(^[]int)data)^
+        	for i in start ..< end {
+        		values[i] *= values[i]
+        	}
+        }
+
+        square_all :: proc(pool: ^task.Pool, values: []int) -> task.Error {
+        	list := values
+        	return task.parallel_for(pool, len(list), square_range, &list)
+        }
+  - p: >-
+      Each part writes only to its own range. Do not call `parallel_for` from
+      inside a job. Each part leaves one `.Finished` record: take it out with
+      `next` and `release`.
+  - h3: "Rules of the job pool"
+  - bullets:
+      - "Call `destroy` only on the thread that owns the pool, never from a job or from `wake`."
+      - "`wake` only signals your thread. It must not call the pool."
+      - "The data given to `submit` must live until the last record of the job is released."
+      - "A sent result is never overwritten. When the results are full, `send` returns false."
+  - do_dont:
+      - title: "Report an expected failure with fail"
+        lang: odin
+        setup: |
+          import "onaz:task"
+          store :: proc(ctx: ^task.Job_Ctx, data: []u8) {
+        do: |
+          if !task.send(ctx, raw_data(data), len(data)) {
+            _ = task.fail(ctx)
+            return
+          }
+        dont: |
+          if !task.send(ctx, raw_data(data), len(data)) {
+            assert(false) // ends the whole program
+          }
+        note: "Only this job gets the last record `.Failed`. Other jobs go on."

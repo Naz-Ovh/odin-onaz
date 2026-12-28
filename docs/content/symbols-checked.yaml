@@ -17,6 +17,7 @@ packages:
   - onaz:ono/upload
   - onaz:ratelimit
   - onaz:sdk/discord
+  - onaz:task
   - onaz:term
   - onaz:term/widget
   - onaz:ui/text_bridge

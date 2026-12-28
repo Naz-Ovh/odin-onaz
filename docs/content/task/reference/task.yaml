@@ -1,0 +1,20 @@
+package: onaz:task
+groups:
+  - title: "Async: start work and get its result"
+    names: [async, thread, await, detach, sleep, yield, Task, None]
+  - title: "Async: number of threads"
+    names: [start, stop, Options]
+  - title: "Job pool: make and end"
+    names: [pool, shutdown, destroy, pool_size, pool_into, Pool, Config, Error, Pool_State]
+  - title: "Job pool: send jobs in"
+    names: [submit, submit_with, cancel, pump, parallel_for, Job_Proc, Job_Id, Priority, Submit_Options, Submit_Policy, Parallel_For_Proc, PRIORITY_AGING_DEQUEUES, PARALLEL_FOR_MAX_CHUNKS]
+  - title: "Job pool: take results out"
+    names: [next, release, Result, Result_Kind]
+  - title: "Job pool: inside a running job"
+    names: [progress, send, cancelled, fail, failed, Job_Ctx, job_assertion_failure_proc]
+symbols:
+  await:
+    trap:
+      wrong: "a := task.await(task.thread(part, 1)); b := task.await(task.thread(part, 2))"
+      right: "x := task.thread(part, 1); y := task.thread(part, 2); a, b := task.await(x), task.await(y)"
+      why: "Start all parts first. Otherwise the second part starts only after the first has ended."

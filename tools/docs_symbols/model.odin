@@ -243,9 +243,18 @@ capitalize_first :: proc(text: string, allocator: runtime.Allocator) -> string {
 	return clone_text(text, allocator)
 }
 
+// skip_group_tag drops a leading "[Group] " that stands before name, since the page shows groups itself.
+skip_group_tag :: proc(name, text: string) -> string {
+	end := strings.index(text, "] ")
+	if len(name) == 0 || end < 0 || text[0] != '[' || !strings.has_prefix(text[end + 2:], name) {
+		return text
+	}
+	return text[end + 2:]
+}
+
 // transform_returns drops a leading word equal to name and capitalizes the rest.
 transform_returns :: proc(name, text: string, allocator: runtime.Allocator) -> string {
-	trimmed := strings.trim_space(text)
+	trimmed := skip_group_tag(name, strings.trim_space(text))
 	if len(name) == 0 || len(trimmed) <= len(name) {
 		return clone_text(trimmed, allocator)
 	}

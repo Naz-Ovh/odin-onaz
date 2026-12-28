@@ -1,0 +1,50 @@
+key: util-cron
+slug: pack/cron
+title: "Cron: when is it due?"
+brief: "Read cron expressions and find the next or last due time, without any allocation."
+see:
+  - pack
+  - pack-app
+  - util-task
+  - contract
+blocks:
+  - h2: "onaz:cron"
+  - p: >-
+      Pure-Odin, WASM-safe, zero-allocation cron expression parser and
+      scheduler. A parsed Schedule is a small value of integer bitmasks
+      (u64/u32/u16/u8) and a few flags; parsing, matching and searching never
+      allocate and never call an OS time API. Searches advance with
+      count_trailing_zeros jumps over integer bitsets in UTC.
+  - bullets:
+      - "Symbols: parse(expr) for 5-field minute hour day-of-month month day-of-week; parse_with_seconds(expr) for 6-field sec min hour dom month dow. Both also accept macros."
+      - "Items: *, ranges (1-5), lists (1,3,5), steps (*/15, 10-50/10, 5/15) and names JAN..DEC and SUN..SAT case-insensitively. Weekday 0 and 7 both mean Sunday."
+      - "Macros: @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly. Seconds schedules have a 0-59 range."
+      - "Vixie cron DOM/DOW semantics: when both day-of-month and day-of-week are restricted a day matches if either matches; when either field is * (or begins with *) both conditions are ANDed."
+      - "matches(s, unix_sec), next_after(s, unix_sec) strictly greater, prev_before(s, unix_sec) strictly less, and next_n(s, unix_sec, out) filling caller storage. The zero Schedule is valid and matches nothing."
+      - "Searches run over years 1..9999 and stop after one 400-year Gregorian cycle with .No_Match, so impossible dates like 0 0 31 2 * terminate quickly. Error enum: None, Empty, Invalid_Field_Count, Invalid_Number, Out_Of_Range, Invalid_Range, Invalid_Step, Invalid_Macro, No_Match."
+      - "Calendar helpers include is_leap_year, days_in_month, days_from_civil, civil_from_days, dow_from_days, unix_to_utc and utc_to_unix over Date_Time{year, month, day, hour, minute, second, dow}."
+  - code:
+      lang: odin
+      title: "cron_schedule.odin"
+      code: |
+        import "onaz:cron"
+
+        sched, err := cron.parse("*/15 9-17 * * MON-FRI")
+        if err != .None {
+          // err is cron.Error
+          return
+        }
+        now: i64 = 1_700_000_000
+        if cron.matches(sched, now) {
+          // due now
+        }
+        next, nerr := cron.next_after(sched, now)
+        prev, perr := cron.prev_before(sched, now)
+        buf: [8]i64
+        n, nerr2 := cron.next_n(sched, now, buf[:])
+        _ = next; _ = prev; _ = n; _ = nerr; _ = perr; _ = nerr2
+
+        every_second, serr := cron.parse_with_seconds("*/5 * * * * *")
+        _ = every_second
+        _ = serr
+legacy_path: /docs/guides/pack/cron-task

@@ -8,7 +8,8 @@ aliases:
 see:
   - contract
   - pack-app
-  - util-cron-task
+  - util-task
+  - util-cron
   - util-bt-dl
   - util-misc
 blocks:
@@ -26,8 +27,10 @@ blocks:
       rows:
         - - "App Packager (pack-app)"
           - "onaz:pack with unified Config and run_linux/run_windows/run_bash/run_pwsh, plus pack/core, squashfs, linux, windows and setup_ui."
-        - - "Cron & Task Scheduling (util-cron-task)"
-          - "onaz:cron zero-allocation bitmask parser and scheduler, and onaz:task inline or threaded bounded job pool with ordered results, progress and parallel_for."
+        - - "Tasks (util-task)"
+          - "onaz:task with async and await for a result, and a job pool with progress, cancel and priorities."
+        - - "Cron (util-cron)"
+          - "onaz:cron zero-allocation bitmask parser and scheduler."
         - - "BitTorrent & Downloads (util-bt-dl)"
           - "onaz:bittorrent/bencode, tracker and dht, plus onaz:download/detect (HLS/DASH/site handlers/YouTube), mux, thumbnail and batch."
         - - "i18n, Logging & QuickJS (util-misc)"

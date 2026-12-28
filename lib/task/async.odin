@@ -14,10 +14,12 @@ None :: light.None
 // [Async] Options sets the numbers of threads for start. The zero value is the default everywhere.
 Options :: light.Options
 
-// [Async] async starts light work that may wait, for a procedure with 0 to 6 arguments. See: thread, await
+// [Async] async starts light work that may wait, for a procedure with 0 to 6 arguments.
+// See: thread, await
 async :: light.async
 
-// [Async] thread starts heavy or blocking work on a thread of its own from a pool. See: async, await
+// [Async] thread starts heavy or blocking work on a thread of its own from a pool.
+// See: async, await
 thread :: light.thread
 
 // [Async] await waits for a task and returns its result. A light task holds no thread while it waits.

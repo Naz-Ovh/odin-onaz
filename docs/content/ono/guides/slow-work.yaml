@@ -6,6 +6,7 @@ see:
   - ono-settings
   - ono-realtime-spaces
   - ono-job-queue
+  - util-task
 blocks:
   - p: >-
       A handler runs on a loop thread. A plain handler that waits stops
@@ -25,6 +26,9 @@ blocks:
         - - "Waits inside the call: database, file, network"
           - "`ono.get_blocking` and the other blocking verbs"
           - "The call runs on a pool thread. The answer is posted back."
+        - - "Waits for long: report, PDF, many calls at once"
+          - "`ono.get_async` with `task.await`"
+          - "A waiting handler holds no thread. See the Tasks page."
         - - "Uses the CPU for a long time"
           - "plain handler on its own loop, or a blocking handler"
           - "A late answer cannot stop CPU work. It only moves the answer."

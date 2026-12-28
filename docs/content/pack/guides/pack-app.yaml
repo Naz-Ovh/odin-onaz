@@ -5,7 +5,8 @@ brief: "Unified single-config application packager with compose YAML loading, Li
 see:
   - pack
   - contract
-  - util-cron-task
+  - util-task
+  - util-cron
   - util-misc
 setup: |
   import "onaz:pack"

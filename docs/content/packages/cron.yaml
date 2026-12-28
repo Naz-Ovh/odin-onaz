@@ -14,7 +14,7 @@ platforms: [linux, windows, darwin]
 wasm_safe: true
 status: "stable"
 depends: []
-guide: "util-cron-task"
+guide: "util-cron"
 highlights:
   - "32-byte bitmask Schedule with zero-allocation parsing and matching."
   - "5-field and 6-field syntax, names, steps, ranges, lists and @macros."

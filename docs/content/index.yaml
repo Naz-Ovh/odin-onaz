@@ -71,7 +71,8 @@ sections:
           - text-markdown
           - text-glob
           - text-unicode
-      - util-cron-task
+      - util-task
+      - util-cron
       - util-bt-dl
       - util-misc
   - id: reference
