@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-**Goal (owner):** one slow or broken handler never blocks the others, with little memory and little CPU.
+**Goal (owner):** a waiting handler never blocks the others, with little memory and little CPU.
 Keep it stupidly simple. The model is Tokio's; the calling style is `task.async(procedure, args...)`, `task.thread(procedure, args...)` for
 heavy or blocking work, and `task.await(task)`.
 
@@ -21,12 +21,12 @@ come first, `ono` is not touched before the numbers are good. Whether the projec
 - Every task has its own stack address. Waiting tasks use no thread.
 - Short wait: the stack stays. Long wait (first guess: over 10 ms): keep only the used bytes, give the pages back to
   the system, copy the bytes back to the same address later.
-- A stuck handler holds only its own thread; the loop and the other threads go on. A watcher sees it and starts an
-  extra thread in its place. The number of extra threads has a maximum.
+- No watcher (owner, 2026-12-28): a stuck task stays stuck and keeps its thread. Writing code that does not get stuck is
+  the user's job. The docs must say it: heavy or blocking work belongs in `task.thread`.
 - `await` in a plain `main` runs other tasks until the result is there. No `async` marking of procedures.
 - ono gets separate routes (`ono.get_async`, ...). `ono.get` stays exactly as fast as today.
 - Rule for users: never give another task a pointer to a local variable of a waiting task.
-- Not included: limit per route, priorities, restart helper.
+- Not included: watcher, limit per route, priorities, restart helper.
 
 ## Measured (i3-10100, scratch experiments)
 
@@ -42,7 +42,7 @@ come first, `ono` is not touched before the numbers are good. Whether the projec
 
 ## Order
 
-1. Done: a task continues on another thread. Open: the watcher that replaces a worker with a stuck task.
-2. The package: `async`, `await`, `thread`, `sleep`, then the watcher, then network waits on `onaz:net/loop`.
+1. Done: a task continues on another thread.
+2. The package: `async`, `await`, `thread`, `sleep`, then network waits on `onaz:net/loop`.
 3. Measure against Go: speed, CPU, memory.
 4. Only with good numbers: `ono.get_async`.

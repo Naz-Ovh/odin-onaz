@@ -17,4 +17,4 @@
 - [Web server plan](web-server-plan.md) (2026-12-26): building `onaz:ono` out, on `main` since 2026-12-27; rounds, scope and worker rules.
 - [Docs plan](docs-plan.md) (2026-12-28): symbol docs, own sites for key libraries, small YAML files, split JSON, new theme; steps A to E approved, see the file.
 - [Future work](future-work.md) (2026-12-28): how we choose what to build, without an endless loop, and the order of the next work.
-- [Async plan](async-plan.md) (2026-12-28): `task.async`/`task.await` with own shrinking stacks and a watcher; building since 2026-12-28.
+- [Async plan](async-plan.md) (2026-12-28): `task.async`/`task.await` with own shrinking stacks, no watcher; building since 2026-12-28.
