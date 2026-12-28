@@ -1,3 +1,4 @@
+#+build linux
 package main
 
 // The bare Odin server of the cross-framework benchmark: only epoll, recv and
