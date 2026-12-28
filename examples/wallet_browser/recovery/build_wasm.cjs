@@ -80,6 +80,7 @@ const odin_args = [
 	EXAMPLE_DIR,
 	`-collection:onaz=${path.join(REPO_ROOT, "lib")}`,
 	"-target:js_wasm32",
+	"-show-timings",
 	`-overlay:${overlay_path}`,
 ];
 if (!check_only) {

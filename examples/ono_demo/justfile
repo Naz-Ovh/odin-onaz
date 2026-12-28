@@ -7,4 +7,4 @@ exe := if os() == "windows" { ".exe" } else { "" }
 
 # Build and start the REST demo; args: --port N, --loops N, --api-key KEY
 run *args="--port 8087":
-    odin run examples/ono_demo -collection:onaz=lib -internal-cached -out:"{{ tmp }}/ono_demo{{ exe }}" -- {{ args }}
+    odin run examples/ono_demo -collection:onaz=lib -show-timings -internal-cached -out:"{{ tmp }}/ono_demo{{ exe }}" -- {{ args }}

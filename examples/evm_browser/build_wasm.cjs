@@ -63,6 +63,7 @@ const odin_args = [
 	path.join(repo_root, "examples", "evm_browser"),
 	`-collection:onaz=${path.join(repo_root, "lib")}`,
 	"-target:js_wasm32",
+	"-show-timings",
 	`-overlay:${overlay_path}`,
 ];
 if (!check_only) {

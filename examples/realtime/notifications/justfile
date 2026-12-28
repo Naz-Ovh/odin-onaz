@@ -7,4 +7,4 @@ exe := if os() == "windows" { ".exe" } else { "" }
 
 # Build and start the notifications; another port: just run 9000
 run port="8086":
-    odin run examples/realtime/notifications -collection:onaz=lib -internal-cached -out:"{{ tmp }}/notifications{{ exe }}" -- {{ port }}
+    odin run examples/realtime/notifications -collection:onaz=lib -show-timings -internal-cached -out:"{{ tmp }}/notifications{{ exe }}" -- {{ port }}

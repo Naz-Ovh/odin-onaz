@@ -80,6 +80,7 @@ const odin_args = [
 	HERE,
 	`-collection:onaz=${path.join(REPO, "lib")}`,
 	"-target:js_wasm32",
+	"-show-timings",
 	`-overlay:${overlay_path}`,
 ];
 if (!check_only) {

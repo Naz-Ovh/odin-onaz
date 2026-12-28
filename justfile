@@ -58,7 +58,7 @@ playground *args: build-playground
 
 # Build the playground executable into packages/onaz/
 build-playground:
-    odin build playground -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ bin }}
+    odin build playground -collection:onaz=lib -show-timings {{ cached }} -thread-count:6 -out:{{ bin }}
 
 # Build and run the reusable pack/setup_ui demo (--dark, --installed, --fail)
 [linux]
@@ -78,7 +78,7 @@ setup-demo *args: build-setup-demo
 
 # Build the reusable pack/setup_ui demo executable into packages/onaz/
 build-setup-demo:
-    odin build tools/setup_demo -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ demo_bin }}
+    odin build tools/setup_demo -collection:onaz=lib -show-timings {{ cached }} -thread-count:6 -out:{{ demo_bin }}
 
 # Build and run the onaz documentation CLI
 [linux]
@@ -98,7 +98,7 @@ onaz *args: build-onaz
 
 # Build the onaz CLI binary into the repo root
 build-onaz:
-    odin build tools/onaz -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ onaz_bin }}
+    odin build tools/onaz -collection:onaz=lib -show-timings {{ cached }} -thread-count:6 -out:{{ onaz_bin }}
 
 # Validate the canonical YAML documentation catalog
 docs-validate: build-onaz
@@ -130,43 +130,43 @@ docs-check:
 
 # Type-check every package in the collection (host OS only)
 check:
-    odin run tools/gate -collection:onaz=lib {{ cached }} -- check
+    odin run tools/gate -collection:onaz=lib -show-timings {{ cached }} -- check
 
 # Type-check every package for Windows and macOS (arm64)
 check-cross:
-    odin run tools/gate -collection:onaz=lib {{ cached }} -- check-cross
+    odin run tools/gate -collection:onaz=lib -show-timings {{ cached }} -- check-cross
 
 # Type-check the WASM-safe pure packages for js_wasm32 (test files excluded)
 check-wasm:
-    odin run tools/gate -collection:onaz=lib {{ cached }} -- check-wasm
+    odin run tools/gate -collection:onaz=lib -show-timings {{ cached }} -- check-wasm
 
 # Run every package's tests (only packages with *_test.odin).
 # ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
 # live-compositor smoke tests (README.md).
 test:
-    odin run tools/gate -collection:onaz=lib {{ cached }} -- test
+    odin run tools/gate -collection:onaz=lib -show-timings {{ cached }} -- test
 
 # Test only packages changed since their tests last passed, plus the
 # packages that import them. --list shows them without testing.
 test-changed *args:
-    odin run tools/test_changed -collection:onaz=lib {{ cached }} -- {{ args }}
+    odin run tools/test_changed -collection:onaz=lib -show-timings {{ cached }} -- {{ args }}
 
 # tools/native_libs; args: all|js|secp256k1 (default all).
 # Fetch the pinned C sources and build the native archives
 [linux]
 [positional-arguments]
 native-libs *args:
-    odin run tools/native_libs -collection:onaz=lib -- "$@"
+    odin run tools/native_libs -collection:onaz=lib -show-timings -- "$@"
 
 [macos]
 [positional-arguments]
 native-libs *args:
-    odin run tools/native_libs -collection:onaz=lib -- "$@"
+    odin run tools/native_libs -collection:onaz=lib -show-timings -- "$@"
 
 [windows]
 [positional-arguments]
 native-libs *args:
-    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; odin run tools/native_libs -collection:onaz=lib -- @pgArgs
+    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; odin run tools/native_libs -collection:onaz=lib -show-timings -- @pgArgs
 
 # Build the QuickJS-ng static archive for this OS (lib/js/README.md).
 # On Windows this runs build_lib.ps1 (cl or clang-cl + /MD /O2);
@@ -188,15 +188,15 @@ js-lib:
 [windows]
 js-windows:
     pwsh -NoLogo -NoProfile -File lib/js/build_lib.ps1
-    odin check lib/js -collection:onaz=lib -no-entry-point {{ vet }}
-    odin test lib/js -collection:onaz=lib {{ cached }} {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+    odin check lib/js -collection:onaz=lib -show-timings -no-entry-point {{ vet }}
+    odin test lib/js -collection:onaz=lib -show-timings {{ cached }} {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
 # Cross-check the js package for Windows and macOS (check only; no archive
 # is built for those targets here). Run on any host with Odin.
 check-js-cross:
-    odin check lib/js -collection:onaz=lib -no-entry-point -target:windows_amd64 {{ vet }}
-    odin check lib/js -collection:onaz=lib -no-entry-point -target:darwin_arm64 {{ vet }}
-    odin check lib/js -collection:onaz=lib -no-entry-point -target:darwin_amd64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -show-timings -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -show-timings -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -show-timings -no-entry-point -target:darwin_amd64 {{ vet }}
 
 # Build the Bitcoin Core libsecp256k1 v0.8.0 static archive for this OS
 # (lib/crypto/secp256k1/README.md). Set ONAZ_SECP256K1_DIR if
@@ -216,9 +216,9 @@ secp256k1-lib:
 # Cross-check crypto/secp256k1 for Windows and macOS (check only; no archive
 # is built for those targets here). Run on any host with Odin.
 check-secp256k1-cross:
-    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:windows_amd64 {{ vet }}
-    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:darwin_arm64 {{ vet }}
-    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:darwin_amd64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -show-timings -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -show-timings -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -show-timings -no-entry-point -target:darwin_amd64 {{ vet }}
 
 # Build the libsecp256k1 wasm32 object for js_wasm32 (clang + wasm-ld;
 # lib/crypto/secp256k1/README.md). POSIX shell only: build_lib.ps1 has no wasm mode.
