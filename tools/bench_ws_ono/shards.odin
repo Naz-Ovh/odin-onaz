@@ -88,8 +88,10 @@ Raw_Shard :: struct {
 	stat_closed:   i64,
 	stat_eof:      i64,
 	go_epoch:      i64,
+	send_epoch:    i64, // Rises to go_epoch once every shard has its baselines.
 	stop_flag:     i32,
 	ready_sema:    sync.Sema,
+	armed_sema:    sync.Sema,
 	done_sema:     sync.Sema,
 	quit_sema:     sync.Sema,
 }
@@ -226,7 +228,7 @@ raw_shard_open_all :: proc(sh: ^Raw_Shard) {
 }
 
 // raw_shard_measure runs one counted round: per-connection baselines, due sends, and the exit test.
-raw_shard_measure :: proc(sh: ^Raw_Shard) {
+raw_shard_measure :: proc(sh: ^Raw_Shard, epoch: i64) {
 	for i in 0 ..< len(sh.conns) {
 		sh.base_messages[i] = sh.conns[i].messages
 		sh.window_done[i] = false
@@ -239,6 +241,11 @@ raw_shard_measure :: proc(sh: ^Raw_Shard) {
 	sh.timed_out = false
 	sh.send_failed = false
 	sh.measuring = true
+	// A message that arrived before the baseline would be missing in the round, so nobody sends yet.
+	sync.sema_post(&sh.armed_sema)
+	for sync.atomic_load(&sh.send_epoch) != epoch && sync.atomic_load(&sh.stop_flag) == 0 {
+		time.sleep(20 * time.Microsecond)
+	}
 	cpu0 := thread_cpu_seconds()
 	start := time.tick_now()
 	deadline := time.tick_add(start, 25 * time.Second)
@@ -286,7 +293,7 @@ raw_shard_run :: proc(data: rawptr) {
 		epoch := sync.atomic_load(&sh.go_epoch)
 		if epoch != last_epoch {
 			last_epoch = epoch
-			raw_shard_measure(sh)
+			raw_shard_measure(sh, epoch)
 			sync.sema_post(&sh.done_sema)
 			continue
 		}
@@ -473,10 +480,15 @@ raw_clients_set_expect :: proc(set: ^Raw_Client_Set, exact: []u8, sub: string) {
 	}
 }
 
-// raw_clients_go starts the next counted round on every shard.
+// raw_clients_go starts the next counted round and returns once every shard has its baselines.
+// A shard that never answers shows up as a failed raw_clients_wait_done.
 raw_clients_go :: proc(set: ^Raw_Client_Set) {
 	for s in 0 ..< len(set.shards) {
 		sync.atomic_add(&set.shards[s].go_epoch, 1)
+	}
+	for s in 0 ..< len(set.shards) { _ = sync.sema_wait_with_timeout(&set.shards[s].armed_sema, 5 * time.Second) }
+	for s in 0 ..< len(set.shards) {
+		sync.atomic_store(&set.shards[s].send_epoch, sync.atomic_load(&set.shards[s].go_epoch))
 	}
 }
 
