@@ -21,6 +21,16 @@ import { importRel, packageRoute } from '$lib/data';
 import { highlightCode } from '$lib/highlight';
 import { renderInline } from '$lib/inline';
 
+// drawings holds every SVG file of src/lib/diagrams as text, by file path.
+const drawings = import.meta.glob<string>('../diagrams/*.svg', { query: '?raw', import: 'default', eager: true });
+
+// drawing returns one SVG by name. A page that names a missing file stops the build.
+function drawing(name: string): string {
+	const svg = drawings[`../diagrams/${name}.svg`];
+	if (!svg) throw new Error(`no drawing src/lib/diagrams/${name}.svg`);
+	return svg;
+}
+
 function resolveDataDir(): string {
 	// Bundled server chunks live under .svelte-kit/, so import.meta.url does not
 	// point at the source tree. The build and dev commands run in docs/website.
@@ -381,6 +391,7 @@ function enrichBlock(
 		case 'code':
 			block.html = highlightCode(block.code, block.lang);
 			block.titleHtml = renderInline(block.title, opts);
+			if (block.svg) block.svgHtml = drawing(block.svg);
 			break;
 		case 'callout':
 			block.bodyHtml = renderInline(block.body, opts);

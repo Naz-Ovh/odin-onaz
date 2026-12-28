@@ -1,11 +1,11 @@
 key: util-cron
-slug: pack/cron
-title: "Cron: when is it due?"
+slug: cron
+title: "Cron"
 brief: "Read cron expressions and find the next or last due time, without any allocation."
 see:
   - pack
   - pack-app
-  - util-task
+  - task
   - contract
 blocks:
   - h2: "onaz:cron"

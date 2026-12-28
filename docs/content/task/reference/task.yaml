@@ -10,7 +10,7 @@ groups:
     names: [submit, submit_with, cancel, pump, parallel_for, Job_Proc, Job_Id, Priority, Submit_Options, Submit_Policy, Parallel_For_Proc, PRIORITY_AGING_DEQUEUES, PARALLEL_FOR_MAX_CHUNKS]
   - title: "Job pool: take results out"
     names: [next, release, Result, Result_Kind]
-  - title: "Job pool: inside a running job"
+  - title: "Inside a job"
     names: [progress, send, cancelled, fail, failed, Job_Ctx, job_assertion_failure_proc]
 symbols:
   await:

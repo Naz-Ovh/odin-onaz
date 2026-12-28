@@ -1,0 +1,111 @@
+key: task-inside-job
+slug: task/inside-a-job
+title: "Inside a job"
+brief: "What a running job of the job pool calls to report back."
+see:
+  - task-job-pool
+  - task
+blocks:
+  - p: >-
+      Every job gets a `^task.Job_Ctx`. It holds the data given to `submit` in
+      `ctx.user_data`, and every call on this page takes it.
+  - code:
+      lang: text
+      svg: task-inside
+      title: "What your thread gets for each call"
+      code: |
+        inside the running job           what task.next gives you
+        task.progress(ctx, 500)     ->   .Progress   rec.permille
+        task.send(ctx, data, size)  ->   .Result     rec.bytes
+        return                      ->   .Finished   last record
+        task.fail(ctx)              ->   .Failed     last record
+        task.cancelled(ctx)         <-   task.cancel(pool, id) asks the job to stop
+  - code:
+      lang: odin
+      title: "A job that uses every call"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:task"
+
+        Order :: struct {
+        	lines: int,
+        }
+
+        make_invoice :: proc(ctx: ^task.Job_Ctx) {
+        	order := cast(^Order)ctx.user_data
+        	if order.lines == 0 {
+        		_ = task.fail(ctx) // an expected failure
+        		return
+        	}
+        	for line in 1 ..= order.lines {
+        		if task.cancelled(ctx) {
+        			return
+        		}
+        		_ = task.progress(ctx, u32(line * 1000 / order.lines))
+        	}
+        	number := "INV-7"
+        	if !task.send(ctx, raw_data(number), len(number)) {
+        		_ = task.fail(ctx)
+        	}
+        }
+
+        main :: proc() {
+        	pool, err := task.pool(task.Config{submit_capacity = 4, result_capacity = 8, max_result_bytes = 32})
+        	if err != .None {
+        		return
+        	}
+        	defer task.destroy(pool)
+        	order := Order{lines = 3}
+        	if _, submit_err := task.submit(pool, make_invoice, &order); submit_err != .None {
+        		return
+        	}
+        	_ = task.pump(pool) // workers = 0: the job runs here
+        	for {
+        		rec := task.next(pool) or_break
+        		fmt.println(rec.kind, rec.permille, string(rec.bytes))
+        		task.release(pool, rec)
+        	}
+        }
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+        - "Returns false when"
+      rows:
+        - - "`task.progress(ctx, permille)`"
+          - "Reports how far the job is, 0 to 1000. Only the newest value is kept."
+          - "the value is over 1000, or the job was cancelled or failed"
+        - - "`task.send(ctx, data, size)`"
+          - "Sends bytes. They are copied."
+          - "they are too big, the results are full, or the job was cancelled or failed"
+        - - "`task.cancelled(ctx)`"
+          - "Tells whether somebody asked the job to stop."
+          - "nobody asked"
+        - - "`task.fail(ctx)`"
+          - "Marks the job as failed. Then return."
+          - "the job is not running any more"
+        - - "`task.failed(ctx)`"
+          - "Tells whether the job is marked as failed."
+          - "it is not marked"
+  - h2: "Rules"
+  - bullets:
+      - "A job stops only when it looks at `task.cancelled` and returns. Nobody ends it by force."
+      - "A job may call `submit`. It must not call `next`, `release`, `pump` or `destroy`."
+  - do_dont:
+      - title: "Report an expected failure with fail"
+        lang: odin
+        setup: |
+          import "onaz:task"
+          store :: proc(ctx: ^task.Job_Ctx, data: []u8) {
+        do: |
+          if !task.send(ctx, raw_data(data), len(data)) {
+            _ = task.fail(ctx)
+            return
+          }
+        dont: |
+          if !task.send(ctx, raw_data(data), len(data)) {
+            assert(false) // ends the whole program
+          }
+        note: "Only this job gets the last record `.Failed`. Other jobs go on."

@@ -137,6 +137,10 @@ json_write_code_block :: proc(b: ^strings.Builder, value: Code_Block) {
 	json_write_string(b, value.title)
 	strings.write_string(b, ",\"code\":")
 	json_write_string(b, value.code)
+	if len(value.svg) > 0 {
+		strings.write_string(b, ",\"svg\":")
+		json_write_string(b, value.svg)
+	}
 	strings.write_byte(b, '}')
 }
 

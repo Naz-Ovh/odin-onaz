@@ -1,0 +1,46 @@
+key: task
+slug: task
+title: "Tasks"
+brief: "Run work beside your code. One import, three groups of calls."
+see:
+  - task-async
+  - task-job-pool
+  - task-inside-job
+blocks:
+  - table:
+      headers:
+        - "Group"
+        - "Purpose"
+        - "Main calls"
+      rows:
+        - - "Async"
+          - "Start work, go on, take its result later"
+          - "`async` `thread` `await` `detach` `sleep` `yield` `start` `stop`"
+        - - "Job pool"
+          - "Many jobs with progress, cancel and priorities"
+          - "`pool` `submit` `submit_with` `next` `release` `cancel` `pump` `parallel_for` `shutdown` `destroy`"
+        - - "Inside a job"
+          - "What a running job of the pool calls to report back"
+          - "`progress` `send` `cancelled` `fail` `failed`"
+  - code:
+      lang: text
+      svg: task-choose
+      title: "Which one do I take?"
+      code: |
+        What do you need?
+           |
+           |-- one result, a little later (Async)
+           |      |-- the work waits: time, other tasks       -> task.async
+           |      '-- the work is heavy: PDF, file, database  -> task.thread
+           |
+           '-- many jobs that report back (Job pool)
+                  |-- progress, a cancel button, priorities   -> task.submit
+                  '-- one big loop, split into parts          -> task.parallel_for
+  - code:
+      lang: odin
+      title: "All groups come from one import"
+      code: |
+        import "onaz:task"
+  - p: >-
+      Async and the job pool do not depend on each other. On WASM only the job
+      pool exists, with `workers = 0`.

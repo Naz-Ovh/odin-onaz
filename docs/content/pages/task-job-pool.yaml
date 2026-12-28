@@ -1,0 +1,166 @@
+key: task-job-pool
+slug: task/job-pool
+title: "Job pool"
+brief: "Run many jobs, show how far they are, and stop them on demand."
+see:
+  - task
+  - task-inside-job
+  - task-async
+blocks:
+  - code:
+      lang: text
+      svg: task-job-way
+      title: "The way of a job"
+      code: |
+        your thread             worker threads               your thread
+        task.submit -> [ queue ] -> run the job -> [ results ] -> task.next
+                           ^            ^                         task.release
+                           |            |
+        task.cancel -------+------------+
+                       dropped      asked to stop
+  - code:
+      lang: odin
+      title: "Print pages and show the progress"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:sync"
+        import "onaz:task"
+
+        print_pages :: proc(ctx: ^task.Job_Ctx) {
+        	pages := (cast(^int)ctx.user_data)^
+        	for i in 1 ..= pages {
+        		if task.cancelled(ctx) {
+        			return
+        		}
+        		// Print one page here.
+        		_ = task.progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
+        	}
+        }
+
+        // wake only signals. It must not call the pool.
+        wake :: proc "contextless" (data: rawptr) {
+        	sync.sema_post(cast(^sync.Sema)data)
+        }
+
+        main :: proc() {
+        	ready: sync.Sema
+        	pool, err := task.pool(task.Config{
+        		workers = 2, submit_capacity = 16, result_capacity = 64, max_result_bytes = 64,
+        		wake = wake, wake_ctx = &ready,
+        	})
+        	if err != .None {
+        		fmt.eprintln("no pool:", err)
+        		return
+        	}
+        	defer task.destroy(pool)
+
+        	pages := 4
+        	if _, submit_err := task.submit(pool, print_pages, &pages); submit_err != .None {
+        		fmt.eprintln("not accepted:", submit_err)
+        		return
+        	}
+        	for running := true; running; {
+        		sync.sema_wait(&ready)
+        		for {
+        			rec := task.next(pool) or_break
+        			#partial switch rec.kind {
+        			case .Progress:
+        				fmt.println(rec.permille / 10, "%")
+        			case .Finished, .Failed, .Cancelled:
+        				running = false
+        			}
+        			task.release(pool, rec)
+        		}
+        	}
+        }
+  - h2: "Calls on your side"
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+      rows:
+        - - "`task.pool(config)`"
+          - "Makes a pool and starts its workers."
+        - - "`task.submit(pool, job, data)`"
+          - "Queues a job. It never waits: a full pool returns `.Queue_Full`."
+        - - "`task.submit_with(pool, job, data, options)`"
+          - "Adds a priority. With `policy = .Block` it waits for a free place."
+        - - "`task.next(pool)`"
+          - "Takes the next record. `ok` is false when there is none, or when you have not released the one before."
+        - - "`task.release(pool, rec)`"
+          - "Gives the record back. A job keeps its place until its last record is released."
+        - - "`task.cancel(pool, id)`"
+          - "Drops a waiting job. A running job must look at `task.cancelled` itself."
+        - - "`task.parallel_for(pool, count, work, data)`"
+          - "Splits one loop over the workers of the pool and waits for all parts."
+        - - "`task.pump(pool)`"
+          - "Runs waiting jobs on your thread, for a pool with `workers = 0`."
+        - - "`task.shutdown(pool)`"
+          - "Takes no new jobs. The waiting ones still run."
+        - - "`task.destroy(pool)`"
+          - "Drops waiting jobs, waits for running ones, frees everything."
+        - - "`task.pool_size(config)` and `task.pool_into(pool, storage, config)`"
+          - "Make a pool in memory of your own."
+  - h2: "Records of a job"
+  - table:
+      headers:
+        - "rec.kind"
+        - "Meaning"
+      rows:
+        - - "`.Progress`"
+          - "The newest progress, in `rec.permille`."
+        - - "`.Result`"
+          - "Bytes from `task.send`, in `rec.bytes`. Valid until `release`."
+        - - "`.Finished`"
+          - "Last record. `rec.cancelled` is true when a running job was asked to stop."
+        - - "`.Cancelled`"
+          - "Last record of a job that was cancelled before it ran."
+        - - "`.Failed`"
+          - "Last record of a job that called `task.fail`."
+  - h2: "Number of workers"
+  - table:
+      headers:
+        - "Config.workers"
+        - "Who runs the jobs"
+      rows:
+        - - "`0`"
+          - "Your own thread, when it calls `task.pump`. The only way on WASM."
+        - - "`4`"
+          - "4 worker threads"
+        - - "`-1`"
+          - "One thread for each CPU thread, minus one"
+  - h2: "One big loop"
+  - code:
+      lang: odin
+      title: "Square a list on all workers"
+      code: |
+        import "onaz:task"
+
+        square_range :: proc(start, end: int, data: rawptr) {
+        	values := (cast(^[]int)data)^
+        	for i in start ..< end {
+        		values[i] *= values[i]
+        	}
+        }
+
+        square_all :: proc(pool: ^task.Pool, values: []int) -> task.Error {
+        	list := values
+        	return task.parallel_for(pool, len(list), square_range, &list)
+        }
+  - p: >-
+      Always check the returned error. When it is not `.None`, the pool had no
+      place for every part, and some parts of the loop did not run. The pool
+      makes one part for each worker, so `submit_capacity` must be at least
+      the number of workers.
+  - bullets:
+      - "Each part writes only to its own range."
+      - "Each part leaves one `.Finished` record. Take it out with `next` and `release`."
+      - "Do not call `parallel_for` from inside a job. It returns `.Invalid_Config`."
+  - h2: "Rules of the job pool"
+  - bullets:
+      - "Call `destroy` only on the thread that owns the pool, never from a job or from `wake`."
+      - "`wake` only signals your thread. It must not call the pool."
+      - "The data given to `submit` must live until the last record of the job is released."
+      - "A sent result is never overwritten. When the results are full, `send` returns false."

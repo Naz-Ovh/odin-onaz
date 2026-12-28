@@ -13,22 +13,22 @@ platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
 depends: []
-guide: "util-task"
+guide: "task"
 highlights:
   - "Async: start work with async or thread, take its result with await. A waiting light task holds no thread."
   - "Job pool: many jobs with progress, cancel and priorities. All memory is taken once, when the pool is made."
   - "parallel_for: one big loop split over the workers of a job pool."
 api:
   - name: "async"
-    sig: "async :: proc(f: proc(args...) -> R, args...) -> Task(R)"
+    sig: "async :: proc {async_0, async_0v, async_1, async_1v, async_2, async_2v, async_3, async_3v, async_4, async_4v, async_5, async_5v, async_6, async_6v}"
     brief: "Async: starts light work that may wait."
     details: "The procedure takes 0 to 6 arguments, with or without a result. If there is no memory for a new task, it runs at once in the caller."
     example: |
       t := task.async(count_rows, 1)
   - name: "thread"
-    sig: "thread :: proc(f: proc(args...) -> R, args...) -> Task(R)"
+    sig: "thread :: proc {thread_0, thread_0v, thread_1, thread_1v, thread_2, thread_2v, thread_3, thread_3v, thread_4, thread_4v, thread_5, thread_5v, thread_6, thread_6v}"
     brief: "Async: starts heavy or blocking work on a thread of its own from a pool."
-    details: "For PDF, reports, images, files and calculation. When all threads are busy, the work waits in line."
+    details: "For PDF, reports, images, files and calculation. When all threads are busy, the work waits in line. When 4096 already wait, it runs in the caller."
     example: |
       t := task.thread(make_report, 42)
   - name: "await"
@@ -56,7 +56,7 @@ api:
   - name: "start"
     sig: "start :: proc(options := Options{}) -> bool"
     brief: "Async: sets the numbers of threads."
-    details: "Optional: the first async or thread starts everything with default options. Returns false for bad options or without memory."
+    details: "Call it before the first task, or leave it out for the defaults. If the tasks already run, it ignores the options and returns true. Returns false for bad options or without memory."
     example: |
       ok := task.start(task.Options{workers = 4, max_threads = 8})
   - name: "stop"
@@ -86,7 +86,7 @@ api:
   - name: "next"
     sig: "next :: proc(pool: ^Pool) -> (Result, bool)"
     brief: "Job pool: takes the next record of a job, if there is one."
-    details: "The kinds are Progress, Result, Finished, Cancelled and Failed. The last three end a job. Give every record back with release."
+    details: "The kinds are Progress, Result, Finished, Cancelled and Failed. The last three end a job. Release every record: until then the next call returns false."
     example: |
       rec, ok := task.next(pool)
   - name: "release"
@@ -104,7 +104,7 @@ api:
   - name: "parallel_for"
     sig: "parallel_for :: proc(pool: ^Pool, count: int, work: Parallel_For_Proc, data: rawptr) -> Error"
     brief: "Job pool: splits one loop over the workers and returns when all parts are done."
-    details: "Every index runs exactly once, in at most 64 parts. Each part leaves one Finished record. Inside a job it returns .Invalid_Config."
+    details: "Returns .None when every index ran exactly once. Any other error means that some parts did not run, for example .Queue_Full. One part for each worker, at most 64. Each part leaves one Finished record. Inside a job it returns .Invalid_Config."
     example: |
       err := task.parallel_for(pool, len(values), square_range, &values)
   - name: "pump"
@@ -144,7 +144,7 @@ api:
   - name: "send"
     sig: "send :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool"
     brief: "Inside a job: sends bytes to the thread that takes the results."
-    details: "The bytes are copied. Returns false when they are too big, the results are full, or the job was cancelled."
+    details: "The bytes are copied. Returns false when they are too big, the results are full, or the job was cancelled or failed."
     example: |
       ok := task.send(ctx, raw_data(msg), len(msg))
   - name: "cancelled"
@@ -209,7 +209,7 @@ ai:
     	}
     }
   mistakes:
-    - "Awaiting each task on the line that starts it -> start all tasks first, then await them."
     - "Calling task.await or task.sleep in a plain ono.get handler -> register the route with ono.get_async."
+    - "Ignoring the error of parallel_for -> check it: when the pool is full, part of the loop did not run."
     - "Using a task twice, or neither await nor detach -> use each task exactly once."
     - "Calling the pool from wake, or destroy from a job -> wake only signals, and the owning thread calls next and destroy."

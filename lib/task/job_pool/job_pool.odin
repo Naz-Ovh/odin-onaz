@@ -456,7 +456,7 @@ shutdown :: proc(pool: ^Pool) {
 // destroy is teardown, owner-thread only: never call from a job proc and
 // never while a borrowed Result is outstanding. It abandons queued
 // jobs (they never run), discards undrained records, and — for a
-// pool pool — frees the one allocation (the pointer must not be
+// pool made by pool — frees the one allocation (the pointer must not be
 // used afterwards). For a pool_into pool it zeroes the header to
 // the Destroyed state, so a second destroy is a no-op. Legal and
 // expected after shutdown: shutdown does not join or free, destroy does.

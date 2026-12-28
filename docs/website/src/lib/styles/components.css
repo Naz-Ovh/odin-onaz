@@ -136,6 +136,93 @@
 	tab-size: 4;
 }
 
+/* ---------- Diagram: inline SVG in the colours of the theme ---------- */
+.diagram {
+	margin: 16px 0;
+	padding: 16px 18px 18px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+}
+
+.diagram figcaption {
+	margin-bottom: 14px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.diagram-view {
+	overflow-x: auto;
+}
+
+.diagram svg {
+	display: block;
+	width: 100%;
+	min-width: 640px;
+	height: auto;
+	font-family: var(--font-sans);
+}
+
+.diagram text {
+	fill: var(--text);
+	font-size: 14px;
+}
+
+.diagram .strong {
+	font-weight: 600;
+}
+
+.diagram .note {
+	fill: var(--muted);
+	font-size: 13px;
+}
+
+.diagram .call {
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.diagram .box {
+	fill: var(--bg);
+	stroke: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+
+.diagram .area {
+	fill: var(--code-bg);
+}
+
+.diagram .link {
+	fill: none;
+	stroke: var(--muted);
+	stroke-width: 1.5;
+}
+
+.diagram .wait {
+	stroke-dasharray: 4 4;
+}
+
+.diagram .tip {
+	fill: var(--muted);
+}
+
+.diagram .async-fill {
+	fill: color-mix(in srgb, var(--tok-type) 14%, var(--bg));
+	stroke: var(--tok-type);
+}
+
+.diagram .pool-fill {
+	fill: color-mix(in srgb, var(--tok-kw) 14%, var(--bg));
+	stroke: var(--tok-kw);
+}
+
+.diagram .async-text {
+	fill: var(--tok-type);
+}
+
+.diagram .pool-text {
+	fill: var(--tok-kw);
+}
+
 /* ---------- Callout ---------- */
 
 .callout {

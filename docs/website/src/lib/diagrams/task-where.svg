@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 232" role="img" aria-label="A waiting async task frees its worker, a thread task keeps its thread">
+<defs><marker id="task-where-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="area" x="0" y="0" width="368" height="232" rx="8"/>
+<rect class="area" x="392" y="0" width="368" height="232" rx="8"/>
+<text class="call async-text" x="20" y="30">task.async</text>
+<text class="note" x="20" y="52">Light workers, one for each CPU thread</text>
+<text class="note" x="20" y="117">worker</text>
+<rect class="async-fill" x="78" y="92" width="64" height="40" rx="6"/>
+<text class="strong" x="110.0" y="117.0" text-anchor="middle">A</text>
+<rect class="box" x="146" y="92" width="56" height="40" rx="6"/>
+<text class="strong" x="174.0" y="117.0" text-anchor="middle">B</text>
+<rect class="box" x="206" y="92" width="56" height="40" rx="6"/>
+<text class="strong" x="234.0" y="117.0" text-anchor="middle">C</text>
+<rect class="async-fill" x="266" y="92" width="82" height="40" rx="6"/>
+<text class="strong" x="307.0" y="117.0" text-anchor="middle">A</text>
+<path class="link wait" d="M142 140V152Q142 158 148 158H260Q266 158 266 152V136" marker-end="url(#task-where-tip)"/>
+<text class="note" x="204" y="176" text-anchor="middle">A waits, no thread is held</text>
+<text x="20" y="212">While A waits, the worker runs B and C.</text>
+<text class="call async-text" x="412" y="30">task.thread</text>
+<text class="note" x="412" y="52">Heavy threads, up to 4 for each CPU thread</text>
+<text class="note" x="412" y="90">thread 1</text>
+<rect class="async-fill" x="476" y="70" width="264" height="30" rx="6"/>
+<text class="strong" x="608.0" y="90.0" text-anchor="middle">A</text>
+<text class="note" x="412" y="128">thread 2</text>
+<rect class="async-fill" x="476" y="108" width="204" height="30" rx="6"/>
+<text class="strong" x="578.0" y="128.0" text-anchor="middle">B</text>
+<text class="note" x="412" y="166">thread 3</text>
+<rect class="async-fill" x="476" y="146" width="234" height="30" rx="6"/>
+<text class="strong" x="593.0" y="166.0" text-anchor="middle">C</text>
+<text x="412" y="212">Each work keeps its thread until it ends.</text>
+</svg>

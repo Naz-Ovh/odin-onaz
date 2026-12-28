@@ -258,6 +258,9 @@ validate_code_block :: proc(page_key: string, value: Code_Block, issues: ^[dynam
 	if len(value.code) == 0 {
 		add_issuef(issues, allocator, "page %q code block is missing code", page_key)
 	}
+	if len(value.svg) > 0 && (value.lang != "text" || len(value.title) == 0) {
+		add_issuef(issues, allocator, "page %q svg %q needs lang text and a title", page_key, value.svg)
+	}
 	validate_check_fields(page_key, value.title, value.lang, value.setup, value.check, value.check_reason, issues, allocator)
 }
 

@@ -35,6 +35,7 @@ sleep :: light.sleep
 yield :: light.yield
 
 // [Async] start starts the light workers with options. Without it the first async or thread uses the defaults.
+// If they already run, the options are ignored and it returns true.
 start :: light.start
 
 // [Async] stop waits until every task has ended, then ends the threads and frees the memory.

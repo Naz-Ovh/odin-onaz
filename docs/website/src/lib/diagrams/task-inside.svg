@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" role="img" aria-label="Each call inside a job gives one kind of record on your thread">
+<defs><marker id="task-inside-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="area" x="0" y="0" width="270" height="300" rx="8"/>
+<text class="strong" x="20" y="30">Inside the running job</text>
+<rect class="area" x="490" y="0" width="270" height="300" rx="8"/>
+<text class="strong" x="510" y="30">What task.next gives you</text>
+<rect class="pool-fill" x="20" y="46" width="230" height="38" rx="6"/>
+<text class="call" x="135.0" y="70.0" text-anchor="middle">task.progress(ctx, 500)</text>
+<path class="link" d="M250 65H506" marker-end="url(#task-inside-tip)"/>
+<rect class="box" x="510" y="46" width="230" height="38" rx="6"/>
+<text class="call" x="524" y="70">.Progress</text>
+<text class="note" x="632" y="70">rec.permille</text>
+<rect class="pool-fill" x="20" y="94" width="230" height="38" rx="6"/>
+<text class="call" x="135.0" y="118.0" text-anchor="middle">task.send(ctx, data, size)</text>
+<path class="link" d="M250 113H506" marker-end="url(#task-inside-tip)"/>
+<rect class="box" x="510" y="94" width="230" height="38" rx="6"/>
+<text class="call" x="524" y="118">.Result</text>
+<text class="note" x="632" y="118">rec.bytes</text>
+<rect class="pool-fill" x="20" y="142" width="230" height="38" rx="6"/>
+<text class="call" x="135.0" y="166.0" text-anchor="middle">return</text>
+<path class="link" d="M250 161H506" marker-end="url(#task-inside-tip)"/>
+<rect class="box" x="510" y="142" width="230" height="38" rx="6"/>
+<text class="call" x="524" y="166">.Finished</text>
+<text class="note" x="632" y="166">last record</text>
+<rect class="pool-fill" x="20" y="190" width="230" height="38" rx="6"/>
+<text class="call" x="135.0" y="214.0" text-anchor="middle">task.fail(ctx)</text>
+<path class="link" d="M250 209H506" marker-end="url(#task-inside-tip)"/>
+<rect class="box" x="510" y="190" width="230" height="38" rx="6"/>
+<text class="call" x="524" y="214">.Failed</text>
+<text class="note" x="632" y="214">last record</text>
+<rect class="pool-fill" x="20" y="246" width="230" height="38" rx="6"/>
+<text class="call" x="135.0" y="270.0" text-anchor="middle">task.cancelled(ctx)</text>
+<path class="link wait" d="M510 265H254" marker-end="url(#task-inside-tip)"/>
+<rect class="pool-fill" x="510" y="246" width="230" height="38" rx="6"/>
+<text class="call" x="625.0" y="270.0" text-anchor="middle">task.cancel(pool, id)</text>
+<text class="note" x="380" y="257" text-anchor="middle">asks the job to stop</text>
+</svg>

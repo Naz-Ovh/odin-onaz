@@ -153,6 +153,10 @@ decode_code_block :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> (Code_Block, Lo
 	if len(err.message) > 0 {
 		return code, err
 	}
+	code.svg, err = map_string(c, map_id, "svg")
+	if len(err.message) > 0 {
+		return code, err
+	}
 	code.setup, err = map_string(c, map_id, "setup")
 	if len(err.message) > 0 {
 		return code, err

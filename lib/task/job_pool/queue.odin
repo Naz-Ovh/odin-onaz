@@ -458,7 +458,7 @@ next :: proc(pool: ^Pool) -> (Result, bool) {
 // reusable, a terminal frees its job slot (generation bumped; a slot at
 // u32 max generation retires instead of wrapping). A mismatched or
 // double release is a no-op. Never wakes: the releasing consumer calls
-// next next.
+// next again.
 release :: proc(pool: ^Pool, rec: Result) {
 	if !pool_live(pool) {
 		return

@@ -18,7 +18,7 @@ task.cancel  task.parallel_for  task.destroy ...    cancel and priorities
 | --- | --- |
 | a web handler that waits or does heavy work | [`task.async` and `task.thread`](#async-and-await) |
 | a window or tool that shows progress and can cancel | [`task.submit`](#job-pool) |
-| one big loop split over all CPU threads | [`task.parallel_for`](#parallel_for) |
+| one big loop split over the workers of a pool | [`task.parallel_for`](#parallel_for) |
 | a pool of threads for your own server or driver | [the work pool](#work-pool), a package of its own |
 
 The code behind it is in folders. You do not need to import them:
@@ -262,7 +262,7 @@ queue:  High, High, Normal, Low
 ```
 rec, ok := task.next(pool)
    |
-   |-- nothing there?  -> ok is false, it does not wait
+   |-- nothing there, or the last record is not released?  -> ok is false, it does not wait
    '-- a record        -> read rec.kind, then task.release(pool, rec)
                              |
                              |-- .Progress    rec.permille
@@ -297,6 +297,7 @@ task.parallel_for(pool, 1000, work, data)      with 4 workers
    '-- returns when all parts are done
 ```
 
+Check the returned error: when it is not `.None`, the pool was full and some parts did not run.
 Each part must write only to its own range. Do not call it from inside a job. Each part also
 leaves one `.Finished` record: take it out with `next` and `release`.
 

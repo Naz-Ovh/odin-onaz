@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 232" role="img" aria-label="A job goes from task.submit through the queue to a worker, its results come back with task.next">
+<defs><marker id="task-job-way-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>
+<text class="strong" x="66" y="24" text-anchor="middle">Your thread</text>
+<rect class="pool-fill" x="0" y="70" width="132" height="40" rx="6"/>
+<text class="call" x="66.0" y="95.0" text-anchor="middle">task.submit</text>
+<text class="strong" x="214" y="24" text-anchor="middle">Queue</text>
+<rect class="pool-fill" x="172" y="75" width="24" height="30" rx="4"/>
+<rect class="pool-fill" x="202" y="75" width="24" height="30" rx="4"/>
+<rect class="box" x="232" y="75" width="24" height="30" rx="4"/>
+<text class="note" x="214" y="130" text-anchor="middle">waiting jobs</text>
+<text class="strong" x="393" y="24" text-anchor="middle">Worker threads</text>
+<rect class="area" x="300" y="42" width="186" height="96" rx="8"/>
+<rect class="box" x="318" y="54" width="150" height="32" rx="6"/>
+<text x="393.0" y="75.0" text-anchor="middle">job 1 runs</text>
+<rect class="box" x="318" y="94" width="150" height="32" rx="6"/>
+<text x="393.0" y="115.0" text-anchor="middle">job 2 runs</text>
+<text class="strong" x="560" y="24" text-anchor="middle">Results</text>
+<rect class="pool-fill" x="518" y="75" width="24" height="30" rx="4"/>
+<rect class="box" x="548" y="75" width="24" height="30" rx="4"/>
+<rect class="box" x="578" y="75" width="24" height="30" rx="4"/>
+<text class="note" x="560" y="130" text-anchor="middle">records</text>
+<text class="strong" x="694" y="24" text-anchor="middle">Your thread</text>
+<rect class="pool-fill" x="628" y="46" width="132" height="34" rx="6"/>
+<text class="call" x="694.0" y="68.0" text-anchor="middle">task.next</text>
+<rect class="pool-fill" x="628" y="102" width="132" height="34" rx="6"/>
+<text class="call" x="694.0" y="124.0" text-anchor="middle">task.release</text>
+<path class="link" d="M132 90H166" marker-end="url(#task-job-way-tip)"/>
+<path class="link" d="M260 90H296" marker-end="url(#task-job-way-tip)"/>
+<path class="link" d="M486 90H514" marker-end="url(#task-job-way-tip)"/>
+<path class="link" d="M602 90H608Q614 90 614 84V69Q614 63 620 63H624" marker-end="url(#task-job-way-tip)"/>
+<path class="link" d="M694 80V98" marker-end="url(#task-job-way-tip)"/>
+<rect class="pool-fill" x="0" y="190" width="132" height="40" rx="6"/>
+<text class="call" x="66.0" y="215.0" text-anchor="middle">task.cancel</text>
+<path class="link wait" d="M132 204H208Q214 204 214 198V140" marker-end="url(#task-job-way-tip)"/>
+<path class="link wait" d="M132 216H387Q393 216 393 210V142" marker-end="url(#task-job-way-tip)"/>
+<text class="note" x="226" y="172">waiting: dropped</text>
+<text class="note" x="405" y="172">running: asked to stop, the job must look</text>
+</svg>

@@ -62,6 +62,8 @@ Code_Block :: struct {
 	lang:         string,
 	title:        string,
 	code:         string,
+	// Name of the drawing the website shows instead of code. The terminal and the AI text show code.
+	svg:          string,
 	setup:        string,
 	check:        Maybe(bool),
 	check_reason: string,

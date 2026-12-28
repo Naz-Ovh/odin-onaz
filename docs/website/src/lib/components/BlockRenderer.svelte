@@ -19,6 +19,11 @@
 				<li>{@html b.itemsHtml?.[index] ?? item}</li>
 			{/each}
 		</ul>
+	{:else if b.type === 'code' && b.svgHtml}
+		<figure class="diagram">
+			<figcaption>{@html b.titleHtml ?? b.title}</figcaption>
+			<div class="diagram-view">{@html b.svgHtml}</div>
+		</figure>
 	{:else if b.type === 'code'}
 		<CodeBlock code={b.code} lang={b.lang} title={b.title} titleHtml={b.titleHtml} html={b.html} />
 	{:else if b.type === 'callout'}

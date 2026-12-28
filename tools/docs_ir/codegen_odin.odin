@@ -288,6 +288,10 @@ emit_code_expr :: proc(g: ^Codegen, value: Code_Block) -> string {
 	write_odin_string(&b, value.title)
 	strings.write_string(&b, ", code = ")
 	write_odin_string(&b, value.code)
+	if len(value.svg) > 0 {
+		strings.write_string(&b, ", svg = ")
+		write_odin_string(&b, value.svg)
+	}
 	if len(value.setup) > 0 {
 		strings.write_string(&b, ", setup = ")
 		write_odin_string(&b, value.setup)

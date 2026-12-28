@@ -73,7 +73,8 @@ pump :: job_pool.pump
 // [Job pool, inside a job] progress sends the progress of a running job, 0 to 1000.
 progress :: job_pool.progress
 
-// [Job pool, inside a job] send sends bytes from a running job.
+// [Job pool, inside a job] send sends a copy of bytes from a running job to next.
+// Fails: returns false when they are too big, the results are full, or the job was cancelled or failed.
 send :: job_pool.send
 
 // [Job pool, inside a job] cancelled tells a running job that somebody asked it to stop.
@@ -88,13 +89,15 @@ failed :: job_pool.failed
 // [Job pool, inside a job] job_assertion_failure_proc marks an asserting job as failed before the program ends. For init_context.
 job_assertion_failure_proc :: job_pool.job_assertion_failure_proc
 
-// [Job pool] next takes the next record, if there is one. Give it back with release.
+// [Job pool] next takes the next record. It returns false when there is none, or when the last one is not released yet.
+// See: release
 next :: job_pool.next
 
 // [Job pool] release gives a record back to the pool.
 release :: job_pool.release
 
-// [Job pool] parallel_for splits a range over the workers and returns when all parts are done.
+// [Job pool] parallel_for splits a range over the workers and waits for all parts.
+// Fails: any error but .None means that some parts did not run, for example when the pool is full.
 parallel_for :: job_pool.parallel_for
 
 // [Job pool] shutdown takes no new jobs and lets the waiting ones run.

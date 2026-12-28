@@ -5,7 +5,7 @@ brief: "Unified single-config application packager with compose YAML loading, Li
 see:
   - pack
   - contract
-  - util-task
+  - task
   - util-cron
   - util-misc
 setup: |

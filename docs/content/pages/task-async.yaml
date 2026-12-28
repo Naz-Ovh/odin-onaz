@@ -1,0 +1,128 @@
+key: task-async
+slug: task/async
+title: "Async"
+brief: "Start work, go on, and take its result later with await."
+see:
+  - task
+  - task-job-pool
+  - ono-slow-work
+blocks:
+  - code:
+      lang: odin
+      title: "Two heavy parts at the same time"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:task"
+
+        count_rows :: proc(table: int) -> int {
+        	return table * 100
+        }
+
+        main :: proc() {
+        	defer task.stop()
+        	a := task.thread(count_rows, 1)
+        	b := task.thread(count_rows, 2)
+        	fmt.println(task.await(a) + task.await(b)) // 300
+        }
+  - table:
+      headers:
+        - "Call"
+        - "What it does"
+      rows:
+        - - "`task.async(f, args...)`"
+          - "Starts light work that may wait."
+        - - "`task.thread(f, args...)`"
+          - "Starts heavy or blocking work on a thread of its own from a pool."
+        - - "`task.await(t)`"
+          - "Waits for the task and returns its result."
+        - - "`task.detach(t)`"
+          - "Lets the task run to its end. Nobody waits for it."
+        - - "`task.sleep(d)`"
+          - "Waits for a time. A light task holds no thread meanwhile."
+        - - "`task.yield()`"
+          - "Lets other ready tasks go first."
+        - - "`task.start(options)`"
+          - "Sets the numbers of threads. You may leave it out."
+        - - "`task.stop()`"
+          - "Waits for every task, then frees the threads and the memory."
+  - h2: "async or thread"
+  - code:
+      lang: text
+      svg: task-where
+      title: "Where the work runs"
+      code: |
+        task.async   -> a light worker, one per CPU thread
+                        while the task waits, its worker runs other tasks
+
+        task.thread  -> a heavy thread, up to 4 per CPU thread
+                        the thread is held until the work ends
+  - bullets:
+      - "`time.sleep`, a file read or a long calculation holds the thread it runs on. Put them in `task.thread`, not in `task.async`."
+      - "All heavy threads are busy: the work waits in line. When 4096 already wait, it runs in the caller."
+      - "There is no memory for a new task: the procedure runs in the caller too. So `async` and `thread` never fail."
+  - h2: "Start first, then await"
+  - do_dont:
+      - title: "Start all parts before the first await"
+        lang: odin
+        do: |
+          a := task.thread(count_rows, 1)
+          b := task.thread(count_rows, 2)
+          total := task.await(a) + task.await(b)
+          fmt.println(total)
+        dont: |
+          a := task.thread(count_rows, 1)
+          total := task.await(a)
+          b := task.thread(count_rows, 2)
+          total += task.await(b)
+        note: "With an await in between, the second part starts only after the first has ended."
+  - p: >-
+      Every task needs exactly one `await` or one `detach`. Nobody watches
+      a task that never ends: `stop` waits for it for ever.
+  - h2: "Thread numbers"
+  - table:
+      headers:
+        - "Field of task.Options"
+        - "0 means"
+      rows:
+        - - "`workers`"
+          - "one light worker for each CPU thread, at least 2"
+        - - "`max_threads`"
+          - "4 heavy threads for each CPU thread, at least 8"
+        - - "`stack_size`"
+          - "the default size"
+        - - "`shrink_after`"
+          - "10 ms: a longer sleep gives stack memory back"
+        - - "`own_threads`"
+          - "false: the thread that calls `start` is a worker too. Servers use true."
+  - p: >-
+      Call `start` before the first task. If the tasks are already running, it
+      changes nothing and still returns `true`.
+  - h2: "In a web handler"
+  - p: >-
+      Use `ono.get_async` for a handler that calls `task.await` or
+      `task.sleep`. In a plain `ono.get` they stop every other request of the
+      same loop. `ono` starts the tasks itself.
+  - code:
+      lang: odin
+      title: "A report that takes seconds"
+      code: |
+        import "onaz:ono"
+        import "onaz:task"
+
+        App :: struct {}
+
+        make_report :: proc(id: i64) -> i64 {
+        	return id * 1000 // the slow work goes here
+        }
+
+        report :: proc(c: ^ono.Ctx(App)) -> ono.Res {
+        	id := ono.param_i64(c, "id") or_return
+        	size := task.await(task.thread(make_report, id))
+        	return ono.json(c, 200, size)
+        }
+
+        add_routes :: proc(app: ^ono.App(App)) {
+        	ono.get_async(app, "/report/:id", report)
+        }

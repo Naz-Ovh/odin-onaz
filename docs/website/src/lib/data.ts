@@ -117,6 +117,8 @@ export interface CodeBlockData {
 	lang: string;
 	title: string;
 	code: string;
+	svg?: string;
+	svgHtml?: string;
 	html?: string;
 	titleHtml?: string;
 }

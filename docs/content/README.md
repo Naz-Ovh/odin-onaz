@@ -74,6 +74,9 @@ compiler message.
   checker writes the statements inside it and closes it, adding a zero
   return when the header has results and the fragment falls through.
   Without a header, statements go into a plain procedure.
+- A text drawing can name a picture: `lang: text` with `svg: task-choose`. The
+  website shows `docs/website/src/lib/diagrams/task-choose.svg`. The terminal and
+  the AI text show `code`, so keep both the same.
 - A block that really cannot compile alone gets `check: false` with a
   short `check_reason` next to it. Validation fails without the reason,
   with a reason of more than 120 characters, with `setup` on a skipped
