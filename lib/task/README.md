@@ -1,5 +1,7 @@
 # onaz:task — task pool (inline + threaded executors)
 
+Drawings of what each call does: [`docs/code/task.md`](../../docs/code/task.md).
+
 A bounded, UI-independent task pool: submit jobs, run them either
 inline via `pump` (`workers = 0`) or on N worker threads
 (`workers > 0`, or `-1` for cores - 1), publish results and coalesced

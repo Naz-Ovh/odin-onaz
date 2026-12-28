@@ -4,7 +4,7 @@ Light tasks run on worker threads and step aside while they wait, so their
 worker runs other tasks. Heavy or blocking work runs on a separate thread
 pool. One global runtime serves the whole program.
 
-Drawings of what each call does: [`docs/code/async-tasks.md`](../../../docs/code/async-tasks.md).
+Drawings of what each call does: [`docs/code/task.md`](../../../docs/code/task.md).
 
 ```odin
 package main
