@@ -8,7 +8,7 @@ Goal, in the owner's words (2026-12-19): a fully functional, super fast web fram
 - Workers (owner, 2026-12-28): Muse Ember 1.1 through opencode, and Codex with GPT-6.1 Terra for the harder work. Terra runs at
   medium effort, at high for the hardest work only, never above. Claude workers only when the owner says so.
   Tests never run for everything after a change (owner, 2026-12-28): only the tests of the edited package while working, and
-  `just test-changed` once per part before it goes to `main`. `just check` is fine at any time. The lead picks the model for each task, reviews every change and makes the commits.
+  never `just test-changed` or `just test` unless the owner asks for it (owner, 2026-12-28). `just check` is fine at any time. The lead picks the model for each task, reviews every change and makes the commits.
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
 - "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
 
