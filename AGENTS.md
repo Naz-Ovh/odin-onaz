@@ -34,12 +34,14 @@ Correctness, bounds integrity and cross-platform behaviour outrank performance. 
 - **Idiomatic Style & Exhaustive Switches:** `Ada_Case` types, `snake_case` procs, vars, fields and packages, `SCREAMING_SNAKE_CASE` constants, hard tabs, trailing commas on multiline literals, no unnecessary semicolons. Keep `switch` exhaustive on enums and unions (`#partial switch` only when intentional).
 - **Package names:** Never reuse a package name for different packages in the codebase because the Odin compiler allows each package name only once in the dependency tree of a binary’s entry point.
 - **Build Output Places (owner's rule):** Temporary files go to `build/.tmp/`. Programs and files we keep go to the repository root or `build/`. `.odin-cache` stays in the repository root. Never write an agent's or a user's private path (such as `/tmp/opencode` or `/home/<name>`) into the project.
+
 - **Files:** Split by responsibility. Sweet spot 300–550 lines, hard cap 800 per file and 100 per procedure. Tests live in sibling `*_test.odin` files.
-- **Tests (owner's hard rule):** Test only the module you changed. Nothing else, unless the owner asks.
+
+- **Tests (owner's hard rule):** Test only the module you changed. Nothing else, unless the owner asks. Codebase is very big, so only check what is changed. Check full test only when we need to verify everything, otherwise strictly no.
+
 - **Check and Build Flags:** Check and test with `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`; tests also with `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`. Release builds use `-o:speed -lto:thin -min-link-libs`. Never delete tests or weaken asserts, and never claim an unrun check passed.
 - **Strict C FFI:** Isolate `foreign` bindings in dedicated backend files, convert `cstring` / `[^]T` to Odin `string` / `[]T` at the boundary, prefer `proc "contextless"` callbacks.
 - **Verify Local Stdlib & Stay Flat:** Never guess `core:` / `vendor:` signatures; check `/usr/local/Odin/core/` and `/usr/local/Odin/vendor/`. Keep packages flat and single-purpose; build strictly what the plan specifies, with no speculative abstractions.
 
-> **Workspace:** the collection layout and build commands are in [`README.md`](README.md); read it before adding a package or an executable.
 
 > **Detailed Reference:** read [`.agents/docs/ODIN_RULES.md`](.agents/docs/ODIN_RULES.md) on any confusion or major decision, and [`.agents/docs/ODIN_PATTERNS.md`](.agents/docs/ODIN_PATTERNS.md) for hard-scenario patterns.
