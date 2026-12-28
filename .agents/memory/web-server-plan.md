@@ -6,7 +6,9 @@ Goal, in the owner's words (2026-12-19): a fully functional, super fast web fram
 - Owner, 2026-12-27: `lib/encoding/njson` is tuned and stays as it is. Web server work does not edit it.
 - Owner, 2026-12-27, folders of `lib/ono`: the path says what a thing is, and no `helpers` folder. Packages: `ono/router`, `ono/request`, `ono/middleware` and `ono/middleware/<name>` for each large middleware; OpenAPI counts as one. Settings are written `middleware.Cors{...}` through the root file `ono/middleware/middleware.odin`, procedures as `session.get(c, ...)`. Only the new names exist. No `mw_*` files stay in `lib/ono`: small middleware is one file each in `ono/middleware/`, and a run procedure gets the context type and `next` as compile-time parameters, so it needs no import of `ono`. The handler side stays as it is: `c.path`, `ono.param(c, ...)`, `c.request`.
 - Workers (owner, 2026-12-28): Muse Ember 1.1 through opencode, and Codex with GPT-6.1 Terra for the harder work. Terra runs at
-  medium effort, at high for the hardest work only, never above. Claude workers only when the owner says so. The lead picks the model for each task, reviews every change and makes the commits.
+  medium effort, at high for the hardest work only, never above. Claude workers only when the owner says so.
+  While working, a worker runs only the tests of the package it edits. The lead runs `just check` and `just test-changed` once per
+  part, right before it goes to `main`. The lead picks the model for each task, reviews every change and makes the commits.
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
 - "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
 
