@@ -498,7 +498,7 @@ gate_args :: proc(root: string, pkg: Pkg, testing_mode: bool, target: string, al
 	}
 	if testing_mode {
 		// Only odin test has a build cache; odin check ignores the flag.
-		append(&args, "-internal-cached", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-thread-count:6")
+		append(&args, "-internal-cached", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-thread-count:8")
 	}
 	result := make([]string, len(args), allocator)
 	copy(result, args[:])

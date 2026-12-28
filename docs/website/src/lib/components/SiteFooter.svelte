@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { LibraryInfo, SiteConfig } from '$lib/data';
+	import type { LibraryInfo, SiteConfig } from '#lib/data.ts';
 
 	let { site, libraries }: { site: SiteConfig; libraries: LibraryInfo[] } = $props();
 </script>

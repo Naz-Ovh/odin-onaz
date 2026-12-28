@@ -1,7 +1,7 @@
 site:
   name: Onaz
   tagline: Performance and low-RAM Odin library collection.
-  base_url: https://odin-onaz.com
+  base_url: https://onaz.naz.ovh
   docs_base_path: /docs
   repo_url: https://github.com/Naz-Ovh/odin-onaz
   license: zlib

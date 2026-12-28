@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
-import type { LinkCard, MenuItem } from '$lib/data';
-import { isLibrary, libraryIds, loadMenu, loadPageByPath } from '$lib/server/data';
+import type { LinkCard, MenuItem } from '#lib/data.ts';
+import { isLibrary, libraryIds, loadMenu, loadPageByPath } from '#lib/server/data.ts';
 import type { EntryGenerator, PageServerLoad } from './$types';
 
 export const entries: EntryGenerator = () => libraryIds().map((lib) => ({ lib }));

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import type { LinkCard } from '$lib/data';
+	import type { LinkCard } from '#lib/data.ts';
 
 	// lead shows the first card over the full width, as the place to begin.
 	let { items, lead = false }: { items: LinkCard[]; lead?: boolean } = $props();

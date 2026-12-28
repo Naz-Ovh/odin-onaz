@@ -1,12 +1,12 @@
 <script lang="ts">
-	import '$lib/styles/tokens.css';
-	import '$lib/styles/base.css';
-	import '$lib/styles/layout.css';
-	import '$lib/styles/prose.css';
-	import '$lib/styles/components.css';
-	import '$lib/styles/cards.css';
-	import SiteHeader from '$lib/components/SiteHeader.svelte';
-	import SiteFooter from '$lib/components/SiteFooter.svelte';
+	import '#lib/styles/tokens.css';
+	import '#lib/styles/base.css';
+	import '#lib/styles/layout.css';
+	import '#lib/styles/prose.css';
+	import '#lib/styles/components.css';
+	import '#lib/styles/cards.css';
+	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();

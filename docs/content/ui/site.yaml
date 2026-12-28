@@ -4,67 +4,43 @@ tagline: "User interfaces for Odin apps."
 accent: green
 packages: [onaz:ui, onaz:ui/theme, onaz:ui/motion, onaz:ui/text_bridge, onaz:ui/overlay, onaz:ui/tooltip, onaz:ui/toast, onaz:ui/dialog, onaz:ui/color_picker, onaz:ui/app]
 landing:
-  headline: "Call primitives each frame. ui keeps the tree."
-  text: "ui is headless. It keeps nodes, runs layout and hit-testing, and paints into a caller-owned canvas. It opens no window."
+  headline: "Build desktop apps in Odin."
+  text: "Write your screen as one function. Onaz opens the window, handles input and repaints only what changed."
   code: |
     package main
 
-    import "onaz:gfx/canvas"
-    import dl "onaz:gfx/display_list"
-    import ui "onaz:ui"
-    import theme "onaz:ui/theme"
+    import "onaz:ui"
+    import "onaz:ui/app"
     import "onaz:ui/text_bridge"
+    import "onaz:ui/theme"
+
+    hello :: proc(r: ^app.Runner, win: ^app.Window) -> ui.Error {
+    	ui.label(&win.ctx, "Hello, world!")
+    	return nil
+    }
 
     main :: proc() {
-    	fonts: text_bridge.Bridge
-    	if text_bridge.load(&fonts) != nil {
-    		return
-    	}
-    	defer text_bridge.unload(&fonts)
+    	look: theme.Theme
+    	theme.init(&look)
+    	font: text_bridge.Bridge
+    	if text_bridge.load(&font) != nil { return }
+    	defer text_bridge.unload(&font)
 
-    	th: theme.Theme
-    	theme.init(&th)
-    	list: dl.List
-    	dl.init(&list)
-    	defer dl.destroy(&list)
+    	r: app.Runner
+    	cfg := app.Runner_Config{theme = &look, cb = {build = hello}}
+    	cfg.text = text_bridge.iface(&font)
+    	if !app.runner_init(&r, cfg, context.allocator) { return }
+    	defer app.runner_destroy(&r)
 
-    	nodes: [256]ui.Node
-    	strings_a, strings_b: [8192]u8
-    	damage: [32]canvas.Rect
-    	pixels := make([]u32, 800 * 600)
-    	defer delete(pixels)
-
-    	ctx: ui.Context
-    	c := &ctx
-    	if ui.context_init(c, {
-    		nodes = nodes[:],
-    		strings_a = strings_a[:],
-    		strings_b = strings_b[:],
-    		damage = damage[:],
-    		display_list = &list,
-    		theme = &th,
-    		text = text_bridge.iface(&fonts),
-    	}) != nil {
-    		return
-    	}
-
-    	surface := canvas.canvas_make(pixels, 800, 600, 800)
-    	if ui.frame_begin(c, surface, 800, 600, 1000) != nil {
-    		return
-    	}
-    	ui.column(c, {pad = 12})
-    	clicked := ui.button(c, "Go", {kind = .Primary})
-    	ui.end(c)
-    	committed, _ := ui.frame_end(c)
-    	if committed && clicked {
-    	}
+    	win := app.open_window(&r, {title = "Hello", width = 480, height = 320})
+    	if win != nil { app.run(&r) }
     }
   does:
     - "Lays out widgets and handles input and focus."
     - "Paints into caller-owned pixels through gfx/canvas."
     - "Supplies light and dark theme defaults."
   does_not:
-    - "It opens no window. Use onaz:ui/app for a window loop."
+    - "onaz:ui alone opens no window. onaz:ui/app does that, as in the example."
     - "It owns no pixel buffer. The caller owns the canvas."
 menu:
   - title: Guides

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import DocArticle from '$lib/components/DocArticle.svelte';
-	import DocsLayout from '$lib/components/DocsLayout.svelte';
-	import RedirectPage from '$lib/components/RedirectPage.svelte';
-	import ReferencePage from '$lib/components/ReferencePage.svelte';
-	import { pageToMarkdown } from '$lib/markdown';
+	import DocArticle from '#lib/components/DocArticle.svelte';
+	import DocsLayout from '#lib/components/DocsLayout.svelte';
+	import RedirectPage from '#lib/components/RedirectPage.svelte';
+	import ReferencePage from '#lib/components/ReferencePage.svelte';
+	import { pageToMarkdown } from '#lib/markdown.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

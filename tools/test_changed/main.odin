@@ -16,7 +16,7 @@ RECORD_PATH :: "build/test-changed.record"
 
 // TEST_FLAGS keeps every check of the test flags in tools/gate/main.odin.
 // -o:none only shortens the build.
-TEST_FLAGS :: "-collection:onaz=lib -internal-cached -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6 -o:none"
+TEST_FLAGS :: "-collection:onaz=lib -internal-cached -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:8 -o:none"
 
 SKIP_SMOKE_ENV :: "ONAZ_SKIP_COMPOSITOR_SMOKE"
 SMOKE_PACKAGE :: "lib/platform"

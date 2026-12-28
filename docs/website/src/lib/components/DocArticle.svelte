@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { PageData } from '$lib/data';
-	import { inlinePlain } from '$lib/inline';
-	import { pageToMarkdown } from '$lib/markdown';
+	import type { PageData } from '#lib/data.ts';
+	import { inlinePlain } from '#lib/inline.ts';
+	import { pageToMarkdown } from '#lib/markdown.ts';
 	import BlockRenderer from './BlockRenderer.svelte';
 	import Icon from './Icon.svelte';
 	import PageActions from './PageActions.svelte';

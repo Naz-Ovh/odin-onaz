@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" role="img" aria-labelledby="title">
+	<title id="title">Onaz: fast, low-RAM packages for Odin</title>
+	<rect width="1600" height="640" fill="#101411"/>
+	<!-- Wordmark, drawn as strokes so it needs no font. The o is the site logo. -->
+	<g fill="none" stroke="#e8ecea" stroke-width="44">
+		<circle cx="218" cy="250" r="88" stroke="#00a35a"/>
+		<path d="M372 360V140M372 242a80 80 0 0 1 160 0V360"/>
+		<circle cx="694" cy="250" r="88"/>
+		<path d="M782 140V360"/>
+		<path d="M846 162H980L872 338H1012" stroke-miterlimit="8"/>
+	</g>
+	<circle cx="218" cy="250" r="20" fill="#49d68b"/>
+	<text x="108" y="478" fill="#e8ecea" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="44" font-weight="600">Fast, low-RAM packages for Odin</text>
+	<text x="108" y="530" fill="#9ea7a2" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="28">Import only what you use. You own the memory.</text>
+	<path d="M1088 128V542" stroke="#2c322f" stroke-width="2"/>
+	<g fill="#9ea7a2" font-family="ui-monospace, 'Cascadia Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="25">
+		<text x="1128" y="150">import <tspan fill="#72d699">"onaz:ui"</tspan></text>
+		<text x="1128" y="204">import <tspan fill="#72d699">"onaz:ono"</tspan></text>
+		<text x="1128" y="258">import <tspan fill="#72d699">"onaz:task"</tspan></text>
+		<text x="1128" y="312">import <tspan fill="#72d699">"onaz:net/http"</tspan></text>
+		<text x="1128" y="366">import <tspan fill="#72d699">"onaz:db/sqlite"</tspan></text>
+		<text x="1128" y="420">import <tspan fill="#72d699">"onaz:crypto/tls"</tspan></text>
+		<text x="1128" y="474">import <tspan fill="#72d699">"onaz:gfx/canvas"</tspan></text>
+		<text x="1128" y="528">import <tspan fill="#72d699">"onaz:encoding/njson"</tspan></text>
+	</g>
+</svg>

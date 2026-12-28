@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Snippet } from 'svelte';
-	import type { MenuData, TocEntry } from '$lib/data';
+	import type { MenuData, TocEntry } from '#lib/data.ts';
 	import DocsSidebar from './DocsSidebar.svelte';
 	import PageActions from './PageActions.svelte';
 	import DocsToc from './DocsToc.svelte';

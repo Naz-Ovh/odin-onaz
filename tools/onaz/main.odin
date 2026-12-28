@@ -3,6 +3,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import onaz_version "onaz:version"
 
 USAGE :: `onaz - Offline documentation and manual tool for the Onaz collection
 
@@ -52,7 +53,7 @@ run_cli :: proc(args: []string) -> int {
 		print_help()
 		return 0
 	case "version", "--version":
-		fmt.println("onaz dev")
+		fmt.println("onaz", onaz_version.current())
 		return 0
 	case "docs", "man":
 		return run_docs(args[1:])

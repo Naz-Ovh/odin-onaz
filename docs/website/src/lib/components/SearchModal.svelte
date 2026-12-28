@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import type { SearchShort } from '$lib/data';
-	import { renderInline } from '$lib/inline';
+	import type { SearchShort } from '#lib/data.ts';
+	import { renderInline } from '#lib/inline.ts';
 	import Icon from './Icon.svelte';
 
 	let {

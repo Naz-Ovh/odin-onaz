@@ -2,13 +2,13 @@ import {
 	firstGuidePath,
 	docsHome,
 	referenceHome
-} from '$lib/data';
+} from '#lib/data.ts';
 import {
 	isLibrary,
 	loadMenu,
 	loadSite,
 	partForPathname
-} from '$lib/server/data';
+} from '#lib/server/data.ts';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = ({ url }) => {

@@ -3,18 +3,23 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
+    "deploy": "just docs-build docs-check && cf deploy --prebuilt",
     "check": "svelte-kit sync && tsc --noEmit"
   },
   "devDependencies": {
-    "@sveltejs/adapter-static": "3.0.11",
-    "@sveltejs/kit": "2.70.4",
-    "@sveltejs/vite-plugin-svelte": "6.2.4",
-    "svelte": "5.61.1",
-    "typescript": "5.9.3",
-    "vite": "7.3.8"
+    "@sveltejs/adapter-cloudflare": "10.1.0",
+    "@sveltejs/kit": "3.7.0",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "cf": "1.4.0",
+    "svelte": "5.63.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }

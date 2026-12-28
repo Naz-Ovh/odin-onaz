@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Opt-in version check (activate with: just install-hooks).
+# Always runs the plain VERSION/changelog/downgrade check. For a push whose
+# destination (remote ref) is a tag that looks like a version
+# ([v]X.Y.Z[-word[.id]]), also requires that tag to match VERSION exactly
+# via --match-tag; non-version tags are left alone. Tag deletions
+# (all-zero local SHA) skip the match check.
+set -euo pipefail
+export LC_ALL=C
+
+repo_root="$(git rev-parse --show-toplevel)"
+bash "$repo_root/scripts/check-version.sh"
+
+while read -r local_ref local_sha remote_ref _remote_sha || [ -n "${local_ref:-}" ]; do
+	[ -n "${local_ref:-}" ] || continue
+	case "${remote_ref:-}" in
+		refs/tags/*) ;;
+		*) continue ;;
+	esac
+	case "${local_sha:-}" in
+		''|*[!0]*) ;; # normal push (or malformed line: let --match-tag judge)
+		*) continue ;; # all zeros: tag deletion
+	esac
+	tag="${remote_ref#refs/tags/}"
+	norm="${tag#v}"
+	if [[ "$norm" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+		bash "$repo_root/scripts/check-version.sh" --match-tag "$tag"
+	fi
+done

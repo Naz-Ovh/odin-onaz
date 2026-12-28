@@ -1,7 +1,7 @@
 <script lang="ts">
-	import CodeBlock from '$lib/components/CodeBlock.svelte';
-	import { firstGuidePath, referenceHome } from '$lib/data';
-	import { inlinePlain } from '$lib/inline';
+	import CodeBlock from '#lib/components/CodeBlock.svelte';
+	import { firstGuidePath, referenceHome } from '#lib/data.ts';
+	import { inlinePlain } from '#lib/inline.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

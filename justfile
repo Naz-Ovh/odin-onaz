@@ -142,9 +142,24 @@ check-wasm:
 
 # Run every package's tests (only packages with *_test.odin).
 # ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
-# live-compositor smoke tests (README.md).
+# live-compositor smoke tests (docs/development.md).
 test:
     odin run tools/gate -collection:onaz=lib -show-timings {{ cached }} -- test
+
+# Validate VERSION (strict SemVer subset: optional alpha/beta/pre/canary
+# suffix, no leading zeros, numbers <= 9223372036854775807), require a
+# non-empty docs/changelog/<VERSION>.md, and reject a VERSION below the
+# highest SemVer git tag ([v]X.Y.Z[-word[.id]]; other tags are ignored).
+check-version:
+    bash scripts/check-version.sh
+
+# Opt-in only: point this repo's git at .githooks/ (native pre-commit and
+# pre-push running check-version; pre-push also --match-tag-checks pushed
+# version tags). Stores the relative path .githooks; refuses to override an
+# existing core.hooksPath or shadow any existing non-sample .git/hooks hook.
+# Undo: git config --unset core.hooksPath
+install-hooks:
+    bash scripts/install-hooks.sh
 
 # Test only packages changed since their tests last passed, plus the
 # packages that import them. --list shows them without testing.

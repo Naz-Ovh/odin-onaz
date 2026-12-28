@@ -1,12 +1,12 @@
 import { error } from '@sveltejs/kit';
-import { importRel } from '$lib/data';
+import { importRel } from '#lib/data.ts';
 import {
 	isLibrary,
 	libraryIds,
 	loadMenu,
 	loadReference,
 	redirectFor
-} from '$lib/server/data';
+} from '#lib/server/data.ts';
 import type { EntryGenerator, PageServerLoad } from './$types';
 
 export const entries: EntryGenerator = () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Block } from '$lib/data';
+	import type { Block } from '#lib/data.ts';
 	import CodeBlock from './CodeBlock.svelte';
 	import FileTreeBlock from './FileTreeBlock.svelte';
 	import LinkCards from './LinkCards.svelte';

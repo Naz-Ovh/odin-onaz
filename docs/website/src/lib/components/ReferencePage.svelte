@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { escapeHtml, inlinePlain, renderInline } from '$lib/inline';
-	import type { MenuData, ReferenceData, SymbolEntry } from '$lib/data';
+	import { escapeHtml, inlinePlain, renderInline } from '#lib/inline.ts';
+	import type { MenuData, ReferenceData, SymbolEntry } from '#lib/data.ts';
 	import CodeBlock from './CodeBlock.svelte';
 	import CopyButton from './CopyButton.svelte';
 	import DocsLayout from './DocsLayout.svelte';
 	import PageActions from './PageActions.svelte';
-	import { referenceToMarkdown } from '$lib/markdown';
+	import { referenceToMarkdown } from '#lib/markdown.ts';
 
 	let {
 		reference,

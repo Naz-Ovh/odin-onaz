@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Opt-in version check (activate with: just install-hooks).
+# Reads VERSION/docs/changelog from the working tree, like Lekha's lefthook.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+exec bash "$repo_root/scripts/check-version.sh"

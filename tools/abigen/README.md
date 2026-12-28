@@ -9,10 +9,12 @@ typed encode/decode wrappers.
 ## Usage
 
 ```sh
-odin run tools/abigen -collection:onaz=. -- \
+odin run tools/abigen -collection:onaz=lib -- \
   <in.abi.json> <out.odin> -package:<name> [-prefix:<Name>]
 ```
 
+- `--version` (or `version`): print `abigen <version>`, taken from the
+  repository-root `VERSION` file, and exit without generating code.
 - `<in.abi.json>`: Solidity ABI JSON array, or an artifact with `abi`.
 - `<out.odin>`: generated output path.
 - `-package:<name>`: package clause of the generated file (required).
@@ -23,7 +25,7 @@ odin run tools/abigen -collection:onaz=. -- \
 Example:
 
 ```sh
-odin run tools/abigen -collection:onaz=. -- \
+odin run tools/abigen -collection:onaz=lib -- \
   tools/abigen/testdata/erc20.abi.json tools/abigen/example/erc20_gen.odin \
   -package:main
 ```
@@ -163,13 +165,13 @@ custom-error wrappers whose 4-byte prefix does not match.
 Run from the repository workdir with the collection flag:
 
 ```sh
-odin test tools/abigen -collection:onaz=. \
+odin test tools/abigen -collection:onaz=lib \
   -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param \
   -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do \
   -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
-odin check tools/abigen/example -collection:onaz=.
-odin run tools/abigen/example -collection:onaz=.
+odin check tools/abigen/example -collection:onaz=lib
+odin run tools/abigen/example -collection:onaz=lib
 ```
 
 Tests cover golden generation for ERC-20, ERC-721 and the tricky ABI,

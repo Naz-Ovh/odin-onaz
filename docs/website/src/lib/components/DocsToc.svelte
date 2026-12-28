@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { TocEntry } from '$lib/data';
-	import { inlinePlain } from '$lib/inline';
+	import type { TocEntry } from '#lib/data.ts';
+	import { inlinePlain } from '#lib/inline.ts';
 
 	let { toc }: { toc: TocEntry[] } = $props();
 	let activeId = $state('');

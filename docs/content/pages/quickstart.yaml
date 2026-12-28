@@ -18,8 +18,11 @@ blocks:
       lang: sh
       title: "Clone the repository"
       code: |
-        git clone https://github.com/Naz-Ovh/odin-onaz.git
+        git clone --depth 1 --branch v0.1.0 https://github.com/Naz-Ovh/odin-onaz.git
         cd odin-onaz
+  - p: >-
+      `--branch v0.1.0` gets that release, not the latest commit. The
+      releases page on GitHub lists every version.
   - p: >-
       To use it from another project, keep the checkout somewhere stable and
       point the Odin collection at its `lib/` directory.
@@ -117,7 +120,7 @@ blocks:
               lang: sh
               title: "Linux commands"
               code: |
-                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                git clone --depth 1 --branch v0.1.0 https://github.com/Naz-Ovh/odin-onaz.git
                 cd odin-onaz
 
                 odin run . -collection:onaz=lib
@@ -138,7 +141,7 @@ blocks:
               lang: powershell
               title: "Windows commands"
               code: |
-                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                git clone --depth 1 --branch v0.1.0 https://github.com/Naz-Ovh/odin-onaz.git
                 Set-Location odin-onaz
 
                 odin run . -collection:onaz=lib
@@ -160,7 +163,7 @@ blocks:
               lang: sh
               title: "macOS commands"
               code: |
-                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                git clone --depth 1 --branch v0.1.0 https://github.com/Naz-Ovh/odin-onaz.git
                 cd odin-onaz
 
                 odin run . -collection:onaz=lib

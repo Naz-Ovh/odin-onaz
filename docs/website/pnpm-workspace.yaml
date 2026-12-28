@@ -1,2 +1,4 @@
 allowBuilds:
   esbuild: true
+  # workerd ships a ready binary; its install script is only an optimisation.
+  workerd: false

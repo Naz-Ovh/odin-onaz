@@ -1,0 +1,244 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Read-only by default; only the release (publish) job may write contents.
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      # Full history first: check-version.sh reads every git tag.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify VERSION matches tag
+        shell: bash
+        run: ./scripts/check-version.sh --match-tag "$GITHUB_REF_NAME"
+
+      - name: Detect version and pre-release
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          prerelease="false"
+          if [[ "$version" == *-* ]]; then
+            prerelease="true"
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'prerelease=%s\n' "$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux_amd64
+            exe_suffix: ""
+            odin_archive: odin-linux-amd64-dev-2026-12.tar.gz
+            odin_sha256: ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01
+          - os: windows-latest
+            target: windows_amd64
+            exe_suffix: ".exe"
+            odin_archive: odin-windows-amd64-dev-2026-12.zip
+            odin_sha256: d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Pinned to the Odin release that Onaz is developed with (dev-2026-12).
+      # Newer releases can change core APIs. Windows builds run natively on
+      # windows-latest: an Odin Linux host cannot target Windows without a
+      # Windows SDK (-windows-sdk-root).
+      - name: Install Odin (Linux)
+        if: runner.os == 'Linux'
+        env:
+          ODIN_SHA256: ${{ matrix.odin_sha256 }}
+          ODIN_ARCHIVE: ${{ matrix.odin_archive }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$ODIN_ARCHIVE"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/$ODIN_ARCHIVE"
+          printf '%s  %s\n' "$ODIN_SHA256" "$archive" | sha256sum --check -
+          mkdir -p "$HOME/odin"
+          tar -xzf "$archive" --strip-components=1 -C "$HOME/odin"
+          echo "$HOME/odin" >> "$GITHUB_PATH"
+          "$HOME/odin/odin" version
+
+      - name: Install Odin (Windows)
+        if: runner.os == 'Windows'
+        env:
+          ODIN_SHA256: ${{ matrix.odin_sha256 }}
+          ODIN_ARCHIVE: ${{ matrix.odin_archive }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP $env:ODIN_ARCHIVE
+          $url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/$env:ODIN_ARCHIVE"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $env:ODIN_SHA256) { throw "Odin archive SHA256 mismatch: $actual" }
+          $dest = Join-Path $env:RUNNER_TEMP 'odin'
+          Expand-Archive -Path $archive -DestinationPath $dest -Force
+          $odinExe = Get-ChildItem -Path $dest -Recurse -Filter 'odin.exe' | Select-Object -First 1
+          if (-not $odinExe) { throw 'odin.exe not found in downloaded archive' }
+          $odinExe.DirectoryName >> $env:GITHUB_PATH
+          & $odinExe.FullName version
+
+      - name: Build release binaries
+        env:
+          TARGET: ${{ matrix.target }}
+          EXE_SUFFIX: ${{ matrix.exe_suffix }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/bin
+          odin build tools/onaz -collection:onaz=lib -o:speed -lto:thin -min-link-libs \
+            -target:"$TARGET" -out:"build/bin/onaz${EXE_SUFFIX}"
+          odin build tools/abigen -collection:onaz=lib -o:speed -lto:thin -min-link-libs \
+            -target:"$TARGET" -out:"build/bin/abigen${EXE_SUFFIX}"
+
+      - name: Verify both version commands
+        env:
+          EXE_SUFFIX: ${{ matrix.exe_suffix }}
+        shell: bash
+        run: bash tools/version_smoke.sh "build/bin/onaz${EXE_SUFFIX}" "build/bin/abigen${EXE_SUFFIX}"
+
+      # One archive per tool and target, each with LICENSE at its top level.
+      - name: Stage tool archives
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          EXE_SUFFIX: ${{ matrix.exe_suffix }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in onaz abigen; do
+            dir="build/stage/${tool}-${VERSION}-${TARGET}"
+            mkdir -p "$dir" build/release
+            cp "build/bin/${tool}${EXE_SUFFIX}" "$dir/${tool}${EXE_SUFFIX}"
+            cp LICENSE "$dir/LICENSE"
+          done
+          find build/stage -type f | sort
+
+      - name: Package archives (Linux)
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in onaz abigen; do
+            tar -czf "build/release/${tool}-${VERSION}-${TARGET}.tar.gz" \
+              -C build/stage "${tool}-${VERSION}-${TARGET}"
+          done
+          ls -lh build/release/
+
+      - name: Package archives (Windows)
+        if: runner.os == 'Windows'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('onaz', 'abigen')) {
+            $name = "$tool-$env:VERSION-$env:TARGET"
+            Compress-Archive -Path "build/stage/$name" `
+              -DestinationPath "build/release/$name.zip"
+          }
+          Get-ChildItem build/release | Format-Table Name, Length
+
+      - name: Upload release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: build/release/*
+          if-no-files-found: error
+
+  release:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: build/release
+
+      - name: Stage release assets and checksums
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=(
+            "abigen-${VERSION}-linux_amd64.tar.gz"
+            "abigen-${VERSION}-windows_amd64.zip"
+            "onaz-${VERSION}-linux_amd64.tar.gz"
+            "onaz-${VERSION}-windows_amd64.zip"
+          )
+          for f in "${expected[@]}"; do
+            if [ ! -f "build/release/$f" ]; then
+              printf 'error: missing release asset %s\n' "$f" >&2
+              exit 1
+            fi
+          done
+          (
+            cd build/release
+            sha256sum "${expected[@]}" > SHA256SUMS
+          )
+          ls -lh build/release/
+          cat build/release/SHA256SUMS
+
+      # Draft only: a human publishes the GitHub release manually.
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="docs/changelog/${VERSION}.md"
+          if [ ! -s "$notes" ]; then
+            printf 'error: missing or empty changelog file: %s\n' "$notes" >&2
+            exit 1
+          fi
+          args=(
+            release create "$GITHUB_REF_NAME"
+            --draft
+            --title "Onaz $GITHUB_REF_NAME"
+            --notes-file "$notes"
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}" build/release/*

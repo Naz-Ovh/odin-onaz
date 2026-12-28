@@ -4,6 +4,49 @@ A headless retained UI core. You call primitives each frame, and `ui` keeps the
 tree, runs layout, hit-testing and focus, and paints into your
 `onaz:gfx/canvas.Canvas`. It has no OS code and opens no window.
 
+## Hello, world
+
+Start with [`onaz:ui/app`](app/README.md). It opens the window, allocates the
+memory and runs the loop.
+
+```odin
+package main
+
+import "onaz:ui"
+import "onaz:ui/app"
+import "onaz:ui/text_bridge"
+import "onaz:ui/theme"
+
+hello :: proc(r: ^app.Runner, win: ^app.Window) -> ui.Error {
+	ui.label(&win.ctx, "Hello, world!")
+	return nil
+}
+
+main :: proc() {
+	look: theme.Theme
+	theme.init(&look)
+	font: text_bridge.Bridge
+	if text_bridge.load(&font) != nil { return }
+	defer text_bridge.unload(&font)
+
+	r: app.Runner
+	cfg := app.Runner_Config{theme = &look, cb = {build = hello}}
+	cfg.text = text_bridge.iface(&font)
+	if !app.runner_init(&r, cfg, context.allocator) { return }
+	defer app.runner_destroy(&r)
+
+	win := app.open_window(&r, {title = "Hello", width = 480, height = 320})
+	if win != nil { app.run(&r) }
+}
+```
+
+Build with `-collection:onaz=lib`.
+
+## Advanced: bring your own memory
+
+Use `onaz:ui` alone when you already own the window or the renderer. It
+allocates none of its storage, so you pass every buffer yourself.
+
 ```odin
 package main
 
@@ -24,10 +67,10 @@ main :: proc() {
 	dl.init(&list)
 	defer dl.destroy(&list)
 
-	nodes: [256]ui.Node
-	strings_a, strings_b: [8192]u8
-	damage: [32]canvas.Rect
-	pixels := make([]u32, 800 * 600)
+	nodes: [256]ui.Node            // one per widget on screen
+	strings_a, strings_b: [8192]u8 // widget text: this frame and the last one
+	damage: [32]canvas.Rect        // areas to paint again
+	pixels := make([]u32, 800 * 600) // the picture
 	defer delete(pixels)
 
 	ctx: ui.Context
@@ -52,9 +95,6 @@ main :: proc() {
 	}
 }
 ```
-
-Build with `-collection:onaz=lib`. For a ready window loop, use
-[`onaz:ui/app`](app/README.md).
 
 ## Guides
 

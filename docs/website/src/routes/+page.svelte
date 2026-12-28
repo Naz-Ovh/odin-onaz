@@ -1,7 +1,7 @@
 <script lang="ts">
-	import CodeBlock from '$lib/components/CodeBlock.svelte';
-	import CopyButton from '$lib/components/CopyButton.svelte';
-	import Icon from '$lib/components/Icon.svelte';
+	import CodeBlock from '#lib/components/CodeBlock.svelte';
+	import CopyButton from '#lib/components/CopyButton.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -53,6 +53,16 @@
 					<code>{command}</code>
 					<CopyButton text={command} label="Copy collection flag" />
 				</div>
+				<ul class="lib-cards" aria-label="Key libraries">
+					{#each data.cards as card (card.id)}
+						<li class="lib-{card.id}">
+							<a class="lib-card" href={card.home}>
+								<span class="lib-card-name">{card.name}</span>
+								<span class="lib-card-use">{card.use}</span>
+							</a>
+						</li>
+					{/each}
+				</ul>
 			</div>
 
 			<div class="hero-preview">

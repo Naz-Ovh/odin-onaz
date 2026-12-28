@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { TreeNode } from '$lib/data';
+	import type { TreeNode } from '#lib/data.ts';
 
 	let { nodes }: { nodes: TreeNode[] } = $props();
 </script>

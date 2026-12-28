@@ -1,5 +1,5 @@
 node_modules/
-build/
+.cloudflare/
 .svelte-kit/
 
 # built by `just docs-gen` for the website

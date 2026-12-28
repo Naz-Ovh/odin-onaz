@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { redirectFor, redirectKeys } from '$lib/server/data';
+import { redirectFor, redirectKeys } from '#lib/server/data.ts';
 import type { EntryGenerator, PageServerLoad } from './$types';
 
 export const entries: EntryGenerator = () => {

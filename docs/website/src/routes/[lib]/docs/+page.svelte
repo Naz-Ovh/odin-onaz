@@ -1,6 +1,6 @@
 <script lang="ts">
-	import DocsLayout from '$lib/components/DocsLayout.svelte';
-	import LinkCards from '$lib/components/LinkCards.svelte';
+	import DocsLayout from '#lib/components/DocsLayout.svelte';
+	import LinkCards from '#lib/components/LinkCards.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

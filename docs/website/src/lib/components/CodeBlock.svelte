@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { escapeHtml } from '$lib/inline';
+	import { escapeHtml } from '#lib/inline.ts';
 	import CopyButton from './CopyButton.svelte';
 
 	let {

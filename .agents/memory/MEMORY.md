@@ -18,3 +18,4 @@
 - [Docs plan](docs-plan.md) (2026-12-28): symbol docs, own sites for key libraries, small YAML files, split JSON, new theme; steps A to E approved, see the file.
 - [Future work](future-work.md) (2026-12-28): how we choose what to build, without an endless loop, and the order of the next work.
 - [Async plan](async-plan.md) (2026-12-28): `task.async`/`task.await` with own shrinking stacks, no watcher; building since 2026-12-28.
+- Before a push or release (owner, 2026-12-29): run only checks and tests, on 8 cores. Never build release binaries locally; GitHub builds them. Before a release, run the full test; otherwise test only what changed.

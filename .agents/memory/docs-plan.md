@@ -7,7 +7,7 @@ Status: approved by the owner on 2026-12-28 (steps A to E in [future-work.md](fu
 Each key library gets its own brand, landing page and docs.
 
 ```
-odin-onaz.com
+onaz.naz.ovh
 │
 ├── /                    main page: what Odin-Onaz is and why it exists
 │                        for users and for contributors

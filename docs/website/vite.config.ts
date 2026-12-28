@@ -1,6 +1,15 @@
+import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-	plugins: [sveltekit()],
+	plugins: [
+		sveltekit({
+			// Every page is prerendered, so only files are deployed and no Worker code runs.
+			// The settings are in cloudflare.config.ts; the build goes to .cloudflare/output/.
+			adapter: adapter({ worker: false }),
+			// 404.html answers for unknown addresses at any depth, so its links must start at the root.
+			paths: { relative: false },
+		}),
+	],
 });

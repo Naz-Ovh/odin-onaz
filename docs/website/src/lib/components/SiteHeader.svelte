@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import type { LibraryInfo } from '$lib/data';
+	import type { LibraryInfo } from '#lib/data.ts';
 	import Icon from './Icon.svelte';
 	import SearchModal from './SearchModal.svelte';
 

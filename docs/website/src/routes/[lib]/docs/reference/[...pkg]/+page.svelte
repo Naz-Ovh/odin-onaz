@@ -1,6 +1,6 @@
 <script lang="ts">
-	import RedirectPage from '$lib/components/RedirectPage.svelte';
-	import ReferencePage from '$lib/components/ReferencePage.svelte';
+	import RedirectPage from '#lib/components/RedirectPage.svelte';
+	import ReferencePage from '#lib/components/ReferencePage.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

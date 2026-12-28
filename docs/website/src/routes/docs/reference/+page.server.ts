@@ -1,4 +1,4 @@
-import { listPages, loadMenu, packagesOfPart } from '$lib/server/data';
+import { listPages, loadMenu, packagesOfPart } from '#lib/server/data.ts';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = () => {

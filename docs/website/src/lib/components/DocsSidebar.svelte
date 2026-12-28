@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { MenuData, MenuItem } from '$lib/data';
-	import { containsPath, packageRoute, referenceHome } from '$lib/data';
-	import { inlinePlain } from '$lib/inline';
+	import type { MenuData, MenuItem } from '#lib/data.ts';
+	import { containsPath, packageRoute, referenceHome } from '#lib/data.ts';
+	import { inlinePlain } from '#lib/inline.ts';
 
 	let {
 		menu,

@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { flattenMenu } from '$lib/data';
+import { flattenMenu } from '#lib/data.ts';
 import {
 	enrichPage,
 	isLibrary,
@@ -7,7 +7,7 @@ import {
 	loadMenu,
 	loadPageDirect,
 	redirectFor
-} from '$lib/server/data';
+} from '#lib/server/data.ts';
 import type { EntryGenerator, PageServerLoad } from './$types';
 
 export const entries: EntryGenerator = () => {

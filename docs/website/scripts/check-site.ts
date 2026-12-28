@@ -1,10 +1,10 @@
-// Checks the finished site in build/: title, one h1, internal links, anchors, and redirect targets.
+// Checks the finished site in .cloudflare/output/: title, one h1, internal links, anchors, redirect targets, and exported data.
 // Run with: bun run scripts/check-site.ts
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const buildDir = new URL('../build', import.meta.url).pathname.replace(/\/$/, '');
-const siteOrigin = 'https://odin-onaz.com';
+const buildDir = new URL('../.cloudflare/output/v1/workers/default/assets', import.meta.url).pathname.replace(/\/$/, '');
+const siteOrigin = 'https://onaz.naz.ovh';
 
 const errors: string[] = [];
 
@@ -195,10 +195,29 @@ for (const file of htmlFiles) {
 	}
 }
 
+// The export lists every file it wrote in data/files.json: all must be in the build, and all JSON must parse.
+let dataCount = 0;
+const listed = JSON.parse(readFileSync(join(buildDir, 'data/files.json'), 'utf8')) as string[];
+if (!listed.length) errors.push('data/files.json lists no files');
+for (const name of listed) {
+	dataCount++;
+	const full = join(buildDir, name);
+	if (!existsSync(full) || statSync(full).size === 0) {
+		errors.push(`${name}: exported file is missing or empty in the build`);
+		continue;
+	}
+	if (!name.endsWith('.json')) continue;
+	try {
+		JSON.parse(readFileSync(full, 'utf8'));
+	} catch {
+		errors.push(`${name}: does not parse as JSON`);
+	}
+}
+
 if (errors.length) {
 	console.error(`check-site: ${errors.length} problem(s) in ${pageCount} pages`);
 	for (const error of errors.slice(0, 100)) console.error(`  ${error}`);
 	process.exit(1);
 }
 
-console.log(`check-site: ok, ${pageCount} pages`);
+console.log(`check-site: ok, ${pageCount} pages, ${dataCount} exported files`);

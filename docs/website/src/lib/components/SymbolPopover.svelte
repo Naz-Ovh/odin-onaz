@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import type { ReferenceData, SearchShort, SymbolEntry } from '$lib/data';
+	import type { ReferenceData, SearchShort, SymbolEntry } from '#lib/data.ts';
 
 	let { part }: { part: string } = $props();
 

@@ -16,10 +16,10 @@ import type {
 	SiteData,
 	SymbolGroup,
 	TocEntry
-} from '$lib/data';
-import { importRel, packageRoute } from '$lib/data';
-import { highlightCode } from '$lib/highlight';
-import { renderInline } from '$lib/inline';
+} from '#lib/data.ts';
+import { importRel, packageRoute } from '#lib/data.ts';
+import { highlightCode } from '#lib/highlight.ts';
+import { renderInline } from '#lib/inline.ts';
 
 // drawings holds every SVG file of src/lib/diagrams as text, by file path.
 const drawings = import.meta.glob<string>('../diagrams/*.svg', { query: '?raw', import: 'default', eager: true });

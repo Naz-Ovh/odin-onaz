@@ -3,16 +3,37 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import onaz_version "onaz:version"
 
-USAGE :: `usage: odin run tools/abigen -collection:onaz=. -- <in.abi.json> <out.odin> -package:<name> [-prefix:<Name>]`
+USAGE :: `usage: odin run tools/abigen -collection:onaz=lib -- <in.abi.json> <out.odin> -package:<name> [-prefix:<Name>]
+       odin run tools/abigen -collection:onaz=lib -- (--version|version)`
 
 @(private)
 usage_error :: proc(message: string) {
 	fmt.eprintf("abigen: %s\n%s\n", message, USAGE)
 }
 
+// version_args reports whether args is exactly the version command, ignoring "--" separators.
+@(private)
+version_args :: proc(args: []string) -> bool {
+	count := 0
+	is_version := false
+	for arg in args {
+		if arg == "--" {
+			continue
+		}
+		count += 1
+		is_version = arg == "version" || arg == "--version"
+	}
+	return count == 1 && is_version
+}
+
 @(private)
 run_cli :: proc(args: []string) -> bool {
+	if version_args(args) {
+		fmt.println("abigen", onaz_version.current())
+		return true
+	}
 	input_path := ""
 	output_path := ""
 	package_name := ""

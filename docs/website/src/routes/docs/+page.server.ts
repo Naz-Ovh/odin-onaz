@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { enrichPage, loadMenu, loadPageByPath } from '$lib/server/data';
+import { enrichPage, loadMenu, loadPageByPath } from '#lib/server/data.ts';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = () => {
