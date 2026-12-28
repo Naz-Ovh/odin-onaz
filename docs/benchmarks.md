@@ -30,6 +30,89 @@ odin build tools/<tool> -collection:onaz=lib -o:speed -lto:thin -min-link-libs -
 - Keep shipped `tools/bench_*` output separate from temporary probes or tests; label temporary probes as not shipped.
 - Report measured units directly (ns/op, ns/head, ns/event, ns/frame, bytes, allocation counts). Do not add ratings or imply that results guarantee speed elsewhere.
 
+## 2026-12-28: web servers compared, one core
+
+`tools/bench_web`, one server loop on one core, the load generator on the other
+cores. Linux x86-64, Intel Core i3-10100, 3 rounds of 3 s in turns, medians. Each
+row is the server at its best setting: depth is the number of requests sent at
+once on a connection. Versions: Odin `dev-2026-12-nightly:709b1cf`, Bun 1.5.0,
+Go 1.27.5, gcc 15.3.0, cargo 1.100.1. The run with all loops is still open.
+
+| case | level | server | max req/s | CPU ms per 1000 requests | p99 us | peak MiB | depth x connections |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| root | bare | bare-c | 1,887,819 | 0.36 | 255 | 4.1 | 16 x 16 |
+| root | bare | bare-odin | 1,884,133 | 0.36 | 627 | 4.6 | 16 x 64 |
+| root | bare | **odin-loop** | 1,889,355 | 0.36 | 255 | 4.1 | 16 x 16 |
+| root | library | go | 87,637 | 11.46 | 5538 | 14.2 | 16 x 16 |
+| root | library | uws | 1,805,797 | 0.49 | 268 | 4.6 | 16 x 16 |
+| root | library | h2o | 304,405 | 3.31 | 897 | 8.1 | 16 x 16 |
+| root | library | **odin-http** | 1,897,749 | 0.44 | 668 | 3.6 | 16 x 64 |
+| root | framework | **ono** | 1,934,277 | 0.48 | 1028 | 6.2 | 16 x 64 |
+| root | framework | bun | 195,168 | 5.16 | 2474 | 34.5 | 16 x 16 |
+| root | framework | bun-aot | 204,928 | 4.90 | 5341 | 30.3 | 16 x 64 |
+| root | framework | actix | 1,196,107 | 0.83 | 251 | 11.5 | 16 x 16 |
+| root | framework | drogon | 656,981 | 1.53 | 750 | 12.8 | 16 x 16 |
+| static | bare | bare-c | 1,881,509 | 0.36 | 618 | 4.1 | 16 x 64 |
+| static | bare | bare-odin | 1,880,475 | 0.35 | 255 | 4.6 | 16 x 16 |
+| static | bare | **odin-loop** | 1,868,699 | 0.37 | 643 | 4.2 | 16 x 64 |
+| static | library | go | 86,075 | 11.63 | 5669 | 14.2 | 16 x 16 |
+| static | library | uws | 1,803,680 | 0.49 | 1090 | 4.6 | 16 x 64 |
+| static | library | h2o | 296,896 | 3.38 | 922 | 8.1 | 16 x 16 |
+| static | library | **odin-http** | 1,898,699 | 0.44 | 253 | 3.7 | 16 x 16 |
+| static | framework | **ono** | 1,932,016 | 0.48 | 249 | 6.2 | 16 x 16 |
+| static | framework | bun | 1,771,504 | 0.57 | 1122 | 24.4 | 16 x 64 |
+| static | framework | bun-aot | 1,668,624 | 0.60 | 289 | 22.0 | 16 x 16 |
+| static | framework | actix | 1,114,128 | 0.89 | 412 | 13.5 | 16 x 16 |
+| static | framework | drogon | 999,040 | 1.00 | 1974 | 12.8 | 16 x 64 |
+| user | library | go | 73,861 | 13.61 | 6586 | 14.6 | 16 x 16 |
+| user | library | uws | 1,800,907 | 0.55 | 1073 | 4.6 | 16 x 64 |
+| user | library | h2o | 277,424 | 3.68 | 7176 | 8.1 | 16 x 64 |
+| user | library | **odin-http** | 1,945,627 | 0.52 | 905 | 3.8 | 16 x 64 |
+| user | framework | **ono** | 1,032,747 | 1.00 | 1925 | 6.2 | 16 x 64 |
+| user | framework | bun | 176,832 | 5.73 | 6193 | 35.3 | 16 x 64 |
+| user | framework | bun-aot | 163,840 | 6.09 | 6521 | 30.8 | 16 x 64 |
+| user | framework | actix | 570,325 | 1.75 | 494 | 11.5 | 16 x 16 |
+| user | framework | drogon | 485,573 | 2.06 | 1012 | 12.9 | 16 x 16 |
+| json | library | go | 58,651 | 17.08 | 8290 | 14.6 | 16 x 16 |
+| json | library | uws | 1,379,792 | 0.73 | 354 | 4.6 | 16 x 16 |
+| json | library | h2o | 255,600 | 3.91 | 1044 | 8.2 | 16 x 16 |
+| json | library | **odin-http** | 1,111,312 | 0.89 | 1745 | 3.8 | 16 x 64 |
+| json | framework | **ono** | 627,307 | 1.60 | 782 | 6.3 | 16 x 16 |
+| json | framework | bun | 109,163 | 9.21 | 4424 | 39.3 | 16 x 16 |
+| json | framework | bun-aot | 108,139 | 9.24 | 11338 | 33.7 | 16 x 64 |
+| json | framework | actix | 608,635 | 1.63 | 717 | 13.5 | 16 x 16 |
+| json | framework | drogon | 379,243 | 2.63 | 1286 | 12.9 | 16 x 16 |
+| file | library | go | 45,248 | 22.08 | 10682 | 14.2 | 16 x 16 |
+| file | library | uws | 90,504 | 11.04 | 342 | 4.6 | 1 x 16 |
+| file | library | h2o | 80,389 | 12.57 | 326 | 8.2 | 1 x 16 |
+| file | library | **odin-http** | 89,717 | 11.10 | 342 | 3.7 | 1 x 16 |
+| file | framework | **ono** | 84,932 | 11.46 | 367 | 6.2 | 1 x 16 |
+| file | framework | bun | 58,389 | 16.92 | 342 | 26.8 | 16 x 1 |
+| file | framework | bun-aot | 60,485 | 16.55 | 8028 | 22.7 | 16 x 16 |
+| file | framework | actix | 77,323 | 12.23 | 218 | 11.5 | 16 x 1 |
+| file | framework | drogon | 67,083 | 14.76 | 285 | 77.9 | 16 x 1 |
+| mw | library | go | 67,163 | 14.90 | 7242 | 14.4 | 16 x 16 |
+| mw | library | uws | 1,129,515 | 0.90 | 449 | 4.6 | 16 x 16 |
+| mw | library | h2o | 222,475 | 4.47 | 1597 | 8.2 | 16 x 16 |
+| mw | library | **odin-http** | 787,264 | 1.27 | 643 | 3.6 | 16 x 16 |
+| mw | framework | **ono** | 1,222,075 | 0.82 | 408 | 6.2 | 16 x 16 |
+| mw | framework | bun | 125,269 | 8.11 | 9896 | 38.9 | 16 x 64 |
+| mw | framework | bun-aot | 126,517 | 7.87 | 3654 | 33.2 | 16 x 16 |
+| mw | framework | actix | 576,395 | 1.73 | 659 | 13.5 | 16 x 16 |
+| mw | framework | drogon | 327,467 | 3.04 | 1565 | 13.0 | 16 x 16 |
+| ws | library | go | 178,864 | 5.80 | 2736 | 13.9 | 16 x 16 |
+| ws | library | uws | 2,647,712 | 0.32 | 183 | 4.6 | 16 x 16 |
+| ws | library | **odin-http** | 2,616,544 | 0.31 | 185 | 3.8 | 16 x 16 |
+| ws | framework | **ono** | 2,653,136 | 0.33 | 181 | 6.2 | 16 x 16 |
+| ws | framework | bun | 2,155,776 | 0.47 | 237 | 113.5 | 16 x 16 |
+| ws | framework | bun-aot | 2,129,019 | 0.47 | 239 | 111.6 | 16 x 16 |
+| ws | framework | actix | 2,239,536 | 0.44 | 171 | 13.5 | 16 x 16 |
+| ws | framework | drogon | 267,358 | 3.73 | 114 | 12.3 | 1 x 16 |
+
+Known differences: `uws` and `h2o` write their JSON by hand, `ono` and
+`odin-http` use `onaz:encoding/njson`. h2o has no WebSocket. Hono was not
+installed and was not measured.
+
 ## 2026-12-26: EVM and JSON after the speed work
 
 Commit `43c0a6a` for the EVM table, `91ee61b` for JSON. Linux x86-64, Intel
