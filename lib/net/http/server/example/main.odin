@@ -3,8 +3,8 @@ package main
 // Standalone example for onaz:net/http/server: N loop threads serve the
 // same endpoint with SO_REUSEPORT. The first route uses the high-level
 // response_send call; the second uses the low-level status/header/write/end
-// writer. Run from the collection root:
-//   odin run net/http/server/example -collection:onaz=.
+// writer. Run from the repository root:
+//   odin run lib/net/http/server/example -collection:onaz=lib
 
 import "core:fmt"
 import "core:net"

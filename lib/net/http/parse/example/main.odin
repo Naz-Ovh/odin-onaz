@@ -1,8 +1,8 @@
 package main
 
 // Standalone example for onaz:net/http/parse: no network, no allocator.
-// Run from the collection root:
-//   odin run net/http/parse/example -collection:onaz=.
+// Run from the repository root:
+//   odin run lib/net/http/parse/example -collection:onaz=lib
 
 import "core:fmt"
 import "onaz:net/http/parse"

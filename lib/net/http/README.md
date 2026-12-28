@@ -141,12 +141,12 @@ same origin.
 
 ## Example
 
-The runnable example in `net/http/example/main.odin` uses a local loopback
+The runnable example in `lib/net/http/example/main.odin` uses a local loopback
 server on 127.0.0.1 and needs no external network. It shows `get`,
 `post_json`, `request`, and then the same request through the low-level
 `Conn` tier:
 
-    odin run net/http/example -collection:onaz=.
+    odin run lib/net/http/example -collection:onaz=lib
 
 ## API
 

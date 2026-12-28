@@ -184,7 +184,7 @@ one per thread, may listen on one listener. `server_local_port` returns
 through the low-level writer, and fetches both with `onaz:net/http`. It
 needs no external network or files:
 
-    odin run net/http/server/example -collection:onaz=.
+    odin run lib/net/http/server/example -collection:onaz=lib
 
 ```odin
 import "core:net"
@@ -256,11 +256,11 @@ Linux loopback tests (real TCP) cover:
 - 1,000 concurrent connections;
 - custom allocator tracking with zero leaks.
 
-    odin test net/http/server -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+    odin test lib/net/http/server -collection:onaz=lib -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
 ## Benchmark
 
-    odin run tools/bench_http_server -collection:onaz=. -o:speed
+    odin run tools/bench_http_server -collection:onaz=lib -o:speed
 
 It runs a "hello" GET with keep-alive at 1, 100 and 1,000 connections, with
 pipeline depth 1 and 16, using client sockets on `onaz:net/loop`. It also

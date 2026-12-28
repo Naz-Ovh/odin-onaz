@@ -74,7 +74,7 @@ Tick **Disabled** and check that the disabled button no longer shows a hand.
 - `just playground popup` shows a modal confirmation inside the window.
 
 Activate the example button, then use the pointer or keyboard. Escape
-dismisses the panel. The [ui/overlay package](../ui/overlay/README.md) is
+dismisses the panel. The [ui/overlay package](../lib/ui/overlay/README.md) is
 independent of the window host.
 
 ## Controls, context menu and tooltip
@@ -99,7 +99,7 @@ independent of the window host.
 
 - `just playground center` centers a compact `ui.card` (or plain label, toggleable in Properties) inside a bordered `ui.container` via `ui.center`.
 - `just playground stack` layers a `Badge` button over the procedural test image via `ui.stack`; the badge can be hidden in Properties.
-- `just playground toast` pushes Info/Success/Warning/Error bubbles from [onaz:ui/toast](../ui/toast/README.md) with a Corner selector (Bottom right/Bottom left/Top right/Top left) and Clear. Toasts paint over the base UI (below any modal overlay), their action/dismiss buttons take pointer input before the base UI, and expiry wakes the host through `inspector.next_wake_ms`/`tick_timers` with no polling: the launcher blocks on the earliest of the tooltip and toast deadlines.
+- `just playground toast` pushes Info/Success/Warning/Error bubbles from [onaz:ui/toast](../lib/ui/toast/README.md) with a Corner selector (Bottom right/Bottom left/Top right/Top left) and Clear. Toasts paint over the base UI (below any modal overlay), their action/dismiss buttons take pointer input before the base UI, and expiry wakes the host through `inspector.next_wake_ms`/`tick_timers` with no polling: the launcher blocks on the earliest of the tooltip and toast deadlines.
 - `checkbox` has an **Indeterminate** toggle, `progress` has **Indeterminate** plus an **Advance phase** stepper (quarter-turn steps), and `text-field` has **Password**, **Read-only** and **Invalid** toggles.
 - The playground host maps Ctrl+C/X/V (in addition to Ctrl+A) and the window wires the real platform clipboard (`host.clipboard_iface`) into the inspector, so copy/cut/paste work live in `text-field` against the OS clipboard; headless snapshots and tests keep the inspector's 1024-byte in-memory clipboard. Frames present with `present_damage` (painted ui damage only; PF2).
 
@@ -107,7 +107,7 @@ independent of the window host.
 
 - `just playground list` virtualizes 10,000 procedural `Download item #N` rows through `ui.list` with no row storage or allocation (only visible rows are generated). Wheel, click or use arrow/Home/End keys; Properties has a Disabled toggle and the Event bar reports the selected/activated row.
 - `just playground table` shows 2,000 procedural download rows (File, Size, Status, Speed) through `ui.table`: click a header to sort (click again to reverse), drag a column divider and the new width persists in specimen state, and the Event bar reports selection, sort and resize. Properties has a Disabled toggle.
-- `just playground dialog` opens a frame from [onaz:ui/dialog](../ui/dialog/README.md) over the base UI with an **Open dialog** button and Modal, Dismiss on backdrop, Danger primary and Show close toggles in Properties. The dialog paints readable content lines inside its content rect, routes input/cursor ahead of the base UI while open, and reports Primary/Secondary/Close/Escape/Backdrop closures in the Event bar.
+- `just playground dialog` opens a frame from [onaz:ui/dialog](../lib/ui/dialog/README.md) over the base UI with an **Open dialog** button and Modal, Dismiss on backdrop, Danger primary and Show close toggles in Properties. The dialog paints readable content lines inside its content rect, routes input/cursor ahead of the base UI while open, and reports Primary/Secondary/Close/Escape/Backdrop closures in the Event bar.
 
 ## Spinner, file picker, text area and color picker
 
@@ -115,7 +115,7 @@ independent of the window host.
 - The `button` specimen gained the same Anim selector plus a **Loading** toggle and a **Simulate async (2s)** button: the button enters its waiting state (clicks blocked) and resolves with `Done!` in the Event bar after 2 seconds. While the spinner specimen or a loading/async button is active, `inspector.next_wake_ms` arms a 33ms wake so `tick_timers` advances the animation phase smoothly; every other specimen blocks indefinitely at zero idle CPU.
 - `just playground file-picker` shows `ui.file_picker` with Browse/Clear, a Disabled toggle, and **Simulate drop**, which dispatches a hover (highlight paints for a frame) followed by a file drop between frames so the dropped path lands in the specimen and the Event bar.
 - `just playground text-area` shows a five-line `ui.text_area` sample (scrolling, Enter, Up/Down, Ctrl+A, Ctrl+Backspace and Ctrl+C/X/V all work live through the platform clipboard) with Read-only, Invalid and Disabled toggles.
-- `just playground color-picker` stamps the ImGui-style [onaz:ui/color_picker](../ui/color_picker/README.md) (SV square, hue rainbow bar, alpha bar, split preview, hex/RGBA readout, preset swatches) over a reserved area, with Show alpha, Show swatches and Disabled toggles; drags and swatch clicks report the new hex value in the Event bar.
+- `just playground color-picker` stamps the ImGui-style [onaz:ui/color_picker](../lib/ui/color_picker/README.md) (SV square, hue rainbow bar, alpha bar, split preview, hex/RGBA readout, preset swatches) over a reserved area, with Show alpha, Show swatches and Disabled toggles; drags and swatch clicks report the new hex value in the Event bar.
 - `just playground wrap-text` shows wrapped labels (grow/ellipsis/centre) and a soft-wrapped `ui.text_area`: Up/Down/Home/End cross visual lines.
 - `just playground menu-bar` shows `ui.menu_bar` with overlay submenus, checkable and radio items: Alt/F10 focuses, arrows move and open, hover (after the delay) or Right opens a submenu, Left/Escape step back.
 - `just playground canvas-view` shows an app-drawn `ui.canvas_view`: move/click/keys/wheel inside redraw sub-rects and report event counts below.

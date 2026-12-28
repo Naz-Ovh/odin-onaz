@@ -127,10 +127,10 @@ frame encode/decode round trip with the RFC 6455 masked "Hello" vector.
 
 ## Tests
 
-Run from `packages/onaz`:
+Run from the repository root:
 
 ```sh
-odin test net/ws -collection:onaz=. -vet -vet-style -vet-semicolon \
+odin test lib/net/ws -collection:onaz=lib -vet -vet-style -vet-semicolon \
   -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized \
   -vet-atomic-access -disallow-do -warnings-as-errors \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true

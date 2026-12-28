@@ -264,12 +264,12 @@ The HTTP state is gone and there is no `Conn_Ext`.
 ## Tests
 
 ```sh
-odin test net/ws/server -collection:onaz=. -vet -vet-style -vet-semicolon \
+odin test lib/net/ws/server -collection:onaz=lib -vet -vet-style -vet-semicolon \
   -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized \
   -vet-atomic-access -disallow-do -warnings-as-errors \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin run net/ws/server/example -collection:onaz=.
-odin run tools/bench_ws_server -collection:onaz=. -o:speed -lto:thin -min-link-libs
+odin run lib/net/ws/server/example -collection:onaz=lib
+odin run tools/bench_ws_server -collection:onaz=lib -o:speed -lto:thin -min-link-libs
 ```
 
 Covered over real loopback TCP: server↔async-client echo text and

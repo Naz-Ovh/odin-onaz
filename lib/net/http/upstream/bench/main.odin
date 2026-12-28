@@ -1,7 +1,7 @@
 // Speed and memory of onaz:net/http/upstream against the engine of onaz:net/http/server.
 //
-//   odin run net/http/upstream/bench -collection:onaz=. -o:speed            (speed)
-//   odin run net/http/upstream/bench -collection:onaz=. -o:speed -- mem     (memory)
+//   odin run lib/net/http/upstream/bench -collection:onaz=lib -o:speed            (speed)
+//   odin run lib/net/http/upstream/bench -collection:onaz=lib -o:speed -- mem     (memory)
 package main
 
 import "core:fmt"

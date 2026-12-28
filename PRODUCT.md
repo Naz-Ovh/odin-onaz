@@ -38,4 +38,4 @@ and restore the starting state without launching another application.
 
 ## Current implementation
 
-[UI core](ui/README.md) · [Theme](ui/theme/README.md) · [Tasks](task/README.md)
+[UI core](lib/ui/README.md) · [Theme](lib/ui/theme/README.md) · [Tasks](lib/task/README.md)

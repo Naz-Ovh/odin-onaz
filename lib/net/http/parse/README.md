@@ -5,7 +5,7 @@ chunked decoder. No I/O, no allocator, no global state (the only module
 state is the read-only token and hex tables). Returned strings slice into the input
 buffer and live exactly as long as that buffer does.
 
-Import it as `import "onaz:net/http/parse"` with `-collection:onaz=.`.
+Import it as `import "onaz:net/http/parse"` with `-collection:onaz=lib` (from the repository root).
 
 ## API
 
@@ -73,7 +73,7 @@ for extensions, trailers and split boundaries. Zero-allocation is verified by te
 
 See `example/main.odin` (no network needed):
 
-    odin run net/http/parse/example -collection:onaz=.
+    odin run lib/net/http/parse/example -collection:onaz=lib
 
 ```odin
 import "onaz:net/http/parse"

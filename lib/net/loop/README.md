@@ -32,7 +32,7 @@ serve :: proc() -> (err: io.Error) {
 }
 ```
 
-Run `odin run net/loop/example -collection:onaz=.` for a self-contained
+Run `odin run lib/net/loop/example -collection:onaz=lib` for a self-contained
 loopback exchange using each tier. It binds port zero and needs no external
 server, DNS, files or caller-created thread. If the OS denies TCP socket
 creation, the example announces the change and uses `echo_pair` and
@@ -415,7 +415,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 
 ## Verification
 
-Run `odin test net/loop -collection:onaz=. -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
+Run `odin test lib/net/loop -collection:onaz=lib -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 Linux tests exercise 1000 clients in a loop, bounded partial writes, FIN in
 both directions, callback closure of self and peer, stale events, refusal,
 capacity, a real timerfd tick, simulated coalesced minute ticks and cross-thread
@@ -433,7 +433,7 @@ They cannot verify TCP accept, asynchronous refusal, TCP options or a successful
 FIN exchange if shutdown is denied. Add `-define:LOOP_REQUIRE_TCP=true` to
 the test, example and benchmark commands to require TCP and fail on denial.
 
-Run `odin run tools/bench_loop -collection:onaz=. -o:speed` on Linux. The tool
+Run `odin run tools/bench_loop -collection:onaz=lib -o:speed` on Linux. The tool
 raises the soft nofile limit when needed. For idle memory it measures the
 difference between median-of-five smaps_rollup RSS readings before setup and
 with 10,000 connections held in one process. Both ends are counted. The idle
@@ -457,11 +457,11 @@ On Windows, run the same checks and then the test suite and example (the
 bench tool is Linux-only and is not run there):
 
 ```
-odin check net/loop -collection:onaz=. -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check net/loop/example -collection:onaz=. -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin test net/loop -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin run net/loop/example -collection:onaz=.
+odin check lib/net/loop -collection:onaz=lib -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check lib/net/loop/example -collection:onaz=lib -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=lib -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin test lib/net/loop -collection:onaz=lib -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin run lib/net/loop/example -collection:onaz=lib
 ```
 
 The Windows tests mirror the Linux integration tests over TCP: 1000-client
@@ -480,14 +480,14 @@ needs at least 2007 descriptors, then run the Darwin checks and tests:
 
 ```sh
 ulimit -n 4096
-odin check net/loop -collection:onaz=. -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check net/loop -collection:onaz=. -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check net/loop/example -collection:onaz=. -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check net/loop/example -collection:onaz=. -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
-odin test net/loop -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:LOOP_REQUIRE_TCP=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin run net/loop/example -collection:onaz=.
+odin check lib/net/loop -collection:onaz=lib -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check lib/net/loop -collection:onaz=lib -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check lib/net/loop/example -collection:onaz=lib -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check lib/net/loop/example -collection:onaz=lib -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=lib -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=lib -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin test lib/net/loop -collection:onaz=lib -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:LOOP_REQUIRE_TCP=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin run lib/net/loop/example -collection:onaz=lib
 ```
 
 The macOS tests mirror the Linux integration suite over TCP and AF_UNIX

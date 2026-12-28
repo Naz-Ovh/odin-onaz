@@ -48,7 +48,7 @@ main :: proc() {
 
 	// listen blocks until a loop ends; port 0 binds an ephemeral port.
 	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -271,7 +271,7 @@ main :: proc() {
 	ono.get(&app, "/products", products)
 
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -1227,68 +1227,9 @@ app with one. This is the smallest complete example:
 ```odin
 package main
 
+import "core:fmt"
 import "onaz:ono"
 
-## WebSocket routes
-
-### Chat in 15 lines
-
-`ws_room` is the easy layer. It subscribes each connection to its room topic (the URL path by
-default), replays the recent history to a new member first, and broadcasts each text message to
-every member on every loop. `no_echo` leaves the sender out, `history` keeps the last messages
-(bounded by count, by `WS_ROOM_HISTORY_MAX_BYTES`, 64 KiB per room, and by `max_history_bytes`
-for all rooms of the app).
-
-```odin
-Chat_State :: struct {
-	joined: int,
-}
-
-main :: proc() {
-	app := ono.app_init(Chat_State, Chat_State{})
-	defer ono.app_destroy(&app)
-	ono.ws_room(&app, "/chat/:room", ono.Ws_Room(Chat_State){history = 50, no_echo = true},
-		ono.Ws_Options{compress = true})
-	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 4); err != .None {
-		fmt.eprintln("cannot serve:", err)
-	}
-}
-```
-
-A browser page needs only the built-in `WebSocket`:
-
-```html
-<input id="m" autofocus><pre id="log"></pre>
-<script>
-const ws = new WebSocket("ws://" + location.host + "/chat/lobby")
-ws.onmessage = e => log.textContent += e.data + "\n"
-m.onkeydown = e => {
-  if (e.key === "Enter") { ws.send(m.value); m.value = "" }
-}
-</script>
-```
-
-### Handlers and connection state
-
-`ono.ws(&app, pattern, handlers, opts, ..middleware)` serves WebSocket connections on the same
-port and loops as the HTTP routes. The route's middleware chain runs first, as for any request;
-only when it lets the request through is the connection upgraded. Refusals are `Http_Error`
-values, so the app's error handler and hooks see them: a missing upgrade or a wrong version
-answers `426` (with `Upgrade: websocket`, and `Sec-WebSocket-Version: 13` for the version), a
-broken upgrade `400`, a refused origin `403`, and `max_connections` `503`.
-
-`Ws(State)` has the app state `app`, your `data: rawptr`, `path`, `full_path`, `pattern`,
-`request_id`, `language`, `language_index`, and the middleware data that login or auth
-middleware left: `ws_param`, `ws_param_i64`, `ws_param_u64`, `ws_value`, `ws_claims`,
-`ws_jwt_header`, `ws_jwt_payload`, `ws_jwt_verified`, `ws_session_get` and `ws_basic_user`.
-`ws_arena(ws)` returns an arena allocator that lives until the connection closes.
-`open` runs once after the handshake; `message` gets each complete message (`data` is valid
-only during the call); `close` runs once for each `open`; `drain` runs when backpressure drains.
-`ws_send` and `ws_send_binary` return `Sent`, `Full` (dropped by backpressure), `Closed` or
-`Invalid` (the data is not valid for the send, such as bad UTF-8 text or JSON that cannot be
-marshaled); `ws_close` starts the close handshake; `ws_join` and `ws_leave` manage engine topics.
-
-```odin
 App_State :: struct {
 	name: string,
 }
@@ -1302,7 +1243,7 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	ono.get(&app, "/hello", hello)
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -1342,7 +1283,7 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	ono.get(&app, "/slow", slow)
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -1386,7 +1327,7 @@ main :: proc() {
 	defer ono.app_destroy(&app)
 	ono.get_blocking(&app, "/report/:id", report)
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -1455,6 +1396,66 @@ blocking step are dropped when the time limit came first. Put response middlewar
 before the blocking step when it must also cover timeout and lost-client answers. A
 `get_blocking` route keeps all its middleware before the handler on the loop.
 
+## WebSocket routes
+
+### Chat in 15 lines
+
+`ws_room` is the easy layer. It subscribes each connection to its room topic (the URL path by
+default), replays the recent history to a new member first, and broadcasts each text message to
+every member on every loop. `no_echo` leaves the sender out, `history` keeps the last messages
+(bounded by count, by `WS_ROOM_HISTORY_MAX_BYTES`, 64 KiB per room, and by `max_history_bytes`
+for all rooms of the app).
+
+```odin
+Chat_State :: struct {
+	joined: int,
+}
+
+main :: proc() {
+	app := ono.app_init(Chat_State, Chat_State{})
+	defer ono.app_destroy(&app)
+	ono.ws_room(&app, "/chat/:room", ono.Ws_Room(Chat_State){history = 50, no_echo = true},
+		ono.Ws_Options{compress = true})
+	if err := ono.listen(&app, "127.0.0.1", 8080, loops = 4); err != .None {
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
+	}
+}
+```
+
+A browser page needs only the built-in `WebSocket`:
+
+```html
+<input id="m" autofocus><pre id="log"></pre>
+<script>
+const ws = new WebSocket("ws://" + location.host + "/chat/lobby")
+ws.onmessage = e => log.textContent += e.data + "\n"
+m.onkeydown = e => {
+  if (e.key === "Enter") { ws.send(m.value); m.value = "" }
+}
+</script>
+```
+
+### Handlers and connection state
+
+`ono.ws(&app, pattern, handlers, opts, ..middleware)` serves WebSocket connections on the same
+port and loops as the HTTP routes. The route's middleware chain runs first, as for any request;
+only when it lets the request through is the connection upgraded. Refusals are `Http_Error`
+values, so the app's error handler and hooks see them: a missing upgrade or a wrong version
+answers `426` (with `Upgrade: websocket`, and `Sec-WebSocket-Version: 13` for the version), a
+broken upgrade `400`, a refused origin `403`, and `max_connections` `503`.
+
+`Ws(State)` has the app state `app`, your `data: rawptr`, `path`, `full_path`, `pattern`,
+`request_id`, `language`, `language_index`, and the middleware data that login or auth
+middleware left: `ws_param`, `ws_param_i64`, `ws_param_u64`, `ws_value`, `ws_claims`,
+`ws_jwt_header`, `ws_jwt_payload`, `ws_jwt_verified`, `ws_session_get` and `ws_basic_user`.
+`ws_arena(ws)` returns an arena allocator that lives until the connection closes.
+`open` runs once after the handshake; `message` gets each complete message (`data` is valid
+only during the call); `close` runs once for each `open`; `drain` runs when backpressure drains.
+`ws_send` and `ws_send_binary` return `Sent`, `Full` (dropped by backpressure), `Closed` or
+`Invalid` (the data is not valid for the send, such as bad UTF-8 text or JSON that cannot be
+marshaled); `ws_close` starts the close handshake; `ws_join` and `ws_leave` manage engine topics.
+
+```odin
 Echo_Conn :: struct {
 	room: string,
 }
@@ -2020,7 +2021,7 @@ main :: proc() {
 	ono.get(&app, "/search", search)
 	ono.get(&app, "/users/:id{[0-9]+}", show_user)
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("server stopped:", err)
+		fmt.eprintln("server stopped:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2158,7 +2159,7 @@ main :: proc() {
 	ono.get(&app, "/products", products)
 
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2389,6 +2390,7 @@ reaches it there.
 package main
 
 import "core:c/libc"
+import "core:fmt"
 import "core:sync"
 import "onaz:ono"
 
@@ -2412,6 +2414,7 @@ main :: proc() {
 
 	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
 	if err != .None {
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 		return
 	}
 	libc.signal(libc.SIGINT, on_signal)  // Ctrl+C: Linux, macOS, Windows.
@@ -2476,7 +2479,7 @@ main :: proc() {
 	// A route that does not exist, a route described twice, a repeated id or an unknown
 	// security name makes listen return .Invalid; ono.app_error(&app) says why.
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2597,7 +2600,7 @@ main :: proc() {
 	users := []middleware.Basic_User{{name = "alice", password = os.get_env("ALICE_PASSWORD", context.allocator)}}
 	ono.use(&app, middleware.Basic{users = users, realm = "Members"})
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2633,7 +2636,7 @@ main :: proc() {
 	token := os.get_env("API_TOKEN", context.allocator)
 	ono.use(&app, middleware.Bearer{tokens = []string{token}, from = {header = "X-Api-Key"}})
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2682,7 +2685,7 @@ main :: proc() {
 	}
 	ono.use(&app, middleware.Jwt{keys = &keys})
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```
@@ -2744,7 +2747,7 @@ main :: proc() {
 	ono.use(&app, middleware.Session{secret = secret, store = .Memory})
 	ono.get(&app, "/login", login)
 	if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
-		fmt.eprintln("cannot serve:", err)
+		fmt.eprintln("cannot serve:", err, ono.app_error(&app))
 	}
 }
 ```

@@ -4,8 +4,8 @@ package main
 // loopback thread serves canned responses on 127.0.0.1 for the high-level
 // get/post_json/request calls and then the same request through the low-level
 // Conn/dial/send/read_head/read_body building blocks.
-// Run from the collection root:
-//   odin run net/http/example -collection:onaz=.
+// Run from the repository root:
+//   odin run lib/net/http/example -collection:onaz=lib
 
 import "core:fmt"
 import "core:net"

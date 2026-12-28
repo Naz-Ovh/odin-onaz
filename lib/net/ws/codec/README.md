@@ -139,12 +139,12 @@ if msg, ok := ev.(wc.Message); ok {
 ## Tests
 
 ```sh
-odin test net/ws/codec -collection:onaz=. -vet -vet-style -vet-semicolon \
+odin test lib/net/ws/codec -collection:onaz=lib -vet -vet-style -vet-semicolon \
   -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized \
   -vet-atomic-access -disallow-do -warnings-as-errors \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin run net/ws/codec/example -collection:onaz=.
-odin run tools/bench_ws -collection:onaz=.
+odin run lib/net/ws/codec/example -collection:onaz=lib
+odin run tools/bench_ws -collection:onaz=lib
 ```
 
 Covered: RFC 6455 section 5.7 examples (masked/unmasked Hello,
