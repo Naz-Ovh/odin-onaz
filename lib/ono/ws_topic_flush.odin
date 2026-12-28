@@ -3,6 +3,13 @@ package ono
 import "core:sync"
 import ws_server "onaz:net/ws/server"
 
+// ws_topics_flush_needed tells whether slow members or refused publications wait on this loop. The
+// Acquire load pairs with the Release store of the thread that queued a refused part.
+@(private)
+ws_topics_flush_needed :: #force_inline proc(l: ^Ws_Loop) -> bool {
+	return len(l.topic_slow) > 0 || sync.atomic_load_explicit(&l.topic_refused_dirty, .Acquire) != 0
+}
+
 // ws_topics_flush_loop retries the slow members of this loop after a loop turn. A socket can drain
 // its loop queue without an on_drain, so the post hook is the retry point; an idle loop has no slow members.
 @(private)

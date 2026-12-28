@@ -111,14 +111,13 @@ rt_slow_stop_reader :: proc(st: ^Rt_Slow_State) {
 	_ = net.set_option(st.cli.sock, .Receive_Timeout, 15 * time.Second)
 }
 
-// rt_open_tiny opens one client with a tiny receive buffer, so a stopped reader fills the path quickly.
+// rt_open_tiny opens one client that will stop reading. It keeps the small receive buffer a new socket has:
+// net.set_option(.Receive_Buffer_Size) of Odin sets the largest size on Linux, whatever the value, and the
+// kernel then drops packets and waits up to two minutes before each new try.
 rt_open_tiny :: proc(t: ^testing.T, port: int, path: string) -> (c: Rt_Cli, ok: bool) {
 	c, ok = rt_dial(t, port)
 	if !ok {
 		return c, false
-	}
-	if err := net.set_option(c.sock, .Receive_Buffer_Size, 4096); err != nil {
-		testing.expectf(t, false, "receive buffer failed: %v", err)
 	}
 	req := strings.concatenate({
 		"GET ", path, " HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",

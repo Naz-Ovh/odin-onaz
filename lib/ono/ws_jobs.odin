@@ -185,21 +185,16 @@ ws_loop_run_batch :: proc(l: ^Ws_Loop, head: ^Ws_Job) {
 	}
 }
 
-// ws_job_post runs one queued batch of one loop. Jobs posted while it runs are posted again.
+// ws_job_post runs one queued batch of one loop. Jobs posted while it runs are posted again. The queue may
+// be empty, because the post hook also works it off. Whether to post again is always decided under the
+// lock that queues jobs: a job queued since then saw post_pending set and relies on this post.
 @(private)
 ws_job_post :: proc(lp: ^loop.Loop, p: ^loop.Post) {
 	_ = lp
 	l := cast(^Ws_Loop)p.data
-	head := ws_loop_detach_one_batch(l)
-	if head == nil {
-		sync.mutex_lock(&l.mutex)
-		if l.queue_head == nil {
-			l.post_pending = false
-		}
-		sync.mutex_unlock(&l.mutex)
-		return
+	if head := ws_loop_detach_one_batch(l); head != nil {
+		ws_loop_run_batch(l, head)
 	}
-	ws_loop_run_batch(l, head)
 	sync.mutex_lock(&l.mutex)
 	if l.queue_head != nil && l.active {
 		l.post = loop.Post{run = ws_job_post, data = rawptr(l)}
@@ -232,23 +227,37 @@ ws_loop_post_hook :: proc(lp: ^loop.Loop, data: rawptr) {
 	if wl.prev_post != nil {
 		wl.prev_post(lp, data)
 	}
+	ws_loop_run_local(wl)
+	// A flush sends, a send can close a connection, and its close callback may publish: such a job has no
+	// post, and a job of another thread behind it makes none either, so it must run before the loop sleeps.
+	for ws_topics_flush_needed(wl) {
+		ws_topics_flush_loop(wl)
+		if !ws_loop_run_local(wl) {
+			break
+		}
+	}
+}
+
+// ws_loop_run_local works off the jobs that no post announced and tells whether there were any.
+@(private)
+ws_loop_run_local :: proc(wl: ^Ws_Loop) -> (ran: bool) {
 	for {
 		sync.mutex_lock(&wl.mutex)
 		more := wl.queue_head != nil && !wl.post_pending && wl.active
 		sync.mutex_unlock(&wl.mutex)
 		if !more {
-			break
+			return ran
 		}
-		head = ws_loop_detach_one_batch(wl)
+		head := ws_loop_detach_one_batch(wl)
 		if head == nil {
-			break
+			return ran
 		}
+		ran = true
 		ws_loop_run_batch(wl, head)
 		if wl.ws != nil {
 			ws_server.server_drain_pending(wl.ws)
 		}
 	}
-	ws_topics_flush_loop(wl)
 }
 
 // ws_job_run does one queued job on the loop thread.
