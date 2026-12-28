@@ -43,8 +43,8 @@ busy_task :: proc(s: ^Worker_Counts) {
 	if w := current_worker(); w != nil && w.id >= 0 && w.id < len(s.counts) {
 		_ = sync.atomic_add(&s.counts[w.id], 1)
 	}
-	started_at := time.tick_now()
-	for time.tick_since(started_at) < time.Millisecond {
+	started_at := clock_now()
+	for since_tick(started_at) < time.Millisecond {
 	}
 }
 
@@ -52,12 +52,12 @@ test_stuck_task_stealing_body :: proc(t: ^testing.T) {
 	defer stop()
 	testing.expect(t, start(Options{workers = 4}))
 	state: Stuck_State
-	started_at := time.tick_now()
+	started_at := clock_now()
 	release_task := thread(releaser, &state)
 	stuck := async(stuck_parent, &state)
 	await(stuck)
 	await(release_task)
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, elapsed < 5 * time.Second, "stuck task test took %v", elapsed)
 	testing.expect_value(t, sync.atomic_load(&state.hits), 20)
 }
@@ -139,9 +139,9 @@ test_steal_next_delay_body :: proc(t: ^testing.T) {
 	sync.atomic_store_explicit(&victim.next_seq, 1, .Seq_Cst)
 	// Seq_Cst publishes the fast-slot task before the observation starts.
 	sync.atomic_store_explicit(&victim.next, enc_ptr(&next), .Seq_Cst)
-	start := time.tick_now()
+	start := clock_now()
 	got := search(rt.main_worker, .Extra, nil, {})
-	elapsed := time.tick_since(start)
+	elapsed := since_tick(start)
 	testing.expect(t, got == &next)
 	testing.expectf(t, elapsed >= 3 * time.Microsecond, "next steal claimed after %v, want at least 3 microseconds", elapsed)
 	rt.main_worker.searching = false

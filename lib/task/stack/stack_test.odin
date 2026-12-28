@@ -57,7 +57,7 @@ test_stack_keeps_its_locals_between_switches :: proc(t: ^testing.T) {
 		testing.expect_value(t, pair.steps, i)
 	}
 	stack_release(&pool, &s)
-	testing.expect_value(t, sync.atomic_load(&pool.warm_total), 1)
+	testing.expect_value(t, tls_warm_n, 1)
 }
 
 @(private = "file")
@@ -209,11 +209,11 @@ test_released_stack_is_reused :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, nil)
 	base_a := a.base
 	stack_release(&pool, &a)
-	testing.expect_value(t, sync.atomic_load(&pool.warm_total), 1)
+	testing.expect_value(t, tls_warm_n, 1)
 	b, err2 := stack_acquire(&pool, dummy_entry)
 	testing.expect_value(t, err2, nil)
 	testing.expect_value(t, b.base, base_a)
-	testing.expect_value(t, sync.atomic_load(&pool.warm_total), 0)
+	testing.expect_value(t, tls_warm_n, 0)
 	stack_release(&pool, &b)
 }
 
@@ -232,7 +232,10 @@ test_batch_stays_warm :: proc(t: ^testing.T) {
 		for &s in stacks {
 			stack_release(&pool, &s)
 		}
-		testing.expect_value(t, sync.atomic_load(&pool.warm_total), len(stacks))
+		sync.lock(&pool.lock)
+		pool_warm := len(pool.warm)
+		sync.unlock(&pool.lock)
+		testing.expect_value(t, pool_warm + tls_warm_n, len(stacks))
 	}
 }
 
@@ -252,7 +255,11 @@ test_warm_stacks_have_a_maximum :: proc(t: ^testing.T) {
 	for i in 0 ..< n {
 		stack_release(&pool, &stacks[i])
 	}
-	testing.expect_value(t, sync.atomic_load(&pool.warm_total), MAX_WARM_STACKS)
+	pool_flush()
+	sync.lock(&pool.lock)
+	pool_warm := len(pool.warm)
+	sync.unlock(&pool.lock)
+	testing.expect_value(t, pool_warm, MAX_WARM_STACKS)
 }
 
 @(test)

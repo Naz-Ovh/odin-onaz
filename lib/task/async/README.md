@@ -83,6 +83,8 @@ main :: proc() {
 - A task inherits the caller's context, beyond its own temporary
   allocator. That context must stay usable until the task is cleaned up
   with `await` or `detach`.
+- A change of the floating-point rounding mode belongs to the thread, not to
+  the task. Set it back before the task waits.
 - A panic in a task ends the program, as in the rest of Odin.
 
 ## How it works
@@ -104,6 +106,10 @@ main :: proc() {
   result and the wake-up cannot be lost.
 - `sleep` uses a timer heap ordered by deadline. The earliest deadline is published
   at all times, and a parked worker that holds the timer role waits only until that deadline.
+  A worker taking due timers holds the timer lock for at most 64 tasks at a time.
+  It publishes the next deadline before it unlocks. If more tasks are due, or if it
+  queued tasks on its own ring, it wakes one helper. The helper can take the next
+  portion at once, so due tasks do not wait behind one busy worker.
 - A worker that finds no work searches briefly for work to steal, then
   parks. Before it waits, it announces itself parked and scans every
   source once more. A waker claims that announcement with one atomic
@@ -114,6 +120,22 @@ main :: proc() {
 - Workers count the tasks they start and end, and plain threads use shared
   counts. `stop` sets the stopping flag and drains on the starting thread until
   the counts match, then joins the workers and frees the pools and the runtime memory.
+- All clock reads in this package use one clock. On Linux it comes from libc,
+  so reading it does not enter the kernel. Other systems use the standard
+  library clock. `sleep` decides at sleep time whether the coming wait is
+  longer than `shrink_after`, so the worker needs no second clock read.
 - A sleeping task that waits longer than `shrink_after` may give back most
   of its stack pages. The used bytes are restored before the task runs
   again. Waits in `await` are not shrunk, because their length is not known.
+  A worker does not shrink one stack at a time. It collects up to 32 sleeping
+  stacks and shrinks them together. It flushes the batch when the batch is
+  full, before it searches for work, before it parks, and before it leaves
+  its loop. A sleeping task can wake while a flush is running. The header
+  slot decides who owns the stack. One side wins the slot. The loser either
+  leaves the stack alone, or waits until the flush marks the header done.
+  A worker stuck in a task with a half full batch therefore holds memory,
+  but its sleeping tasks still wake on time on other workers.
+- A worker that finds no work parks for at most 100 ms the first time. If
+  that park ends with no work, it gives its unused stacks to the pool and
+  the pool's idle memory to the system, then parks without a time limit. It waits there until work or a
+  timer wakes it. An idle runtime has no repeated wake-ups.

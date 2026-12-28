@@ -16,14 +16,14 @@ test_hundred_thousand_sleeping_tasks_body :: proc(t: ^testing.T) {
 	hits: int
 	handles := make([dynamic]Task(None), context.allocator)
 	defer delete(handles)
-	started_at := time.tick_now()
+	started_at := clock_now()
 	for _ in 0 ..< 100_000 {
 		_ = append(&handles, async(sleep_hit_100, &hits))
 	}
 	for h in handles {
 		await(h)
 	}
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expect_value(t, sync.atomic_load(&hits), 100_000)
 	testing.expectf(t, elapsed < 2 * time.Second, "100,000 sleeping tasks took %v, want less than 2s", elapsed)
 }
@@ -77,10 +77,10 @@ test_random_work_body :: proc(t: ^testing.T) {
 	testing.expect(t, start(Options{workers = 4}))
 	handles := make([dynamic]Task(int), context.allocator)
 	defer delete(handles)
-	started_at := time.tick_now()
+	started_at := clock_now()
 	base: u64
 	done := 0
-	for time.tick_since(started_at) < 2 * time.Second {
+	for since_tick(started_at) < 2 * time.Second {
 		clear(&handles)
 		for i in 0 ..< 32 {
 			testing.expect(t, reserve(&handles, len(handles) + 1) == nil)
@@ -93,7 +93,7 @@ test_random_work_body :: proc(t: ^testing.T) {
 		base += 32
 		done += 32
 	}
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, elapsed >= 2 * time.Second && elapsed < 5 * time.Second, "random work ran for %v, want about 2 seconds", elapsed)
 	testing.expect(t, done > 0)
 }

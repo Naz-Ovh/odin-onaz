@@ -113,14 +113,14 @@ insert_timer :: proc(h: ^Header, deadline: time.Tick) -> bool {
 	return true
 }
 
-// pop_due_timers returns the first due task and queues the other due tasks on this worker's ring.
+// pop_due_timers returns the first due task in a portion of at most 64 and queues the rest of that portion.
 pop_due_timers :: proc(w: ^Worker) -> ^Header {
 	// Seq_Cst earliest load keeps the timer lock out of turns with no deadlines.
 	bound := sync.atomic_load_explicit(&rt.earliest, .Seq_Cst)
 	if bound == 0 {
 		return nil
 	}
-	now := tick_ns(time.tick_now())
+	now := tick_ns(clock_now())
 	if now < bound {
 		return nil
 	}
@@ -138,26 +138,31 @@ pop_due_timers :: proc(w: ^Worker) -> ^Header {
 		return nil
 	}
 	first: ^Header
-	more := false
-	for len(rt.timer_heap) > 0 && tick_ns(rt.timer_heap[0].deadline) <= now {
+	queued := false
+	more_due := false
+	popped := 0
+	for popped < 64 && len(rt.timer_heap) > 0 && tick_ns(rt.timer_heap[0].deadline) <= now {
 		entry := pop_timer_root_locked()
+		popped += 1
 		if first == nil {
 			first = entry.task
 		} else {
 			// Due tasks beyond the first wait at the back of this worker's ring.
 			_ = ring_push_owner(w, entry.task)
-			more = true
+			queued = true
 		}
 	}
 	if len(rt.timer_heap) > 0 {
+		next_deadline := tick_ns(rt.timer_heap[0].deadline)
 		// Seq_Cst earliest store publishes the next deadline before the lock is released.
-		sync.atomic_store_explicit(&rt.earliest, tick_ns(rt.timer_heap[0].deadline), .Seq_Cst)
+		sync.atomic_store_explicit(&rt.earliest, next_deadline, .Seq_Cst)
+		more_due = next_deadline <= now
 	} else {
 		// Seq_Cst earliest store with zero says no deadline is set.
 		sync.atomic_store_explicit(&rt.earliest, 0, .Seq_Cst)
 	}
 	sync.mutex_unlock(&rt.timer_lock)
-	if more {
+	if more_due || queued {
 		// Seq_Cst fence orders the ring pushes before the idle count is read.
 		sync.atomic_thread_fence(.Seq_Cst)
 		wake_check()

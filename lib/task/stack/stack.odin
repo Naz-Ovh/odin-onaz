@@ -15,32 +15,42 @@ Error :: enum {
 Stack :: struct {
 	sp:    rawptr,
 	base:  [^]u8, // Lowest address, a page that is never accessible.
-	size:  int, // Whole range in bytes, guard page included. A multiple of the page size.
 	saved: []u8, // The used bytes while the stack is shrunk.
+	size:  i32, // Whole range in bytes, guard page included. A multiple of the page size.
+	slab:  i32, // Index of this stack's slab in Pool.slabs.
+}
+
+// Drop_Range is one range for backend_drop_many. done counts dropped bytes from addr; -1 means a failed vectored call may have dropped a prefix.
+Drop_Range :: struct {
+	addr: uintptr,
+	size: int,
+	done: int,
 }
 
 // Pool keeps finished stacks for reuse. All procedures on it may be called from any thread.
 Pool :: struct {
-	free:       [dynamic]Stack, // Warm stacks not in a thread cache. Guarded by lock.
+	warm:       [dynamic]Stack, // Warm stacks not in a thread cache. Guarded by lock.
+	cold:       [dynamic]Stack, // Cold stacks (pages given back) not in a thread cache. Always has room for every stack, so none is lost when memory is full. Guarded by lock.
+	stacks:     int, // Stacks in all slabs. Guarded by lock.
+	slabs:      [dynamic]Slab, // Indices never move. The entry of a trimmed slab waits in the free_slab list for the next slab. Guarded by lock.
+	free_slab:  i32, // 1 + index of the first empty entry in slabs, 0 when there is none. Guarded by lock.
 	lock:       sync.Mutex,
 	stack_size: int, // Bytes per stack, guard page included.
 	page_size:  int,
 	allocator:  runtime.Allocator,
-	warm_total: int, // Atomic: stacks in free plus all thread caches. Never above MAX_WARM_STACKS.
 	dead:       bool, // Guarded by lock. Set by pool_destroy.
 }
 
 DEFAULT_STACK_SIZE :: 256 * 1024
-MAX_WARM_STACKS :: 1024 // Warm stacks kept for reuse, in total over all threads.
-LOCAL_WARM_STACKS :: 8 // Warm stacks in one thread cache.
+MAX_WARM_STACKS :: 1024 // Warm stacks in the pool list; thread caches come on top.
+LOCAL_WARM_STACKS :: 64 // Warm stacks in one thread cache.
+CACHE_REFILL_STACKS :: 32 // Stacks moved between a thread cache and the pool list at once.
+DROP_BATCH_STACKS :: 32 // Stacks dropped with one vectored call by one thread.
+SLAB_STACKS :: 64 // Stacks mapped in one slab.
 KEEP_ON_RELEASE :: 32 * 1024 // Top bytes kept resident when a deep stack is released.
 
-@(private, thread_local)
-tls_owner: ^Pool
-@(private, thread_local)
-tls_cache: [LOCAL_WARM_STACKS]Stack
-@(private, thread_local)
-tls_count: int
+@(private)
+force_single_drop: i32 // Atomic: nonzero forces single drops in backend_drop_many (tests).
 
 @(private)
 cleaner_once: sync.Once
@@ -63,15 +73,17 @@ pool_init :: proc(p: ^Pool, stack_size := DEFAULT_STACK_SIZE, allocator := conte
 	if total < 2 * page {
 		total = 2 * page
 	}
-	if total < stack_size {
+	if total < stack_size || total > int(max(i32)) {
 		return .Out_Of_Memory
 	}
 	p^ = {stack_size = total, page_size = page, allocator = allocator}
-	p.free.allocator = allocator
+	p.warm.allocator = allocator
+	p.cold.allocator = allocator
+	p.slabs.allocator = allocator
 	return nil
 }
 
-// pool_destroy requires all stacks released and every other thread flushed or ended through Odin's thread API.
+// pool_destroy requires all stacks released and every other thread flushed or ended through Odin's thread API; it unmaps every slab.
 pool_destroy :: proc(p: ^Pool) {
 	if p == nil {
 		return
@@ -79,15 +91,28 @@ pool_destroy :: proc(p: ^Pool) {
 	if tls_owner == p {
 		local_flush()
 	}
+	stack_size := p.stack_size
 	sync.lock(&p.lock)
-	p.dead = true
-	free_list := p.free
-	p.free = {}
-	sync.unlock(&p.lock)
-	for &s in free_list {
-		backend_unmap(s.base, s.size)
+	if p.dead {
+		sync.unlock(&p.lock)
+		return
 	}
-	delete(free_list)
+	p.dead = true
+	slabs := p.slabs
+	warm := p.warm
+	cold := p.cold
+	p.slabs = {}
+	p.warm = {}
+	p.cold = {}
+	sync.unlock(&p.lock)
+	for slab in slabs {
+		if slab.base != nil && slab.count > 0 {
+			backend_unmap(slab.base, int(slab.count) * stack_size)
+		}
+	}
+	delete(slabs)
+	delete(warm)
+	delete(cold)
 	p^ = {}
 }
 
@@ -102,12 +127,16 @@ stack_acquire :: proc(p: ^Pool, entry: proc "c" ()) -> (s: Stack, err: Error) {
 	if p == nil || p.page_size <= 0 {
 		return {}, .Unsupported
 	}
-	taken, warm := warm_take(p)
-	s = taken
-	if !warm {
-		s.base = backend_map(p.page_size, p.stack_size) or_return
-		s.size = p.stack_size
+	taken, is_cold, ok := cache_take(p)
+	if !ok {
+		taken = slab_acquire_first(p) or_return
+		is_cold = true
 	}
+	if is_cold && !backend_commit(stack_usable_start(p, &taken), int(taken.size) - p.page_size) {
+		cold_put(p, taken)
+		return {}, .Out_Of_Memory
+	}
+	s = taken
 	s.saved = nil
 	s.sp = first_frame(stack_top(&s), entry, s.base, p.page_size)
 	return s, nil
@@ -124,8 +153,9 @@ stack_release :: proc(p: ^Pool, s: ^Stack) {
 	if s.saved != nil {
 		delete(s.saved, p.allocator)
 		s.saved = nil
-		if !backend_commit(uintptr(s.base) + uintptr(p.page_size), s.size - p.page_size) {
-			backend_unmap(s.base, s.size)
+		if !backend_commit(stack_usable_start(p, s), int(s.size) - p.page_size) {
+			// The shrink already gave the pages back, so the stack joins the cold stacks.
+			cold_put(p, s^)
 			s^ = {}
 			return
 		}
@@ -140,10 +170,53 @@ stack_top :: proc "contextless" (s: ^Stack) -> uintptr {
 	return uintptr(s.base) + uintptr(s.size)
 }
 
+// stack_usable_start is the first usable address, just above the guard page.
+stack_usable_start :: proc "contextless" (p: ^Pool, s: ^Stack) -> uintptr {
+	return uintptr(s.base) + uintptr(p.page_size)
+}
+
 // copy_stack_bytes copies used stack bytes. ASan stays off: the bytes live in mapped stack pages, with red zones between frames, not in ASan allocations.
 @(private = "file", no_sanitize_address)
 copy_stack_bytes :: proc(dst, src: []u8) {
 	copy(dst, src)
+}
+
+// Shrink_Pending is one copied stack waiting for its pages to be given back.
+Shrink_Pending :: struct {
+	s:     ^Stack,
+	saved: []u8,
+	addr:  uintptr,
+	size:  int,
+}
+
+// shrink_prepare copies the used bytes of a stopped stack without touching s.saved yet.
+shrink_prepare :: proc(p: ^Pool, s: ^Stack) -> (saved: []u8, addr: uintptr, size: int, err: Error) {
+	if s.saved != nil {
+		return nil, 0, 0, .Not_Shrunk
+	}
+	top := stack_top(s)
+	sp := uintptr(s.sp)
+	usable_start := stack_usable_start(p, s)
+	if sp < usable_start || sp > top {
+		return nil, 0, 0, .Unsupported
+	}
+	used := int(top - sp)
+	usable := int(s.size) - p.page_size
+	if align_up_int(used, p.page_size) >= usable {
+		return nil, 0, 0, .Not_Shrunk
+	}
+	block, aerr := make([]u8, used, p.allocator)
+	if aerr != nil {
+		return nil, 0, 0, .Out_Of_Memory
+	}
+	copy_stack_bytes(block, ([^]u8)(s.sp)[:used])
+	return block, usable_start, usable, nil
+}
+
+// shrink_restore_dropped writes copied bytes back over pages a failed drop may have taken, then frees the copy.
+shrink_restore_dropped :: proc(p: ^Pool, pending: Shrink_Pending) {
+	copy_stack_bytes(([^]u8)(pending.s.sp)[:len(pending.saved)], pending.saved)
+	delete(pending.saved, p.allocator)
 }
 
 // stack_shrink keeps only the used bytes of a stopped stack and gives its pages back to the system.
@@ -152,31 +225,90 @@ stack_shrink :: proc(p: ^Pool, s: ^Stack) -> Error {
 	if p == nil || s == nil || s.base == nil {
 		return .Unsupported
 	}
-	if s.saved != nil {
-		return .Not_Shrunk
+	saved, addr, size, err := shrink_prepare(p, s)
+	if err != nil {
+		return err
 	}
-	top := stack_top(s)
-	sp := uintptr(s.sp)
-	usable_start := uintptr(s.base) + uintptr(p.page_size)
-	if sp < usable_start || sp > top {
-		return .Unsupported
-	}
-	used := int(top - sp)
-	usable := s.size - p.page_size
-	if align_up_int(used, p.page_size) >= usable {
-		return .Not_Shrunk
-	}
-	saved, aerr := make([]u8, used, p.allocator)
-	if aerr != nil {
-		return .Out_Of_Memory
-	}
-	copy_stack_bytes(saved, ([^]u8)(s.sp)[:used])
-	if !backend_drop(usable_start, usable) {
+	if !backend_drop(addr, size) {
 		delete(saved, p.allocator)
 		return .Out_Of_Memory
 	}
 	s.saved = saved
 	return nil
+}
+
+// stack_shrink_many shrinks every shrinkable stopped stack in stacks, dropping their pages in batches of 64.
+stack_shrink_many :: proc(p: ^Pool, stacks: []^Stack) {
+	if p == nil || len(stacks) == 0 {
+		return
+	}
+	pending: [dynamic]Shrink_Pending
+	pending.allocator = p.allocator
+	if rerr := reserve(&pending, len(stacks)); rerr != nil {
+		for ptr in stacks {
+			if ptr != nil {
+				_ = stack_shrink(p, ptr)
+			}
+		}
+		return
+	}
+	pending_failed := false
+	for ptr in stacks {
+		if ptr == nil || ptr.base == nil {
+			continue
+		}
+		saved, addr, size, err := shrink_prepare(p, ptr)
+		if err != nil {
+			continue // Already saved, too full, or no memory for the copy: the stack stays as it is.
+		}
+		_, aerr := append(&pending, Shrink_Pending{s = ptr, saved = saved, addr = addr, size = size})
+		if aerr != nil {
+			pending_failed = true
+			delete(saved, p.allocator)
+		}
+	}
+	if pending_failed {
+		for item in pending {
+			delete(item.saved, p.allocator)
+		}
+		delete(pending)
+		for ptr in stacks {
+			if ptr != nil {
+				_ = stack_shrink(p, ptr)
+			}
+		}
+		return
+	}
+	for base := 0; base < len(pending); base += SLAB_STACKS {
+		end := min(base + SLAB_STACKS, len(pending))
+		ranges: [SLAB_STACKS]Drop_Range
+		for item, i in pending[base:end] {
+			ranges[i] = {addr = item.addr, size = item.size}
+		}
+		backend_drop_many(ranges[:end - base])
+		for item, i in pending[base:end] {
+			done := ranges[i].done
+			if done < item.size {
+				if done >= 0 {
+					if backend_drop(item.addr + uintptr(done), item.size - done) {
+						done = item.size
+					}
+				} else if backend_drop(item.addr, item.size) {
+					done = item.size
+				}
+			}
+			if done >= item.size {
+				item.s.saved = item.saved
+			} else {
+				if done != 0 {
+					shrink_restore_dropped(p, item)
+				} else {
+					delete(item.saved, p.allocator)
+				}
+			}
+		}
+	}
+	delete(pending)
 }
 
 // stack_restore puts the used bytes back to the same addresses. It must run before the next switch to s.
@@ -188,8 +320,7 @@ stack_restore :: proc(p: ^Pool, s: ^Stack) -> Error {
 	if s.saved == nil {
 		return nil
 	}
-	usable_start := uintptr(s.base) + uintptr(p.page_size)
-	if !backend_commit(usable_start, s.size - p.page_size) {
+	if !backend_commit(stack_usable_start(p, s), int(s.size) - p.page_size) {
 		return .Out_Of_Memory
 	}
 	copy_stack_bytes(([^]u8)(s.sp)[:len(s.saved)], s.saved)
@@ -208,116 +339,28 @@ flush_tls_at_thread_exit :: proc() {
 	local_flush()
 }
 
-// local_flush moves this thread's cached stacks to the global list of their pool, or unmaps them if the pool is dead.
-local_flush :: proc() {
-	owner := tls_owner
-	n := tls_count
-	if owner == nil || n == 0 {
-		tls_owner = nil
-		tls_count = 0
-		return
-	}
-	tls_owner = nil
-	tls_count = 0
-	failed: [LOCAL_WARM_STACKS]Stack
-	failed_n := 0
-	sync.lock(&owner.lock)
-	for i in 0 ..< n {
-		if owner.dead {
-			failed[failed_n] = tls_cache[i]
-			failed_n += 1
-		} else {
-			_, aerr := append(&owner.free, tls_cache[i])
-			if aerr != nil {
-				failed[failed_n] = tls_cache[i]
-				failed_n += 1
-			}
-		}
-		tls_cache[i] = {}
-	}
-	sync.unlock(&owner.lock)
-	unmap_many(owner, failed[:failed_n])
-}
-
-// local_refill takes up to LOCAL_WARM_STACKS stacks from the global list into this thread cache.
-local_refill :: proc(p: ^Pool) -> bool {
-	sync.lock(&p.lock)
-	for tls_count < LOCAL_WARM_STACKS && len(p.free) > 0 {
-		tls_cache[tls_count] = pop(&p.free)
-		tls_count += 1
-	}
-	sync.unlock(&p.lock)
-	return tls_count > 0
-}
-
-// warm_take pops one warm stack for p, from this thread cache or by refilling it from the global list.
-warm_take :: proc(p: ^Pool) -> (s: Stack, ok: bool) {
-	if tls_owner == p && tls_count > 0 {
-		tls_count -= 1
-		s = tls_cache[tls_count]
-		tls_cache[tls_count] = {}
-		// Seq-cst: pairs with the reservation in warm_put, so warm_total counts every warm stack once.
-		sync.atomic_add(&p.warm_total, -1)
-		return s, true
-	}
-	if tls_owner != nil && tls_owner != p {
-		local_flush()
-	}
-	tls_owner = p
-	if !local_refill(p) {
-		return {}, false
-	}
-	tls_count -= 1
-	s = tls_cache[tls_count]
-	tls_cache[tls_count] = {}
-	sync.atomic_add(&p.warm_total, -1)
-	return s, true
-}
-
-// warm_put keeps s for reuse in this thread cache, a flush to the global list, or unmaps it past the warm maximum.
-warm_put :: proc(p: ^Pool, s: Stack) {
-	// Seq-cst reservation: the old value decides, so at most MAX_WARM_STACKS stacks are ever stored.
-	if sync.atomic_add(&p.warm_total, 1) >= MAX_WARM_STACKS {
-		sync.atomic_add(&p.warm_total, -1)
-		backend_unmap(s.base, s.size)
-		return
-	}
-	if tls_owner != nil && tls_owner != p {
-		local_flush()
-	}
-	tls_owner = p
-	if tls_count >= LOCAL_WARM_STACKS {
-		local_flush()
-		tls_owner = p
-	}
-	tls_cache[tls_count] = s
-	tls_count += 1
-}
-
-// unmap_many gives stacks back and drops their warm reservations.
-unmap_many :: proc(p: ^Pool, stacks: []Stack) {
-	for &s in stacks {
-		backend_unmap(s.base, s.size)
-		sync.atomic_add(&p.warm_total, -1)
-	}
-}
-
-// trim_deep gives the pages below the top KEEP_ON_RELEASE bytes of a deep stack back.
+// trim_deep gives the pages below the top KEEP_ON_RELEASE bytes back when the task ended deep. A task that came back from deeper calls is not seen here; pool_trim gives those pages back.
 trim_deep :: proc(p: ^Pool, s: ^Stack) {
 	top := stack_top(s)
 	sp := uintptr(s.sp)
-	if sp <= uintptr(s.base) || sp >= top {
+	if sp <= stack_usable_start(p, s) || sp >= top || int(top - sp) <= KEEP_ON_RELEASE + p.page_size {
 		return
 	}
-	if int(top - sp) <= KEEP_ON_RELEASE + p.page_size {
-		return
-	}
-	drop_start := int(uintptr(s.base)) + p.page_size
-	drop_end := align_down_int(int(top) - KEEP_ON_RELEASE, p.page_size)
-	if drop_end > drop_start {
+	r := deep_range(p, s)
+	if r.size > 0 {
 		// Best effort: if the call fails, the pages simply stay mapped.
-		_ = backend_drop(uintptr(drop_start), drop_end - drop_start)
+		_ = backend_discard(r.addr, r.size)
 	}
+}
+
+// deep_range is the part of a stack below the top KEEP_ON_RELEASE bytes; its size is 0 when the stack is too small for one.
+deep_range :: proc(p: ^Pool, s: ^Stack) -> Drop_Range {
+	start := stack_usable_start(p, s)
+	end := uintptr(align_down_int(int(stack_top(s)) - KEEP_ON_RELEASE, p.page_size))
+	if end <= start {
+		return {addr = start}
+	}
+	return {addr = start, size = int(end - start)}
 }
 
 // align_up_int rounds v up to a multiple of a, which must be a power of two.

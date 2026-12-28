@@ -118,8 +118,8 @@ ring_spill_half :: proc(w: ^Worker, h: ^Header) {
 // ring_pop claims the oldest ring task for any caller, or returns nil when empty.
 ring_pop :: proc(w: ^Worker) -> ^Header {
 	for {
-		// Relaxed head load reads the oldest slot index.
-		head := sync.atomic_load_explicit(&w.head, .Relaxed)
+		// Acquire head load comes before the tail load, so tail is never older than head.
+		head := sync.atomic_load_explicit(&w.head, .Acquire)
 		// Acquire tail load pairs with the owner's Release tail store.
 		tail := sync.atomic_load_explicit(&w.tail, .Acquire)
 		if tail <= head {
@@ -144,8 +144,8 @@ steal_half :: proc(thief: ^Worker, victim: ^Worker) -> ^Header {
 	}
 	slots: [128]uintptr
 	for _ in 0 ..< 8 {
-		// Relaxed head load reads the victim's oldest slot index.
-		head := sync.atomic_load_explicit(&victim.head, .Relaxed)
+		// Acquire head load comes before the tail load and pairs with the claims, so tail is never older than head.
+		head := sync.atomic_load_explicit(&victim.head, .Acquire)
 		// Acquire tail load pairs with the victim owner's Release tail store.
 		tail := sync.atomic_load_explicit(&victim.tail, .Acquire)
 		n := tail - head

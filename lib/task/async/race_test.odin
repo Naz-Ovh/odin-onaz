@@ -47,14 +47,14 @@ test_race_await_end_body :: proc(t: ^testing.T) {
 	handles := make([dynamic]Task(None), context.allocator)
 	defer delete(handles)
 	iters := RACE_N / 8
-	started_at := time.tick_now()
+	started_at := clock_now()
 	for k in 0 ..< 8 {
 		_ = append(&handles, thread(race_plain_loop, iters, k * iters, &bad))
 	}
 	for h in handles {
 		await(h)
 	}
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, elapsed < 15 * time.Second, "await race of %d tasks took %v", RACE_N, elapsed)
 	testing.expect_value(t, sync.atomic_load(&bad), 0)
 }
@@ -71,7 +71,7 @@ test_race_detach_end_body :: proc(t: ^testing.T) {
 	handles := make([dynamic]Task(None), context.allocator)
 	defer delete(handles)
 	iters := RACE_N / 8
-	started_at := time.tick_now()
+	started_at := clock_now()
 	for _ in 0 ..< 8 {
 		_ = append(&handles, thread(race_detach_loop, iters, &hits))
 	}
@@ -79,7 +79,7 @@ test_race_detach_end_body :: proc(t: ^testing.T) {
 		await(h)
 	}
 	stop()
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, elapsed < 15 * time.Second, "detach race of %d tasks took %v", RACE_N, elapsed)
 	testing.expect_value(t, sync.atomic_load(&hits), RACE_N)
 }

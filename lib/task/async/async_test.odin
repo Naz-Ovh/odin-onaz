@@ -192,8 +192,8 @@ yield_hit :: proc(p: ^int) {
 
 @(private = "file")
 busy_hit :: proc(p: ^int) {
-	start := time.tick_now()
-	for time.tick_since(start) < 20 * time.Millisecond {
+	start := clock_now()
+	for since_tick(start) < 20 * time.Millisecond {
 		_ = sync.atomic_add(p, 0)
 	}
 	_ = sync.atomic_add(p, 1)
@@ -421,8 +421,8 @@ test_blocked_thread_tasks_do_not_stop_others_body :: proc(t: ^testing.T) {
 	for _ in 0 ..< 8 {
 		_ = append(&handles, thread(blocked_task, &state))
 	}
-	started_at := time.tick_now()
-	for sync.atomic_load(&state.started) < 8 && time.tick_since(started_at) < 2 * time.Second {
+	started_at := clock_now()
+	for sync.atomic_load(&state.started) < 8 && since_tick(started_at) < 2 * time.Second {
 		time.sleep(time.Millisecond)
 	}
 	testing.expect_value(t, sync.atomic_load(&state.started), 8)
@@ -438,9 +438,9 @@ test_blocked_thread_tasks_do_not_stop_others_body :: proc(t: ^testing.T) {
 
 test_sleep_and_yield_on_plain_threads_body :: proc(t: ^testing.T) {
 	defer stop()
-	started_at := time.tick_now()
+	started_at := clock_now()
 	sleep(5 * time.Millisecond)
-	testing.expectf(t, time.tick_since(started_at) >= 4 * time.Millisecond, "plain sleep took %v, want at least 4ms", time.tick_since(started_at))
+	testing.expectf(t, since_tick(started_at) >= 4 * time.Millisecond, "plain sleep took %v, want at least 4ms", since_tick(started_at))
 	yield()
 	testing.expect_value(t, await(thread(sleep_id, 5 * time.Millisecond, 9)), 9)
 }
@@ -484,8 +484,8 @@ test_runs_meanwhile_body :: proc(t: ^testing.T) {
 	testing.expect(t, start(Options{workers = 2}))
 	flag: int
 	a := async(meanwhile_task, &flag)
-	started_at := time.tick_now()
-	for sync.atomic_load(&flag) == 0 && time.tick_since(started_at) < 2 * time.Second {
+	started_at := clock_now()
+	for sync.atomic_load(&flag) == 0 && since_tick(started_at) < 2 * time.Second {
 		sync.cpu_relax()
 	}
 	testing.expectf(t, sync.atomic_load(&flag) == 1, "async task did not run while the spawner was busy")
@@ -527,9 +527,9 @@ test_stop_with_sleeping_tasks_body :: proc(t: ^testing.T) {
 	for _ in 0 ..< 5 {
 		detach(async(sleep_hit, 80 * time.Millisecond, &hits))
 	}
-	started_at := time.tick_now()
+	started_at := clock_now()
 	stop()
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, sync.atomic_load(&hits) == 5, "stop returned with %d of 5 sleeping tasks done", sync.atomic_load(&hits))
 	testing.expectf(t, elapsed >= 70 * time.Millisecond && elapsed < 2 * time.Second, "stop with sleepers took %v", elapsed)
 }

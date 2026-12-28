@@ -101,11 +101,12 @@ start :: proc(options := Options{}) -> bool {
 	if options.workers < 0 || options.max_threads < 0 || options.stack_size < 0 {
 		return false
 	}
-	sync.mutex_lock(&rt.lifecycle_lock)
+	sync.mutex_lock(&lifecycle_lock)
 	// Seq_Cst state load pairs with Seq_Cst state stores in start and stop.
-	if sync.atomic_load_explicit(&rt.state, .Seq_Cst) != STATE_STOPPED {
-		sync.mutex_unlock(&rt.lifecycle_lock)
-		return true
+	if state := sync.atomic_load_explicit(&rt.state, .Seq_Cst); state != STATE_STOPPED {
+		sync.mutex_unlock(&lifecycle_lock)
+		// While stop frees the runtime there is nothing to use.
+		return state == STATE_RUNNING
 	}
 	alloc := context.allocator
 	parts := Runtime_Parts{allocator = alloc}
@@ -114,7 +115,7 @@ start :: proc(options := Options{}) -> bool {
 		max_workers = max(2, os.get_processor_core_count())
 	}
 	if max_workers > 1024 {
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	shrink_after := options.shrink_after
@@ -125,14 +126,14 @@ start :: proc(options := Options{}) -> bool {
 	raw_bytes, aerr := mem.alloc_bytes(stride * max_workers, 128, alloc)
 	if aerr != nil {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	parts.workers_raw = rawptr(raw_data(raw_bytes))
 	workers_bytes, werr := mem.alloc_bytes(size_of(^Worker) * max_workers, align_of(^Worker), alloc)
 	if werr != nil {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	parts.workers = rawptr(raw_data(workers_bytes))
@@ -145,34 +146,34 @@ start :: proc(options := Options{}) -> bool {
 	handles_bytes, herr := mem.alloc_bytes(size_of(^thr.Thread) * max_workers, align_of(^thr.Thread), alloc)
 	if herr != nil {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	parts.handles = rawptr(raw_data(handles_bytes))
 	handles := (cast([^]^thr.Thread)raw_data(handles_bytes))[:max_workers]
 	heap := make([dynamic]Timer_Entry, alloc)
-	parts.timer_heap = heap
-	parts.heap_ready = true
 	if e := reserve(&heap, 1024); e != nil {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
+	parts.timer_heap = heap
+	parts.heap_ready = true
 	// Zero means the default. Below 16 KB not even a formatted print fits.
 	stack_size := tstack.DEFAULT_STACK_SIZE if options.stack_size == 0 else max(options.stack_size, 16 * 1024)
 	if e := tstack.pool_init(&rt.stacks, stack_size, alloc); e != .None {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	parts.stacks_ready = true
 	if e := workpool.pool_init(&rt.pool, workpool.Options{max_threads = options.max_threads}, alloc); e != .None {
 		free_runtime_parts(parts, nil)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	publish_runtime(alloc, max_workers, shrink_after, workers, raw_bytes, handles, heap)
-	sync.mutex_unlock(&rt.lifecycle_lock)
+	sync.mutex_unlock(&lifecycle_lock)
 	return true
 }
 
@@ -197,12 +198,12 @@ stop :: proc() {
 	sync.atomic_store_explicit(&rt.stopping, 1, .Seq_Cst)
 	w := rt.main_worker
 	worker_loop(w, .Extra, nil, {})
-	sync.mutex_lock(&rt.lifecycle_lock)
+	sync.mutex_lock(&lifecycle_lock)
 	// Seq_Cst state store blocks new worker creation while teardown reads the handle table.
 	sync.atomic_store_explicit(&rt.state, STATE_TEARDOWN, .Seq_Cst)
 	// Seq_Cst live load under the lock reads the creation count create_extra_worker publishes.
 	live := sync.atomic_load_explicit(&rt.live_workers, .Seq_Cst)
-	sync.mutex_unlock(&rt.lifecycle_lock)
+	sync.mutex_unlock(&lifecycle_lock)
 	// Teardown state blocks new workers, so the tables stay as they are with the lock released. No copy is needed.
 	for i in 1 ..< int(live) {
 		unpark(rt.workers[i])
@@ -229,5 +230,8 @@ stop :: proc() {
 	set_current_worker(nil)
 	set_current_task(nil)
 	set_current_resume_to(nil)
+	// A start on another thread sees either the teardown state or the empty runtime.
+	sync.mutex_lock(&lifecycle_lock)
 	rt = {}
+	sync.mutex_unlock(&lifecycle_lock)
 }

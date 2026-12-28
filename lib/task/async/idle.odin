@@ -4,6 +4,14 @@ import "core:sync"
 import thr "core:thread"
 import "core:time"
 
+import tstack "onaz:task/stack"
+
+// IDLE_WARM_STACKS is how many stacks keep their memory while workers are idle.
+IDLE_WARM_STACKS :: 64
+
+// SEARCH_PAUSE is the time between two looks of a searching worker. Looking more often slows the busy workers down.
+SEARCH_PAUSE :: 2 * time.Microsecond
+
 // Search_Spot remembers one fast slot a searcher is watching for stability.
 Search_Spot :: struct {
 	victim: int,
@@ -81,15 +89,15 @@ wake_one :: proc() {
 
 // create_extra_worker claims a fresh worker slot and starts its thread. The caller holds the searching claim.
 create_extra_worker :: proc() -> bool {
-	sync.mutex_lock(&rt.lifecycle_lock)
+	sync.mutex_lock(&lifecycle_lock)
 	// Seq_Cst stopping load under the lock pairs with the store in stop.
 	if sync.atomic_load_explicit(&rt.stopping, .Seq_Cst) != 0 {
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	// Seq_Cst state load under the lock pairs with the teardown store in stop.
 	if sync.atomic_load_explicit(&rt.state, .Seq_Cst) != STATE_RUNNING {
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	// Seq_Cst next_slot claim reserves one worker id for this creation.
@@ -97,7 +105,7 @@ create_extra_worker :: proc() -> bool {
 	if id < 0 || int(id) >= rt.max_workers {
 		// Seq_Cst next_slot rollback pairs with the claim above.
 		sync.atomic_add_explicit(&rt.next_slot, -1, .Seq_Cst)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	claimed_free := false
@@ -116,7 +124,7 @@ create_extra_worker :: proc() -> bool {
 	if !claimed_free {
 		// Seq_Cst next_slot rollback pairs with the claim above.
 		sync.atomic_add_explicit(&rt.next_slot, -1, .Seq_Cst)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	// Seq_Cst live_workers increment publishes the slot before its thread starts.
@@ -134,13 +142,13 @@ create_extra_worker :: proc() -> bool {
 		sync.atomic_add_explicit(&rt.free_slots, 1, .Seq_Cst)
 		// Seq_Cst next_slot rollback pairs with the claim above.
 		sync.atomic_add_explicit(&rt.next_slot, -1, .Seq_Cst)
-		sync.mutex_unlock(&rt.lifecycle_lock)
+		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
 	t.data = rawptr(w)
 	rt.thread_handles[int(id)] = t
 	thr.start(t)
-	sync.mutex_unlock(&rt.lifecycle_lock)
+	sync.mutex_unlock(&lifecycle_lock)
 	return true
 }
 
@@ -174,14 +182,18 @@ end_reached :: proc(mode: Loop_Mode, target: ^Header, deadline: time.Tick) -> bo
 		// Seq_Cst target word load is the one completion check for the starting thread.
 		return sync.atomic_load_explicit(&target.word, .Seq_Cst) == WORD_DONE
 	case .Sleep_Main:
-		return tick_ns(time.tick_now()) >= tick_ns(deadline)
+		return tick_ns(clock_now()) >= tick_ns(deadline)
 	}
 	return false
 }
 
-// relax_until spins with cpu_relax until a tick, keeping owner cache lines quiet between search rounds.
-relax_until :: proc(t: time.Tick) {
-	for tick_ns(time.tick_now()) < tick_ns(t) {
+// relax_until spins until a tick, keeping the cache lines of busy workers quiet, and returns the time it read last.
+relax_until :: proc(t: time.Tick) -> time.Tick {
+	for {
+		now := clock_now()
+		if tick_ns(now) >= tick_ns(t) {
+			return now
+		}
 		sync.cpu_relax()
 	}
 }
@@ -215,14 +227,19 @@ search :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time.Tick
 	}
 	spots: [16]Search_Spot
 	spot_next := 0
-	started := time.tick_now()
+	started := clock_now()
 	limit := time.tick_add(started, 20 * time.Microsecond)
 	start_victim := int((tick_ns(started) / 1000 + i64(w.id * 7919)) % i64(live))
 	if start_victim < 0 {
 		start_victim = -start_victim
 	}
-	for tick_ns(time.tick_now()) < tick_ns(limit) {
-		round_tick := time.tick_now()
+	round_tick := started
+	for {
+		// The pause comes first: a look at a worker that is in the middle of small tasks only slows it down.
+		round_tick = relax_until(time.tick_add(round_tick, SEARCH_PAUSE))
+		if tick_ns(round_tick) >= tick_ns(limit) {
+			break
+		}
 		if end_reached(mode, target, deadline) {
 			return nil
 		}
@@ -265,7 +282,7 @@ search :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time.Tick
 				if spot.seq != seq {
 					spots[found].seq = seq
 					spots[found].since = round_tick
-				} else if time.tick_since(spot.since) >= 3 * time.Microsecond {
+				} else if tick_ns(round_tick) - tick_ns(spot.since) >= i64(3 * time.Microsecond) {
 					if t := steal_next_after_stable(v); t != nil {
 						return t
 					}
@@ -275,7 +292,6 @@ search :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time.Tick
 				spot_next = (spot_next + 1) % len(spots)
 			}
 		}
-		relax_until(time.tick_add(round_tick, time.Microsecond))
 	}
 	return nil
 }
@@ -291,7 +307,7 @@ has_work_or_end :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: 
 	}
 	// Seq_Cst earliest load pairs with Seq_Cst earliest stores under the timer lock.
 	earliest := sync.atomic_load_explicit(&rt.earliest, .Seq_Cst)
-	if earliest != 0 && tick_ns(time.tick_now()) >= earliest {
+	if earliest != 0 && tick_ns(clock_now()) >= earliest {
 		return true
 	}
 	// Seq_Cst live load bounds the full scan.
@@ -365,6 +381,20 @@ park_finish_wake :: proc(w: ^Worker, role: bool) {
 	}
 }
 
+// flush_idle_worker gives this worker's stacks to the pool after one long idle park, and the idle memory of the pool to the system.
+flush_idle_worker :: proc(w: ^Worker) {
+	w.idle_flushed = true
+	if w.has_warm {
+		warm := w.warm
+		// Releasing puts the warm stack in this thread's cache. The flush below moves it to the pool.
+		tstack.stack_release(&rt.stacks, &warm)
+		w.has_warm = false
+	}
+	tstack.pool_flush()
+	// Every worker trims after its own flush, so the last one finds the stacks of all of them.
+	tstack.pool_trim(&rt.stacks, IDLE_WARM_STACKS)
+}
+
 // park_worker announces free, rechecks everything, then waits on the futex.
 park_worker :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time.Tick) {
 	// Seq_Cst park store announces parked to wake_one and unpark.
@@ -401,7 +431,7 @@ park_worker :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time
 			role = true
 		}
 	}
-	now := time.tick_now()
+	now := clock_now()
 	timeout_inf := true
 	timeout: time.Duration
 	if role {
@@ -425,10 +455,26 @@ park_worker :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time
 			timeout_inf = false
 		}
 	}
+	// The first park of an idle spell lasts at most 100 ms, unless a timer or this wait ends it sooner.
+	idle_capped := false
+	if !w.idle_flushed && (timeout_inf || timeout > 100 * time.Millisecond) {
+		timeout = 100 * time.Millisecond
+		timeout_inf = false
+		idle_capped = true
+	}
+	// Relaxed park_count increment counts this wait. Only the owner writes it; idle tests read it.
+	sync.atomic_add_explicit(&w.park_count, 1, .Relaxed)
+	woke := true
 	if timeout_inf {
 		sync.futex_wait(&w.park, 1)
 	} else {
-		_ = sync.futex_wait_with_timeout(&w.park, 1, timeout)
+		woke = sync.futex_wait_with_timeout(&w.park, 1, timeout)
 	}
 	park_finish_wake(w, role)
+	if idle_capped && !woke {
+		flush_idle_worker(w)
+	} else {
+		// Work or a timer ended this park, so the next idle time gives memory back again.
+		w.idle_flushed = false
+	}
 }

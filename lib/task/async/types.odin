@@ -56,6 +56,15 @@ STATE_TEARDOWN :: 2
 // HAS_STACK marks a header whose stack field holds a live task stack.
 HAS_STACK :: u8(1)
 
+// SHRINK_WANTED marks a task stopped in sleep whose stack should be offered for shrinking.
+SHRINK_WANTED :: u8(2)
+
+// SLEEP_REFUSED tells a sleeping task that it was woken before its time, because the timer list could not grow.
+SLEEP_REFUSED :: u8(4)
+
+// SHRINK_BATCH is how many sleeping stacks one worker collects before shrinking them together.
+SHRINK_BATCH :: 32
+
 // Plain_Waiter lives on the waiting thread until the finisher has signalled it.
 Plain_Waiter :: struct {
 	park: sync.Futex,
@@ -78,9 +87,15 @@ Header :: struct {
 	// link is the next task in the shared list, under the shared lock.
 	link:    ^Header,
 	// arg holds the pending await target or sleep deadline while the task is stopped.
-	arg:     uintptr,
-	pending: Pending,
-	flags:   u8,
+	arg:          uintptr,
+	pending:      Pending,
+	flags:        u8,
+	// shrink_slot is atomic: 0 means none, else the buffering worker and slot index plus one.
+	// Both shrink fields are only valid while flags has SHRINK_WANTED and the task is stopped, so a new task does not set them.
+	// It fits in u16 because workers are capped at 1024 and a batch has 32 slots.
+	shrink_slot:  u16,
+	// shrink_done is atomic: 0 while a flush owns the stack, 1 once that flush is finished.
+	shrink_done:  u8,
 }
 
 // Worker is one light-task worker. Slot 0 belongs to the thread that started the runtime.
@@ -101,14 +116,21 @@ Worker :: struct {
 	started:     u64,
 	ended:       u64,
 	_pad_owner:  [40]u8,
-	// The fields below are only used by the owning thread.
-	id:          int,
-	resume_sp:   rawptr,
-	warm:        tstack.Stack,
-	has_warm:    bool,
-	searching:   bool,
-	tick:        u64,
-	streak:      int,
+	// The fields below are mainly used by the owning thread. Parked and flushed fields are read by tests.
+	id:            int,
+	resume_sp:     rawptr,
+	warm:          tstack.Stack,
+	has_warm:      bool,
+	searching:     bool,
+	tick:          u64,
+	streak:        int,
+	idle_flushed:  bool,
+	// shrink_n is the owner's count of collected sleeping stacks. Only the owner writes it.
+	shrink_n:      int,
+	// shrink_slots holds collected headers. The owner writes them; a flush or a runner exchanges them to nil.
+	shrink_slots:  [SHRINK_BATCH]uintptr,
+	// park_count counts futex waits by this worker. The owner adds to it with a relaxed atomic add.
+	park_count:    u64,
 }
 
 // Timer_Entry is one sleeping task in the timer heap.
@@ -135,7 +157,6 @@ Runtime :: struct {
 	earliest:       i64,
 	timer_worker:   i64,
 	// Plain fields are immutable while running, or guarded by the lock named next to them.
-	lifecycle_lock: sync.Mutex,
 	allocator:      mem.Allocator,
 	max_workers:    int,
 	shrink_after:   time.Duration,
@@ -157,6 +178,10 @@ Runtime :: struct {
 
 @(private = "package")
 rt: Runtime
+
+// lifecycle_lock guards start, stop and the creation of workers. It stays outside the runtime, which stop resets.
+@(private = "package")
+lifecycle_lock: sync.Mutex
 
 @(thread_local, private = "package")
 tls_task: ^Header
@@ -240,6 +265,39 @@ has_stack_flag :: #force_inline proc "contextless" (h: ^Header) -> bool {
 // mark_stack_ready records stack ownership in the header.
 mark_stack_ready :: #force_inline proc "contextless" (h: ^Header) {
 	h.flags |= HAS_STACK
+}
+
+// want_shrink_flag reports whether the stopped task asked for its stack to be shrunk.
+want_shrink_flag :: #force_inline proc "contextless" (h: ^Header) -> bool {
+	return (h.flags & SHRINK_WANTED) != 0
+}
+
+// set_want_shrink records the sleep-time shrink decision in the header.
+set_want_shrink :: #force_inline proc "contextless" (h: ^Header, want: bool) {
+	if want {
+		h.flags |= SHRINK_WANTED
+	} else {
+		h.flags &= ~SHRINK_WANTED
+	}
+}
+
+// sleep_refused reports whether the last sleep request found no memory.
+sleep_refused :: #force_inline proc "contextless" (h: ^Header) -> bool {
+	return (h.flags & SLEEP_REFUSED) != 0
+}
+
+// set_sleep_refused records whether the last sleep request found no memory.
+set_sleep_refused :: #force_inline proc "contextless" (h: ^Header, refused: bool) {
+	if refused {
+		h.flags |= SLEEP_REFUSED
+	} else {
+		h.flags &= ~SLEEP_REFUSED
+	}
+}
+
+// since_tick returns how long has passed since a clock_now tick.
+since_tick :: #force_inline proc "contextless" (t: time.Tick) -> time.Duration {
+	return time.Duration(tick_ns(clock_now()) - tick_ns(t))
 }
 
 // pending_target reads the pending await target from the reused arg storage.

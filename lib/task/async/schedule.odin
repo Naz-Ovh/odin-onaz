@@ -24,9 +24,15 @@ worker_loop :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time
 		}
 		t := pick_task(w)
 		if t == nil {
+			if w.shrink_n > 0 {
+				flush_shrink_batch(w)
+			}
 			t = search(w, mode, target, deadline)
 		}
 		if t == nil {
+			if w.shrink_n > 0 {
+				flush_shrink_batch(w)
+			}
 			park_worker(w, mode, target, deadline)
 			continue
 		}
@@ -35,6 +41,9 @@ worker_loop :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time
 		}
 		pass_timer_role()
 		run_task(w, t)
+	}
+	if w.shrink_n > 0 {
+		flush_shrink_batch(w)
 	}
 	set_current_task(nil)
 	if w.searching {
@@ -90,8 +99,8 @@ run_task :: proc(w: ^Worker, h: ^Header) {
 			h.storage.stack = s
 		}
 		mark_stack_ready(h)
-	} else if stack_of(h).saved != nil {
-		if e := tstack.stack_restore(&rt.stacks, stack_of(h)); e != .None {
+	} else if want_shrink_flag(h) {
+		if !resolve_shrink_task(h) {
 			// A failed restore keeps the task stopped, so it goes back to the shared list.
 			push_shared_one(h)
 			wake_check()
@@ -116,11 +125,10 @@ run_task :: proc(w: ^Worker, h: ^Header) {
 		case .Sleep:
 			deadline := pending_deadline(h)
 			h.pending = .None
-			if rt.shrink_after > 0 && tick_ns(deadline) - tick_ns(time.tick_now()) > i64(rt.shrink_after) {
-				// Shrinking is best effort. Either way the stopped stack stays valid.
-				_ = tstack.stack_shrink(&rt.stacks, stack_of(h))
-			}
-			if !insert_timer(h, deadline) {
+			queued := buffer_sleep_task(w, h, deadline) if want_shrink_flag(h) else insert_timer(h, deadline)
+			if !queued {
+				// No memory for the timer: the task runs again and asks once more until its time has come.
+				set_sleep_refused(h, true)
 				if ring_push_owner(w, h) == .Shared {
 					wake_check()
 				}
@@ -174,14 +182,13 @@ finish_light_task :: proc(w: ^Worker, h: ^Header) {
 	wake_after_done(h, alloc)
 }
 
-// hand_to_pool runs a light task on the blocking pool when no stack can be taken.
+// hand_to_pool runs a light task on the blocking pool when no stack can be taken, or here when the pool refuses it.
 hand_to_pool :: proc(w: ^Worker, h: ^Header) {
 	h.storage.pool = workpool.Work{run = thread_run, data = rawptr(h)}
-	e := workpool.pool_submit_accepted(&rt.pool, &h.storage.pool)
-	if e == .None || e == .Thread {
-		// Accepted pool work stays queued even when no pool thread could start yet.
+	if workpool.pool_submit(&rt.pool, &h.storage.pool) == .None {
 		return
 	}
+	// The pool has no room or no thread, so this worker runs the task itself.
 	prev_task := current_task()
 	prev_worker := current_worker()
 	prev_resume := current_resume_to()

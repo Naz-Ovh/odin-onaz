@@ -119,7 +119,7 @@ test_due_timer_ring_body :: proc(t: ^testing.T) {
 	testing.expect(t, start(Options{workers = 1}))
 	w := rt.main_worker
 	h: Header
-	testing.expect(t, insert_timer(&h, time.tick_add(time.tick_now(), -time.Millisecond)))
+	testing.expect(t, insert_timer(&h, time.tick_add(clock_now(), -time.Millisecond)))
 	testing.expect(t, pop_due_timers(w) == &h)
 	// Seq_Cst verifies the fast slot stayed empty after timer delivery.
 	testing.expect_value(t, sync.atomic_load_explicit(&w.next, .Seq_Cst), uintptr(0))
@@ -145,10 +145,10 @@ test_lost_wake_plain_body :: proc(t: ^testing.T) {
 	defer stop()
 	testing.expect(t, start(Options{workers = 4, max_threads = 4}))
 	hits: int
-	started_at := time.tick_now()
+	started_at := clock_now()
 	plain := thread(plain_loop, PLAIN_N, &hits)
 	await(plain)
-	elapsed := time.tick_since(started_at)
+	elapsed := since_tick(started_at)
 	testing.expectf(t, elapsed < 15 * time.Second, "plain thread loop of %d tasks took %v", PLAIN_N, elapsed)
 	testing.expect_value(t, sync.atomic_load(&hits), PLAIN_N)
 }

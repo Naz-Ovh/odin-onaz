@@ -8,9 +8,9 @@ when !(ODIN_OS == .Linux || ODIN_OS == .Darwin || ODIN_OS == .Windows) {
 		return 4096
 	}
 
-	// backend_map has no backend on this system.
+	// backend_map_slab has no backend on this system.
 	@(private, require_results)
-	backend_map :: proc(page: int, size: int) -> (base: [^]u8, err: Error) {
+	backend_map_slab :: proc(page: int, size: int, count: int) -> (base: [^]u8, err: Error) {
 		return nil, .Unsupported
 	}
 
@@ -23,6 +23,20 @@ when !(ODIN_OS == .Linux || ODIN_OS == .Darwin || ODIN_OS == .Windows) {
 	@(private, require_results)
 	backend_drop :: proc(addr: uintptr, size: int) -> bool {
 		return false
+	}
+
+	// backend_discard has no backend on this system.
+	@(private, require_results)
+	backend_discard :: proc(addr: uintptr, size: int) -> bool {
+		return false
+	}
+
+	// backend_drop_many has no backend on this system.
+	@(private)
+	backend_drop_many :: proc(ranges: []Drop_Range) {
+		for &r in ranges {
+			r.done = 0
+		}
 	}
 
 	// backend_commit has no backend on this system.

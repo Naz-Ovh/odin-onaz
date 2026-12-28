@@ -149,17 +149,29 @@ sleep :: proc(d: time.Duration) {
 			yield()
 			return
 		}
-		set_pending_deadline(h, time.tick_add(time.tick_now(), d))
-		h.pending = .Sleep
-		_ = suspend_task(h)
-		return
+		now := clock_now()
+		deadline := time.tick_add(now, d)
+		// The decision uses the sleep length from this same now, so the worker reads no second clock.
+		set_want_shrink(h, rt.shrink_after > 0 && i64(d) > i64(rt.shrink_after))
+		for {
+			set_pending_deadline(h, deadline)
+			h.pending = .Sleep
+			_ = suspend_task(h)
+			if !sleep_refused(h) {
+				return
+			}
+			set_sleep_refused(h, false)
+			if tick_ns(clock_now()) >= tick_ns(deadline) {
+				return
+			}
+		}
 	}
 	if d <= 0 {
 		thr.yield()
 		return
 	}
 	if w != nil {
-		worker_loop(w, .Sleep_Main, nil, time.tick_add(time.tick_now(), d))
+		worker_loop(w, .Sleep_Main, nil, time.tick_add(clock_now(), d))
 		return
 	}
 	time.sleep(d)
