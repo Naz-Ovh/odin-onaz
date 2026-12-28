@@ -66,3 +66,11 @@ Older bugs, found and not fixed. Only the first one is approved:
 | `test_race_picks_fast_address_over_blackhole` fails about 2 times in 30, cause unknown | `lib/net/dial` |
 
 Still to check: the 0% speed rule on an idle PC (timing was too noisy), and the full `just test`.
+
+## Open speed work (2026-12-28, waits for the owner's go)
+
+One-core numbers: `docs/benchmarks.md`, section "web servers compared, one core". `ono` is first of the frameworks in all seven cases. What is left:
+
+1. **JSON in `ono`.** `ono.json` and `ono.bind_json` call njson without a `Schema_Cache`, so the field list of a type is built again for every request. `tools/bench_web/servers/odin_http` uses the same njson with one cache per worker: 1.95 M against 1.03 M requests/s for `/user/:id`, and 1.11 M against 0.63 M for `/json`. Idea: one cache per loop. njson itself stays untouched. The share of the gap that this closes is not measured yet.
+2. **64 KB file:** `ono` 84,932, `odin-http` 89,717, uWebSockets 90,504 requests/s.
+3. **All-loops comparison:** stopped by the owner, run it next time: `python3 tools/bench_web/run.py --loops all --seconds 3 --rounds 3` with `BENCH_NATIVE` set. It takes about two hours on a quiet PC.
