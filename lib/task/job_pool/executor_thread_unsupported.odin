@@ -1,5 +1,5 @@
 #+build js, wasi, orca
-package task
+package job_pool
 
 import "core:thread"
 

@@ -1,5 +1,5 @@
 #+build linux, windows, darwin
-package task
+package job_pool
 
 // Deterministic lost-wake interleavings (design section 6, tests 5a/5b).
 // Desktop-only: these drive a real publisher thread against the pool

@@ -9,7 +9,7 @@ Drawings of what each call does: [`docs/code/task.md`](../../../docs/code/task.m
 ```odin
 package main
 import "core:fmt"
-import task "onaz:task/async"
+import "onaz:task"
 add_one :: proc(x: int) -> int {
 	return x + 1
 }
@@ -45,10 +45,10 @@ main :: proc() {
   one use of `t`.
 - `detach(t)` gives up the result. It is the other one use of `t`. A
   detached task still ends before `stop` returns.
-- `try_detach(f, data)` starts a task that nobody awaits, for event loops.
+- `try_detach(f, data)` (only in `onaz:task/async`) starts a task that nobody awaits, for event loops.
   `async` runs `f` in the caller when there is no memory for a task;
   `try_detach` never does and returns false instead.
-- `runs_alone()` tells whether tasks run while the thread that called
+- `runs_alone()` (only in `onaz:task/async`) tells whether tasks run while the thread that called
   `start` never waits in this package. It is false for a runtime whose only
   worker is that thread.
 - `sleep(d)` waits in a light task without holding its worker. On the

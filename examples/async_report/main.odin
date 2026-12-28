@@ -6,7 +6,7 @@ import "core:strconv"
 import "core:time"
 import "onaz:ono"
 import "onaz:ono/middleware"
-import task "onaz:task/async"
+import "onaz:task"
 
 // PAGE is the browser page, served at /.
 PAGE :: #load("page.html", string)

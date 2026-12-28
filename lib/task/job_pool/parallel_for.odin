@@ -1,4 +1,4 @@
-package task
+package job_pool
 
 // parallel_for (K2): split count indices into balanced chunks, run
 // them as ordinary pool jobs, and wait for completion on a

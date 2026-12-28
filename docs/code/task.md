@@ -1,28 +1,39 @@
 # Task: every way to run work beside your code
 
-`lib/task` has four parts:
+One import has everything:
+
+```odin
+import "onaz:task"
+```
 
 ```
-onaz:task             job pool: progress, cancel, priority, parallel_for
-onaz:task/async       async and await: light tasks and heavy threads
-   |
-   |-- onaz:task/work_pool   the heavy threads (also used by ono.get_blocking and uploads)
-   '-- onaz:task/stack       the stacks of the light tasks
+task.async  task.thread  task.await  task.detach      start work, get the result
+task.sleep  task.yield   task.start  task.stop
+
+task.pool_make  task.submit  task.next_result         a job pool with progress,
+task.cancel     task.parallel_for  task.destroy ...   cancel and priorities
 ```
 
 | You want | Take |
 | --- | --- |
-| a web handler that waits or does heavy work | [`task/async`](#async-and-await) |
-| a window or tool that shows progress and can cancel | [`task`, the job pool](#job-pool) |
-| one big loop split over all CPU threads | [`parallel_for`](#parallel_for) of the job pool |
-| a pool of threads for your own server or driver | [`task/work_pool`](#work-pool) |
-| `task/stack` | nothing: `async` uses it for you |
+| a web handler that waits or does heavy work | [`task.async` and `task.thread`](#async-and-await) |
+| a window or tool that shows progress and can cancel | [`task.submit`](#job-pool) |
+| one big loop split over all CPU threads | [`task.parallel_for`](#parallel_for) |
+| a pool of threads for your own server or driver | [the work pool](#work-pool), a package of its own |
+
+The code behind it is in folders. You do not need to import them:
+
+```
+lib/task/              only the names you call
+   |-- async/          async, await, thread, sleep ...
+   |-- job_pool/       submit, next_result, parallel_for ...
+   |-- work_pool/      the heavy threads (also used by ono.get_blocking and uploads)
+   '-- stack/          the stacks of the light tasks
+```
+
+On WASM only the job pool exists, with `workers = 0`.
 
 # Async and await
-
-```odin
-import task "onaz:task/async"
-```
 
 All rules and options: [`lib/task/async/README.md`](../../lib/task/async/README.md).
 Try it: run `just` in [`examples/async_report`](../../examples/async_report).
@@ -194,11 +205,7 @@ task.start(task.Options{own_threads = true, max_threads = 8})
 # Job pool
 
 You send jobs in, worker threads run them, and one thread of yours takes the results out.
-All memory is taken once at the start. All rules: [`lib/task/README.md`](../../lib/task/README.md).
-
-```odin
-import jobs "onaz:task"
-```
+All memory is taken once at the start. All rules: [`lib/task/job_pool/README.md`](../../lib/task/job_pool/README.md).
 
 ```
 your thread                 worker threads                your thread
@@ -210,30 +217,30 @@ submit(job)  -> [ queue ] -> run the job  -> [ results ] -> next_result
 ```
 
 ```odin
-print_pages :: proc(ctx: ^jobs.Job_Ctx) {
+print_pages :: proc(ctx: ^task.Job_Ctx) {
 	pages := (cast(^int)ctx.user_data)^
 	for i in 1 ..= pages {
-		if jobs.cancelled(ctx) {
+		if task.cancelled(ctx) {
 			return
 		}
 		// ... print one page ...
-		_ = jobs.publish_progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
+		_ = task.publish_progress(ctx, u32(i * 1000 / pages)) // 1000 is 100%
 	}
 }
 
-pool, err := jobs.pool_make(jobs.Config{
+pool, err := task.pool_make(task.Config{
 	workers = 2, submit_capacity = 16, result_capacity = 64, max_result_bytes = 64,
 })
-defer jobs.destroy(pool)
+defer task.destroy(pool)
 
 pages := 4
-id, submit_err := jobs.submit(pool, print_pages, &pages)
+id, submit_err := task.submit(pool, print_pages, &pages)
 ```
 
 ## submit
 
 ```
-jobs.submit(pool, job, data)
+task.submit(pool, job, data)
    |
    |-- pool is shutting down?  -> .Shutting_Down
    |-- no free place?          -> .Queue_Full, it never waits
@@ -253,10 +260,10 @@ queue:  High, High, Normal, Low
 ## next_result and release_result
 
 ```
-rec, ok := jobs.next_result(pool)
+rec, ok := task.next_result(pool)
    |
    |-- nothing there?  -> ok is false, it does not wait
-   '-- a record        -> read rec.kind, then jobs.release_result(pool, rec)
+   '-- a record        -> read rec.kind, then task.release_result(pool, rec)
                              |
                              |-- .Progress    rec.permille
                              |-- .Result      rec.bytes
@@ -269,19 +276,19 @@ when something is there, instead of asking again and again.
 ## cancel and fail_job
 
 ```
-jobs.cancel(pool, id)
+task.cancel(pool, id)
    |
    |-- job still in the queue? -> it never runs, you get .Cancelled
    '-- job is running?         -> cancelled(ctx) becomes true, the job must look and return,
                                   you get .Finished with rec.cancelled = true
 ```
 
-A job that cannot do its work calls `jobs.fail_job(ctx)`. You then get `.Failed`.
+A job that cannot do its work calls `task.fail_job(ctx)`. You then get `.Failed`.
 
 ## parallel_for
 
 ```
-jobs.parallel_for(pool, 1000, work, data)      with 4 workers
+task.parallel_for(pool, 1000, work, data)      with 4 workers
    |
    |-- work(0, 250)
    |-- work(250, 500)     all at the same time
@@ -297,7 +304,7 @@ leaves one `.Finished` record: take it out with `next_result` and `release_resul
 
 | `workers` | Who runs the jobs |
 | --- | --- |
-| `0` | nobody by itself: your thread, when it calls `jobs.pump(pool)` (the only way on WASM) |
+| `0` | nobody by itself: your thread, when it calls `task.pump(pool)` (the only way on WASM) |
 | `4` | 4 worker threads |
 | `-1` | one thread for each CPU thread, minus one |
 

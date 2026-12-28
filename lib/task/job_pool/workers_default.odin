@@ -1,7 +1,7 @@
 #+build !js
 #+build !wasi
 #+build !orca
-package task
+package job_pool
 
 import "core:os"
 

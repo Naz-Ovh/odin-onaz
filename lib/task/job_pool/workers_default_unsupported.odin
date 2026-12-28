@@ -1,5 +1,5 @@
 #+build js, wasi, orca
-package task
+package job_pool
 
 // core:os (and therefore the processor count) is unavailable on this
 // target. Threaded configs are rejected with .Unsupported during

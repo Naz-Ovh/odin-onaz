@@ -1,5 +1,5 @@
 #+build linux, windows, darwin
-package task
+package job_pool
 
 // Threaded-executor tests (stage 2). Desktop-only: they drive real
 // worker threads. All rendezvous is mutex+cond latches — no sleeps.

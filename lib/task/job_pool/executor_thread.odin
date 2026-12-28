@@ -1,7 +1,7 @@
 #+build !js
 #+build !wasi
 #+build !orca
-package task
+package job_pool
 
 // Stage-2 threaded executor: N core:thread workers behind the same
 // submit/result rings as executor_inline. Memory ordering: no atomics

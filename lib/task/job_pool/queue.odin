@@ -1,4 +1,4 @@
-package task
+package job_pool
 
 // Bounded queues, publication, drain and cancellation for stage 1.
 // One mutex guards everything on the pool (submit ring, result ring,

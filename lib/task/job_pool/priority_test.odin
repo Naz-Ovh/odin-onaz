@@ -1,5 +1,5 @@
 #+build !js
-package task
+package job_pool
 
 // K2 deterministic tests (inline executor): priority order with
 // FIFO inside a class, dequeue-clock aging against starvation,

@@ -1401,7 +1401,7 @@ before the blocking step when it must also cover timeout and lost-client answers
 
 `get_async`, `post_async`, `put_async`, `patch_async`, `delete_async`, `del_async`
 and `on_async` take the same arguments as `get`, `post`, `put`, `patch`, `del` and
-`on`. They run the handler as a light task from `onaz:task/async` instead of on the
+`on`. They run the handler as a light task from `onaz:task` instead of on the
 loop. `async(handler)` wraps a handler as a middleware value for `use`, `group`,
 `some` and `except`, just like `blocking(handler)`. While the handler waits, its
 worker runs other tasks, so thousands of waiting handlers cost no threads. When the
@@ -1413,7 +1413,7 @@ package main
 import "core:fmt"
 import "core:time"
 import "onaz:ono"
-import task "onaz:task/async"
+import "onaz:task"
 
 App_State :: struct {}
 

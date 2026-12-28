@@ -1,5 +1,5 @@
 #+build !js
-package task
+package job_pool
 
 import "base:runtime"
 import "core:testing"

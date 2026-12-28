@@ -9,7 +9,7 @@ metadata:
 Keep it stupidly simple. The model is Tokio's; the calling style is `task.async(procedure, args...)`, `task.thread(procedure, args...)` for
 heavy or blocking work, and `task.await(task)`.
 
-**Status (2026-12-28):** `lib/task/stack`, `lib/task/async` (used as `import task "onaz:task/async"`) and `tools/bench_async` are on
+**Status (2026-12-28):** `lib/task/stack`, `lib/task/async` (programs use both through `import "onaz:task"`, which only exports names; the older job pool is in `lib/task/job_pool`) and `tools/bench_async` are on
 `main`. The numbers below are good, so `ono.get_async` is being built. `ono.get` runs on the loop with no async cost and is the default.
 Open question to the owner: remove `ono.get_blocking` and its sisters once `get_async` has proven itself.
 

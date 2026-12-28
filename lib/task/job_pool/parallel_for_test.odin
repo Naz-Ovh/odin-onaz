@@ -1,5 +1,5 @@
 #+build linux, windows, darwin
-package task
+package job_pool
 
 // K2 threaded tests: parallel_for coverage, threaded priority
 // order, Block-policy submit waking on freed space and on
