@@ -48,8 +48,8 @@ free_runtime_parts :: proc(parts: Runtime_Parts, warm: ^Worker) {
 	}
 }
 
-// publish_runtime stores the built parts in the runtime and publishes the running state. The caller holds the lifecycle lock.
-publish_runtime :: proc(
+// fill_runtime stores the built parts in the runtime. start publishes the running state after it. The caller holds the lifecycle lock.
+fill_runtime :: proc(
 	alloc: mem.Allocator,
 	max_workers: int,
 	shrink_after: time.Duration,
@@ -89,14 +89,23 @@ publish_runtime :: proc(
 	sync.atomic_store_explicit(&rt.earliest, 0, .Seq_Cst)
 	// Seq_Cst timer_worker store with -1 says no worker holds the timer role.
 	sync.atomic_store_explicit(&rt.timer_worker, -1, .Seq_Cst)
-	// Seq_Cst state store publishes the fully built runtime to ensure_started.
-	sync.atomic_store_explicit(&rt.state, STATE_RUNNING, .Seq_Cst)
-	set_current_worker(workers[0])
-	set_current_task(nil)
-	set_current_resume_to(&workers[0].resume_sp)
 }
 
-// start starts the runtime with options. The calling thread becomes worker 0.
+// start_worker_zero gives worker 0 a thread of its own. The caller holds the lifecycle lock and has not published the runtime yet.
+start_worker_zero :: proc() -> bool {
+	saved := context
+	context.allocator = rt.allocator
+	t := thr.create(worker_thread_entry)
+	context = saved
+	if t == nil {
+		return false
+	}
+	t.data = rawptr(rt.workers[0])
+	rt.thread_handles[0] = t
+	return true
+}
+
+// start starts the runtime with options. The calling thread becomes worker 0, unless options ask for own_threads.
 start :: proc(options := Options{}) -> bool {
 	if options.workers < 0 || options.max_threads < 0 || options.stack_size < 0 {
 		return false
@@ -172,7 +181,25 @@ start :: proc(options := Options{}) -> bool {
 		sync.mutex_unlock(&lifecycle_lock)
 		return false
 	}
-	publish_runtime(alloc, max_workers, shrink_after, workers, raw_bytes, handles, heap)
+	fill_runtime(alloc, max_workers, shrink_after, workers, raw_bytes, handles, heap)
+	if options.own_threads {
+		rt.own_threads = true
+		if !start_worker_zero() {
+			free_runtime_parts(parts, nil)
+			rt = {}
+			sync.mutex_unlock(&lifecycle_lock)
+			return false
+		}
+	} else {
+		set_current_worker(workers[0])
+		set_current_task(nil)
+		set_current_resume_to(&workers[0].resume_sp)
+	}
+	// Seq_Cst state store publishes the fully built runtime to ensure_started.
+	sync.atomic_store_explicit(&rt.state, STATE_RUNNING, .Seq_Cst)
+	if options.own_threads {
+		thr.start(rt.thread_handles[0])
+	}
 	sync.mutex_unlock(&lifecycle_lock)
 	return true
 }
@@ -186,18 +213,38 @@ ensure_started :: proc() -> bool {
 	return start(Options{})
 }
 
-// stop waits for all tasks on the starting thread, then ends and frees the runtime.
+// stop waits until all tasks ended, then ends and frees the runtime. With own_threads any plain thread may call it, else only the starting thread.
 stop :: proc() {
+	assert(current_task() == nil, "stop must not be called from a task")
+	// A second stop waits here until the first one is done, and then finds nothing to stop.
+	sync.mutex_lock(&stop_lock)
+	defer sync.mutex_unlock(&stop_lock)
+	// Under the lifecycle lock no start is half done, so worker 0 has been started.
+	sync.mutex_lock(&lifecycle_lock)
 	// Seq_Cst state load pairs with Seq_Cst state stores in start and stop.
 	if sync.atomic_load_explicit(&rt.state, .Seq_Cst) == STATE_STOPPED {
+		sync.mutex_unlock(&lifecycle_lock)
 		return
 	}
-	assert(current_worker() == rt.main_worker, "stop must be called by the starting thread")
-	assert(current_task() == nil, "stop must not be called from a task")
+	if rt.own_threads {
+		assert(current_worker() == nil, "stop must not be called by a worker")
+	} else {
+		assert(current_worker() == rt.main_worker, "stop must be called by the starting thread")
+	}
 	// Seq_Cst stopping store pairs with Seq_Cst stopping loads in every worker loop.
 	sync.atomic_store_explicit(&rt.stopping, 1, .Seq_Cst)
 	w := rt.main_worker
-	worker_loop(w, .Extra, nil, {})
+	// Draining may start more workers, which takes this lock.
+	sync.mutex_unlock(&lifecycle_lock)
+	if rt.own_threads {
+		// Worker 0 leaves its loop when every task ended. Whoever ends the last one wakes it.
+		unpark(w)
+		thr.join(rt.thread_handles[0])
+		thr.destroy(rt.thread_handles[0])
+		w = nil
+	} else {
+		worker_loop(w, .Extra, nil, {})
+	}
 	sync.mutex_lock(&lifecycle_lock)
 	// Seq_Cst state store blocks new worker creation while teardown reads the handle table.
 	sync.atomic_store_explicit(&rt.state, STATE_TEARDOWN, .Seq_Cst)
@@ -227,9 +274,11 @@ stop :: proc() {
 		pool_ready   = true,
 	}
 	free_runtime_parts(parts, w)
-	set_current_worker(nil)
-	set_current_task(nil)
-	set_current_resume_to(nil)
+	if w != nil {
+		set_current_worker(nil)
+		set_current_task(nil)
+		set_current_resume_to(nil)
+	}
 	// A start on another thread sees either the teardown state or the empty runtime.
 	sync.mutex_lock(&lifecycle_lock)
 	rt = {}

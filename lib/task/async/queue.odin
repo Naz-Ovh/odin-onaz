@@ -8,6 +8,9 @@ Ring_Result :: enum {
 	Shared,
 }
 
+// SHARED_PORTION is the most tasks a worker takes from the shared list at once. More would open more branches of a task tree at the same time and need more stacks.
+SHARED_PORTION :: 8
+
 // append_shared_locked links one task at the shared tail. The caller holds the shared lock.
 append_shared_locked :: proc(h: ^Header) {
 	h.link = nil
@@ -61,6 +64,49 @@ pop_shared_one :: proc() -> ^Header {
 	// Seq_Cst count decrement pairs with the increment in push_shared_one.
 	sync.atomic_add_explicit(&rt.shared_count, -1, .Seq_Cst)
 	return h
+}
+
+// pop_shared_some takes this worker's fair part of the shared list: it returns the oldest task and puts the rest on its own ring.
+pop_shared_some :: proc(w: ^Worker) -> ^Header {
+	// Seq_Cst live load: every worker should find a part.
+	live := max(1, sync.atomic_load_explicit(&rt.live_workers, .Seq_Cst))
+	sync.mutex_lock(&rt.shared_lock)
+	first := rt.shared_head
+	if first == nil {
+		sync.mutex_unlock(&rt.shared_lock)
+		return nil
+	}
+	want := clamp(shared_count_now() / live + 1, 1, SHARED_PORTION)
+	last := first
+	taken: i32 = 1
+	for taken < want && last.link != nil {
+		last = last.link
+		taken += 1
+	}
+	rt.shared_head = last.link
+	if rt.shared_head == nil {
+		rt.shared_tail = nil
+	}
+	last.link = nil
+	// Seq_Cst count decrement pairs with the increment in push_shared_one.
+	sync.atomic_add_explicit(&rt.shared_count, -taken, .Seq_Cst)
+	sync.mutex_unlock(&rt.shared_lock)
+	rest := first.link
+	first.link = nil
+	if rest == nil {
+		return first
+	}
+	for rest != nil {
+		// The next link is read first: after the push another worker may own the task.
+		next := rest.link
+		rest.link = nil
+		_ = ring_push_owner(w, rest)
+		rest = next
+	}
+	// Seq_Cst fence orders the ring pushes before the idle count is read.
+	sync.atomic_thread_fence(.Seq_Cst)
+	wake_check()
+	return first
 }
 
 // shared_count_now reads the shared list count.
@@ -243,7 +289,7 @@ pick_task :: proc(w: ^Worker) -> ^Header {
 		return t
 	}
 	if shared_count_now() != 0 {
-		if t := pop_shared_one(); t != nil {
+		if t := pop_shared_some(w); t != nil {
 			w.streak = 0
 			return t
 		}

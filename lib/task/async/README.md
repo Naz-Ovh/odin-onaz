@@ -60,6 +60,11 @@ main :: proc() {
   the `task/stack` default. A smaller value is raised to 16 KB.
 - `shrink_after` says how long a sleeping task may wait before its stack is
   offered for shrinking. Zero means 10 ms. Negative turns it off.
+- `own_threads` is for programs whose threads never wait in this package,
+  such as servers. The calling thread does not become a worker: worker 0
+  gets a thread of its own. Then `stop` may be called from any thread that
+  is not a worker, and also from another one than `start`. If two threads
+  call `stop`, the second waits until the first is done.
 
 ## Rules for users
 
@@ -78,6 +83,7 @@ main :: proc() {
   own `context.temp_allocator`, and that memory is freed when the task
   ends. Do not return a pointer to it.
 - Call `start` and `stop` on the same thread. That thread is worker 0.
+  This does not hold with `own_threads`.
 - With `workers = 1`, light tasks run only while that thread waits in
   `await`, `sleep` or `stop`.
 - A task inherits the caller's context, beyond its own temporary

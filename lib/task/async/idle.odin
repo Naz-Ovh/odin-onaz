@@ -90,12 +90,7 @@ wake_one :: proc() {
 // create_extra_worker claims a fresh worker slot and starts its thread. The caller holds the searching claim.
 create_extra_worker :: proc() -> bool {
 	sync.mutex_lock(&lifecycle_lock)
-	// Seq_Cst stopping load under the lock pairs with the store in stop.
-	if sync.atomic_load_explicit(&rt.stopping, .Seq_Cst) != 0 {
-		sync.mutex_unlock(&lifecycle_lock)
-		return false
-	}
-	// Seq_Cst state load under the lock pairs with the teardown store in stop.
+	// Seq_Cst state load under the lock pairs with the teardown store in stop. While stop drains, helpers may still start: a stuck task must not hold up the others.
 	if sync.atomic_load_explicit(&rt.state, .Seq_Cst) != STATE_RUNNING {
 		sync.mutex_unlock(&lifecycle_lock)
 		return false
@@ -244,7 +239,7 @@ search :: proc(w: ^Worker, mode: Loop_Mode, target: ^Header, deadline: time.Tick
 			return nil
 		}
 		if shared_count_now() != 0 {
-			if t := pop_shared_one(); t != nil {
+			if t := pop_shared_some(w); t != nil {
 				return t
 			}
 		}

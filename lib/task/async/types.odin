@@ -23,6 +23,8 @@ Options :: struct {
 	stack_size:   int,
 	// How long a task may wait before its stack is offered for shrinking. Zero means 10 ms, negative disables it.
 	shrink_after: time.Duration,
+	// The calling thread does not become a worker: worker 0 gets a thread of its own. For programs whose threads never wait in this package, such as servers.
+	own_threads:  bool,
 }
 
 // Task is a handle to a task. Use each Task exactly once, with await or detach.
@@ -164,6 +166,7 @@ Runtime :: struct {
 	workers_raw:    []u8,
 	thread_handles: []^thr.Thread,
 	main_worker:    ^Worker,
+	own_threads:    bool,
 	stacks:         tstack.Pool,
 	pool:           workpool.Pool,
 	// shared_head and shared_tail are guarded by shared_lock.
@@ -182,6 +185,10 @@ rt: Runtime
 // lifecycle_lock guards start, stop and the creation of workers. It stays outside the runtime, which stop resets.
 @(private = "package")
 lifecycle_lock: sync.Mutex
+
+// stop_lock lets one stop run at a time. It is held while tasks drain, so nothing a worker needs may take it.
+@(private = "package")
+stop_lock: sync.Mutex
 
 @(thread_local, private = "package")
 tls_task: ^Header
