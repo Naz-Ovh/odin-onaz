@@ -62,7 +62,7 @@ Ws_Space_Call :: struct {
 	data:      rawptr,
 }
 
-// Ws_Space_Owner_Route is the per-loop state of one space route on its owner loop.
+// Internal: the per-loop state of one space route on its owner loop.
 Ws_Space_Owner_Route :: struct {
 	route:         ^Ws_Space_Route,
 	owner_loop:    ^Ws_Loop,
@@ -78,7 +78,7 @@ Ws_Space_Owner_Route :: struct {
 	scratch_ready: bool,
 }
 
-// Ws_Loop_Spaces is the per-loop space state, made at the first space join of a loop.
+// Internal: the per-loop space state, made at the first space join of a loop.
 Ws_Loop_Spaces :: struct {
 	lp:            ^loop.Loop, // The loop of this state; kept because stop nils Ws_Loop.lp before the reset.
 	routes:        [dynamic]^Ws_Space_Owner_Route,
@@ -97,7 +97,7 @@ Ws_Space_Shard :: struct {
 	spaces: map[string]^Ws_Space,
 }
 
-// Ws_Space_Registry is the app space table, made at the first space route.
+// Internal: the app space table, made at the first space route.
 Ws_Space_Registry :: struct {
 	allocator: mem.Allocator,
 	shards:    [WS_SPACE_SHARD_COUNT]Ws_Space_Shard,
@@ -364,7 +364,9 @@ ws_space_registry_destroy :: proc(state: ^Ws_App) {
 	free(table, table.allocator)
 }
 
-// ws_space_param returns the decoded path parameter of the space.
+// Internal: returns the decoded path parameter of the space, through realtime.space_param.
+// Fails: ("", false) when the space has no such parameter.
+// Memory: owned by the space; valid while it lives. Use: realtime.space_param(sp, "id")
 ws_space_param :: proc(sp: ^Ws_Space, name: string) -> (string, bool) {
 	for param in sp.params {
 		if param.key == name {
@@ -374,7 +376,8 @@ ws_space_param :: proc(sp: ^Ws_Space, name: string) -> (string, bool) {
 	return "", false
 }
 
-// ws_space_members_slice returns the member views of the owner array. Owner loop only.
+// Internal: returns the member views of the owner array, for realtime.Live_Space.members.
+// Thread: owner loop only, inside a callback.
 ws_space_members_slice :: proc(sp: ^Ws_Space) -> []^Ws_Space_Member {
 	return sp.members[:]
 }

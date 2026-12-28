@@ -4,7 +4,7 @@ brief: "You can keep a loop free while work waits: answer later, run on a pool t
 see:
   - ono-streaming
   - ono-settings
-  - ono-production
+  - ono-realtime-spaces
   - ono-job-queue
 blocks:
   - p: >-

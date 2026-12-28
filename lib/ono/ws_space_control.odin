@@ -44,7 +44,10 @@ ws_space_call_run :: proc(_l: ^Ws_Loop, call: ^Ws_Space_Call) {
 	ws_space_call_free(call)
 }
 
-// ws_space_call queues run for the space of path. True means run is called exactly once.
+// ws_space_call queues run for the space at path, on its owner loop.
+// Fails: false without calling run when no such space lives at path, or its queue refuses the job.
+// Memory: run is called exactly once after a true return, with a nil live value if the space ended first.
+// Thread: any thread. Use: realtime.space_call wraps this proc.
 ws_space_call :: proc(app: ^App($S), path: string, run: rawptr, data: rawptr) -> bool {
 	root := app_root(app)
 	if root == nil || root._ws == nil || run == nil || len(path) == 0 {

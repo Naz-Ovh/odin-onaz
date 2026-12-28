@@ -8,6 +8,8 @@ groups:
     names: [identify, user, publish_user, online]
   - title: Presence
     names: [Member, join_as, set_me, members, members_destroy]
+  - title: Spaces
+    names: [Live_Space, Space_Member, Space, Space_Handler, space_on, space, space_param, member_data, space_call, space_send_all, space_send, space_send_all_bytes, space_send_bytes, space_kick, space_end]
   - title: Later answers
     names: [Answer, answer_later, answer, answer_error]
 advanced: []
@@ -23,3 +25,18 @@ symbols:
       wrong: "realtime.set_me(ws, \"room/general\", Pos{x, y}) on every mouse move"
       right: "realtime.publish(app, \"room/general\", \"pos\", p, realtime.user(ws)) with slow = .Newest"
       why: "Each flush sends every changed member in full to every member. A keyed publish keeps only the newest position of each sender."
+  space_send_all:
+    trap:
+      wrong: "pool thread: realtime.space_send_all(sp, \"total\", v)"
+      right: "realtime.space_call(&app, \"/game/7\", apply, data); apply sends on the owner loop"
+      why: "Sends run on the owner loop only and return false on any other thread. space_call runs your proc there."
+  space_call:
+    trap:
+      wrong: "realtime.space_call(&app, path, loaded, rawptr(job)); free(job)"
+      right: "if !realtime.space_call(&app, path, loaded, rawptr(job)) { free(job) }"
+      why: "A true return means run is called exactly once, later, on the owner loop. It owns the data then; on false it never runs and you still own it."
+  Live_Space:
+    trap:
+      wrong: "saved_sp = sp; sp.state.text = v.text"
+      right: "text, err := strings.clone(v.text, alloc); sp.state.text = text"
+      why: "sp, its members and decoded message text are valid only inside the callback. Clone text you keep."

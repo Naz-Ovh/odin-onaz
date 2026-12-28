@@ -26,69 +26,70 @@ WS_SPACE_DEFAULT_MAX_MEMBERS :: 1000
 // WS_SPACE_WAITING_DEFAULT_BYTES is the waiting limit of a space member when the route is unlimited by default.
 WS_SPACE_WAITING_DEFAULT_BYTES :: 64 * 1024
 
-// WS_SPACE_OUTBOX_MAX_BYTES bounds the counted bytes one loop batches for one target loop in one turn.
+// Internal: the counted bytes one loop batches for one target loop in one turn.
 WS_SPACE_OUTBOX_MAX_BYTES :: WS_QUEUE_MAX_BYTES
 
-// WS_SPACE_OUTBOX_FLUSH_BYTES hands a buffer over early once it holds this many counted bytes.
+// Internal: hands a batch buffer over early once it holds this many counted bytes.
 WS_SPACE_OUTBOX_FLUSH_BYTES :: 1024 * 1024
 
-// WS_SPACE_SPARE_MAX_BYTES is the largest batch buffer a loop keeps for reuse.
+// Internal: the largest batch buffer a loop keeps for reuse.
 WS_SPACE_SPARE_MAX_BYTES :: 64 * 1024
 
 // Ws_Space_Slow tells what happens to a member whose output waits.
+// .Close ends it with 1013. .Drop skips the message. .Newest is not supported for spaces.
 Ws_Space_Slow :: enum u8 {
 	Close,
 	Drop,
 	Newest,
 }
 
-// Ws_Space_Admit is the outcome of the incoming check of one message.
+// Internal: the outcome of the incoming check of one space message.
 Ws_Space_Admit :: enum u8 {
 	Ok,
 	Drop,
 	Close,
 }
 
-// Ws_Space_Enter runs on the member loop before the join, with the Ws view as rawptr.
+// Internal: runs on the member loop before the join, with the Ws view as rawptr.
 Ws_Space_Enter :: proc(ws: rawptr, data: rawptr) -> bool
 
-// Ws_Space_Make_Live makes the typed live value of a new space.
+// Internal: makes the typed live value of a new space.
 Ws_Space_Make_Live :: proc(data: rawptr, alloc: mem.Allocator) -> rawptr
 
-// Ws_Space_Free_Live frees the typed live value of a dead space.
+// Internal: frees the typed live value of a dead space.
 Ws_Space_Free_Live :: proc(live: rawptr, alloc: mem.Allocator)
 
-// Ws_Space_Start runs for the first member; false refuses the space with 1013.
+// Internal: runs for the first member; false refuses the space with 1013.
 Ws_Space_Start :: proc(live: rawptr) -> bool
 
-// Ws_Space_Open runs for one joining member; false refuses it with 1008.
+// Internal: runs for one joining member; false refuses it with 1008.
 Ws_Space_Open :: proc(live: rawptr, member: rawptr) -> bool
 
-// Ws_Space_Close runs once for a member that joined and leaves.
+// Internal: runs once for a member that joined and leaves.
 Ws_Space_Close :: proc(live: rawptr, member: rawptr)
 
-// Ws_Space_Tick runs at the route rate with the time since the last tick.
+// Internal: runs at the route rate with the time since the last tick.
 Ws_Space_Tick :: proc(live: rawptr, dt: time.Duration)
 
-// Ws_Space_Stop runs once at the end of a started space.
+// Internal: runs once at the end of a started space.
 Ws_Space_Stop :: proc(live: rawptr)
 
-// Ws_Space_Make_Member makes the one-block typed member view and returns it.
+// Internal: makes the one-block typed member view and returns it.
 Ws_Space_Make_Member :: proc(data: rawptr, alloc: mem.Allocator) -> rawptr
 
-// Ws_Space_Destroy_Member frees the typed extras of a member at its last reference.
+// Internal: frees the typed extras of a member at its last reference.
 Ws_Space_Destroy_Member :: proc(data: rawptr, member: rawptr, alloc: mem.Allocator)
 
-// Ws_Space_Admit_Fn checks one incoming message before it is queued or handled.
+// Internal: checks one incoming message before it is queued or handled.
 Ws_Space_Admit_Fn :: proc(data: rawptr, member_view: rawptr, nbytes: int) -> Ws_Space_Admit
 
-// Ws_Space_Message handles one text or binary message on the owner loop.
+// Internal: handles one text or binary message on the owner loop.
 Ws_Space_Message :: proc(live: rawptr, member_view: rawptr, kind: Ws_Kind, data: []u8, alloc: mem.Allocator)
 
-// Ws_Space_Call_Run runs one space_call job on the owner loop.
+// Internal: runs one space_call job on the owner loop.
 Ws_Space_Call_Run :: proc(live: rawptr, run: rawptr, data: rawptr)
 
-// Ws_Space_Rule is the untyped configuration of one space route.
+// Internal: the untyped configuration of one space route, filled by realtime.space.
 Ws_Space_Rule :: struct {
 	data:           rawptr,
 	enter:          Ws_Space_Enter,
@@ -124,7 +125,7 @@ WS_SPACE_MEMBER_CONN_CLOSED :: u32(1 << 1)
 @(private)
 WS_SPACE_MEMBER_KICK :: u32(1 << 2)
 
-// Ws_Space_Route is the prepared data of one space route, in the prepare arena of its app.
+// Internal: the prepared data of one space route, in the prepare arena of its app.
 Ws_Space_Route :: struct {
 	using rule: Ws_Space_Rule,
 	state:       ^Ws_App,
@@ -132,8 +133,8 @@ Ws_Space_Route :: struct {
 	alive:       u32, // Atomic count of the spaces of this route.
 }
 
-// Ws_Space is one running space. Only the owner loop thread touches it, except refs, ended and
-// the registry, which other threads read with Acquire and write with Release as noted.
+// Internal: one running space. Only the owner loop thread touches it.
+// Memory: refs, ended and the registry are read by other threads with Acquire and written with Release, as noted on the fields.
 Ws_Space :: struct {
 	refs:         int, // Atomic.
 	route:        ^Ws_Space_Route,
@@ -166,8 +167,8 @@ Ws_Space :: struct {
 	idle_at:      time.Tick,
 }
 
-// Ws_Space_Member is one membership; the typed view is this struct with its extras in one block.
-// Its record stays alive by refs until every loop, batch and job that held it lets go.
+// Internal: one membership; the typed view is this struct with its extras in one block.
+// Memory: the record stays alive by refs until every loop, batch and job that held it lets go.
 Ws_Space_Member :: struct {
 	refs:        int, // Atomic.
 	space:       ^Ws_Space,
@@ -193,8 +194,8 @@ Ws_Space_Member :: struct {
 	refused:     bool, // Its enter refused it; that loop only until the record dies.
 }
 
-// Ws_Space_Part is the part of one space on one loop: its member list is touched only there,
-// and its joined count only by the owner loop.
+// Internal: the part of one space on one loop.
+// Thread: its member list is touched only on that loop; its joined count only by the owner loop.
 Ws_Space_Part :: struct {
 	refs:        int, // Atomic.
 	space:       ^Ws_Space,
@@ -211,7 +212,9 @@ ws_space_resolve :: #force_inline proc(value, fallback: int) -> int {
 	return value if value > 0 else fallback
 }
 
-// ws_space_register prepares and registers one space route and returns a plain problem or empty.
+// Internal: prepares and registers one space route for realtime.space.
+// Fails: returns a plain problem text, or empty on success. realtime.space notes the problem in ono.app_error.
+// Thread: call before start, like every route registration.
 ws_space_register :: proc(
 	a: ^App($S),
 	pattern: string,

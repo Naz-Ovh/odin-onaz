@@ -5,6 +5,7 @@ see:
   - ono-realtime
   - ono-chat
   - ono-realtime-users
+  - ono-realtime-spaces
 blocks:
   - code:
       lang: odin

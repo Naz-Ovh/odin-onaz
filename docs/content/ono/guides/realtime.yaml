@@ -3,7 +3,7 @@ title: "Typed realtime events"
 brief: "You can take typed events and questions over a WebSocket, join topics with history, and choose what a slow reader gets."
 see:
   - ono-websocket
-  - ono-chat
+  - ono-realtime-spaces
   - ono-realtime-users
   - ono-realtime-presence
 blocks:

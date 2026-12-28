@@ -199,12 +199,14 @@ ws_space_send_one_t :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, d
 	return false
 }
 
-// ws_space_send_all_data shares one message with every member except the skipped id. Owner loop only.
+// Internal: shares one message with every member except the skipped id, through realtime.space_send_all.
+// Thread: owner loop only. Use: realtime.space_send_all(sp, event, value, except_id)
 ws_space_send_all_data :: proc(sp: ^Ws_Space, kind: Ws_Kind, data: []u8, except: u64) -> bool {
 	return ws_space_send_all_t(sp, kind, data, except)
 }
 
-// ws_space_send_one_data shares one message with one member. Owner loop only.
+// Internal: shares one message with one member, through realtime.space_send.
+// Thread: owner loop only. Use: realtime.space_send(sp, m, event, value)
 ws_space_send_one_data :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8) -> bool {
 	if m.space != sp || ws_space_member_id_load(m) == 0 {
 		return false
@@ -212,7 +214,8 @@ ws_space_send_one_data :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, kind: Ws_Kind
 	return ws_space_send_one_t(sp, m, kind, data)
 }
 
-// ws_space_send_member_data shares one message with the member itself. Owner loop only.
+// Internal: shares one message with the member itself, for realtime error frames.
+// Thread: owner loop only.
 ws_space_send_member_data :: proc(m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8) -> bool {
 	if m.space == nil {
 		return false
@@ -220,7 +223,8 @@ ws_space_send_member_data :: proc(m: ^Ws_Space_Member, kind: Ws_Kind, data: []u8
 	return ws_space_send_one_data(m.space, m, kind, data)
 }
 
-// ws_space_kick_member closes one member behind every earlier record for its loop. Owner loop only.
+// Internal: closes one member behind every earlier record for its loop, through realtime.space_kick.
+// Thread: owner loop only. Use: realtime.space_kick(sp, m, code, reason)
 ws_space_kick_member :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, code: u16, reason: string) -> bool {
 	if ws_current_loop != sp.owner || m.space != sp || ws_space_ended_t(sp) {
 		return false
@@ -229,7 +233,8 @@ ws_space_kick_member :: proc(sp: ^Ws_Space, m: ^Ws_Space_Member, code: u16, reas
 	return ws_space_close_member(sp, m, code, reason)
 }
 
-// ws_space_end_space ends a space after the running callback. Owner loop only.
+// Internal: ends a space after the running callback, through realtime.space_end.
+// Thread: owner loop only. Use: realtime.space_end(sp)
 ws_space_end_space :: proc(sp: ^Ws_Space) -> bool {
 	if ws_current_loop != sp.owner || ws_space_ended_t(sp) {
 		return false
